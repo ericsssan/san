@@ -84,11 +84,84 @@ cargo san
 `Error`-level `box_from_raw` finding pointing at the line where a non-`Box`-allocated
 pointer is handed to `Box::from_raw`. Severities are **Error / Warning / Info**.
 
+## SARIF output & GitHub code scanning
+
+`cargo san --sarif <FILE>` writes every finding to a
+[SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html)
+log in addition to the normal compiler-style output. All other arguments are
+forwarded to `cargo check` as usual:
+
+```sh
+cargo san --workspace --all-targets --sarif target/san.sarif
+```
+
+The log has a single run with:
+
+- one `rules` entry per checker (rule id, short and full description, default
+  level, and a link to the checker's source),
+- one result per finding, with `level` `error` / `warning` / `note`
+  (san's Error / Warning / Info),
+- file paths relative to the git repository root (`uriBaseId: %SRCROOT%`;
+  files outside the repository keep an absolute `file://` URI) and a 1-based
+  `startLine`/`startColumn`/`endLine`/`endColumn` region (columns count
+  Unicode code points).
+
+A `--sarif` run always re-analyzes every workspace crate rather than reusing
+cargo's cached build, so the log is complete even when nothing changed.
+
+To show findings as code scanning alerts, upload the log with
+[`upload-sarif`](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github).
+`san-driver` must run on the exact nightly it was built with, so the workflow
+installs san with its pinned toolchain and keeps that toolchain selected via
+`RUSTUP_TOOLCHAIN`:
+
+```yaml
+name: san
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  security-events: write   # required to upload code scanning results
+
+jobs:
+  san:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install san
+        run: |
+          git clone --depth 1 https://github.com/ericsssan/san "$RUNNER_TEMP/san"
+          cd "$RUNNER_TEMP/san"
+          toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$toolchain" --profile minimal \
+            --component rustc-dev,llvm-tools-preview,rust-src
+          cargo install --locked --path crates/san-driver
+          cargo install --locked --path crates/cargo-san
+          echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
+
+      - name: Run san
+        run: cargo san --workspace --all-targets --sarif san.sarif
+
+      - name: Upload SARIF
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: san.sarif
+          category: san
+```
+
+Findings are warnings, so `cargo san` exits non-zero only if the build itself
+fails. Code scanning on private repositories requires GitHub Code Security.
+
 ## Layout
 
 ```
 crates/
   cargo-san/     `cargo san` subcommand entry point
+  san-sarif/     SARIF 2.1.0 writer + rule catalog (no rustc dependencies)
   san-driver/    rustc driver — runs the compiler, invokes the analysis
   san/           analysis engine + the 132 checkers
     src/analysis/   dataflow, typestate, transfer, summaries, preconditions

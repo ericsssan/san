@@ -1,0 +1,509 @@
+//! SARIF 2.1.0 output for `san`.
+//!
+//! This crate has no `rustc_private` dependencies so both halves of the
+//! pipeline can use it:
+//!
+//! * `san-driver` runs once per crate (possibly in parallel). When
+//!   [`FINDINGS_DIR_ENV`] is set it appends one [`Record`] per finding to a
+//!   per-invocation file in that directory ([`write_records`]).
+//! * `cargo san --sarif <path>` creates that directory, runs `cargo check`,
+//!   then merges every record into a single SARIF log with one run
+//!   ([`collect_records`] + [`write_sarif`]).
+//!
+//! The log follows the subset of SARIF that GitHub code scanning ingests:
+//! one run per tool, `tool.driver.rules` with descriptions, results with a
+//! `ruleId`/`ruleIndex`, `level`, `message.text`, and a physical location
+//! whose `artifactLocation.uri` is relative to the repository root
+//! (`uriBaseId: "%SRCROOT%"`) with a 1-based line/column `region`.
+
+pub mod rules;
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+/// Directory `san-driver` writes per-crate finding records into.
+/// Set by `cargo san --sarif`; not intended to be set by hand.
+pub const FINDINGS_DIR_ENV: &str = "SAN_SARIF_DIR";
+
+/// Extension of the per-invocation record files inside [`FINDINGS_DIR_ENV`].
+pub const RECORD_FILE_EXT: &str = "san-findings";
+
+/// `uriBaseId` used for paths relative to the repository root.
+pub const SRCROOT: &str = "%SRCROOT%";
+
+const SCHEMA_URI: &str = "https://json.schemastore.org/sarif-2.1.0.json";
+const INFORMATION_URI: &str = "https://github.com/ericsssan/san";
+const RULE_HELP_BASE: &str = "https://github.com/ericsssan/san/blob/main/crates/san/src/";
+
+/// SARIF result level. Mirrors `san::Severity` (Error / Warning / Info).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Level {
+    Error,
+    Warning,
+    Note,
+}
+
+impl Level {
+    /// The SARIF `level` string.
+    pub fn as_sarif(self) -> &'static str {
+        match self {
+            Level::Error => "error",
+            Level::Warning => "warning",
+            Level::Note => "note",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Level> {
+        match s {
+            "error" => Some(Level::Error),
+            "warning" => Some(Level::Warning),
+            "note" => Some(Level::Note),
+            _ => None,
+        }
+    }
+}
+
+/// One finding with a resolved source location.
+///
+/// Lines and columns are 1-based. Columns count Unicode scalar values
+/// (SARIF `columnKind: "unicodeCodePoints"`), and `end_column` is exclusive,
+/// i.e. it points at the character just after the flagged span.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Record {
+    /// Absolute path of the source file (as the compiler saw it).
+    pub path: PathBuf,
+    pub start_line: u32,
+    pub start_column: u32,
+    pub end_line: u32,
+    pub end_column: u32,
+    pub rule_id: String,
+    pub level: Level,
+    pub message: String,
+}
+
+// ---------------------------------------------------------------------------
+// Record files (driver → cargo-san)
+// ---------------------------------------------------------------------------
+
+/// Escape a field for the tab-separated record format.
+fn escape_field(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn unescape_field(s: &str) -> Option<String> {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next()? {
+            '\\' => out.push('\\'),
+            't' => out.push('\t'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+impl Record {
+    /// Serialize as one line (without the trailing newline).
+    pub fn to_line(&self) -> String {
+        format!(
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            escape_field(&self.rule_id),
+            self.level.as_sarif(),
+            escape_field(&self.path.to_string_lossy()),
+            self.start_line,
+            self.start_column,
+            self.end_line,
+            self.end_column,
+            escape_field(&self.message),
+        )
+    }
+
+    /// Parse a line produced by [`Record::to_line`].
+    pub fn from_line(line: &str) -> Option<Record> {
+        let mut it = line.split('\t');
+        let rule_id = unescape_field(it.next()?)?;
+        let level = Level::parse(it.next()?)?;
+        let path = PathBuf::from(unescape_field(it.next()?)?);
+        let start_line = it.next()?.parse().ok()?;
+        let start_column = it.next()?.parse().ok()?;
+        let end_line = it.next()?.parse().ok()?;
+        let end_column = it.next()?.parse().ok()?;
+        let message = unescape_field(it.next()?)?;
+        if it.next().is_some() || rule_id.is_empty() {
+            return None;
+        }
+        Some(Record {
+            path,
+            start_line,
+            start_column,
+            end_line,
+            end_column,
+            rule_id,
+            level,
+            message,
+        })
+    }
+}
+
+/// Write `records` to a fresh file in `dir`. `stem` should identify the
+/// invocation (e.g. crate name); the process id is appended so parallel
+/// compilations never collide.
+pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let stem: String = stem
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let mut n = 0u32;
+    loop {
+        let path = dir.join(format!(
+            "{stem}-{}-{n}.{RECORD_FILE_EXT}",
+            std::process::id()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                let mut buf = String::new();
+                for r in records {
+                    buf.push_str(&r.to_line());
+                    buf.push('\n');
+                }
+                f.write_all(buf.as_bytes())?;
+                return Ok(path);
+            }
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Read every record file in `dir`. Malformed lines are skipped. The result
+/// is sorted and de-duplicated (the same source line is often analyzed more
+/// than once, e.g. as part of both the lib and its test target).
+pub fn collect_records(dir: &Path) -> io::Result<Vec<Record>> {
+    let mut set = BTreeSet::new();
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    for entry in entries {
+        let path = entry?.path();
+        if path.extension().is_none_or(|e| e != RECORD_FILE_EXT) {
+            continue;
+        }
+        for line in fs::read_to_string(&path)?.lines() {
+            if let Some(r) = Record::from_line(line) {
+                set.insert(r);
+            }
+        }
+    }
+    Ok(set.into_iter().collect())
+}
+
+// ---------------------------------------------------------------------------
+// JSON / URI helpers
+// ---------------------------------------------------------------------------
+
+/// Quote `s` as a JSON string literal.
+fn json_str(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Percent-encode a path for use in a URI reference, keeping `/` separators
+/// and RFC 3986 unreserved characters as-is.
+fn encode_uri_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        let keep = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/');
+        if keep {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Convert a path to forward-slash form.
+fn slashes(p: &Path) -> String {
+    let s = p.to_string_lossy();
+    if std::path::MAIN_SEPARATOR == '\\' {
+        s.replace('\\', "/")
+    } else {
+        s.into_owned()
+    }
+}
+
+/// Absolute `file://` URI for a directory or file path.
+fn file_uri(p: &Path, trailing_slash: bool) -> String {
+    let mut s = slashes(p);
+    if !s.starts_with('/') {
+        // Windows drive path, e.g. C:/repo → file:///C:/repo
+        s.insert(0, '/');
+    }
+    if trailing_slash && !s.ends_with('/') {
+        s.push('/');
+    }
+    format!("file://{}", encode_uri_path(&s))
+}
+
+fn canonical(p: &Path) -> PathBuf {
+    fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+}
+
+/// Express `path` relative to `root`. Returns `None` when it lies outside.
+fn relative_to(path: &Path, root: &Path) -> Option<String> {
+    let rel = match path.strip_prefix(root) {
+        Ok(rel) => rel.to_path_buf(),
+        // `root` is canonical; the compiler's path may go through a symlink
+        // (e.g. macOS `/var` → `/private/var`).
+        Err(_) => canonical(path).strip_prefix(root).ok()?.to_path_buf(),
+    };
+    let s = slashes(&rel);
+    (!s.is_empty()).then_some(s)
+}
+
+// ---------------------------------------------------------------------------
+// SARIF writer
+// ---------------------------------------------------------------------------
+
+/// Write a SARIF 2.1.0 log containing `records` as a single run.
+///
+/// `root` is the directory artifact URIs are made relative to (normally the
+/// repository root, so GitHub can map results onto files). Files outside
+/// `root` keep an absolute `file://` URI.
+pub fn write_sarif(out: &mut dyn Write, records: &[Record], root: &Path) -> io::Result<()> {
+    out.write_all(render_sarif(records, root).as_bytes())
+}
+
+/// Render the SARIF log as a string. See [`write_sarif`].
+pub fn render_sarif(records: &[Record], root: &Path) -> String {
+    let root = canonical(root);
+
+    // Rules: the full catalog, plus any id we somehow do not know about so
+    // every result's `ruleIndex` stays valid.
+    let mut rule_ids: Vec<&str> = rules::RULES.iter().map(|r| r.id).collect();
+    let mut extra: BTreeSet<&str> = BTreeSet::new();
+    for r in records {
+        if rules::find(&r.rule_id).is_none() {
+            extra.insert(&r.rule_id);
+        }
+    }
+    rule_ids.extend(extra.iter().copied());
+
+    let mut s = String::new();
+    s.push_str("{\n");
+    let _ = writeln!(s, "  \"$schema\": {},", json_str(SCHEMA_URI));
+    s.push_str("  \"version\": \"2.1.0\",\n");
+    s.push_str("  \"runs\": [\n    {\n");
+
+    // tool
+    s.push_str("      \"tool\": {\n        \"driver\": {\n");
+    s.push_str("          \"name\": \"san\",\n");
+    let _ = writeln!(
+        s,
+        "          \"version\": {},",
+        json_str(env!("CARGO_PKG_VERSION"))
+    );
+    let _ = writeln!(
+        s,
+        "          \"semanticVersion\": {},",
+        json_str(env!("CARGO_PKG_VERSION"))
+    );
+    let _ = writeln!(
+        s,
+        "          \"informationUri\": {},",
+        json_str(INFORMATION_URI)
+    );
+    s.push_str("          \"rules\": [");
+    for (i, id) in rule_ids.iter().enumerate() {
+        s.push_str(if i == 0 { "\n" } else { ",\n" });
+        push_rule(&mut s, id);
+    }
+    s.push_str(if rule_ids.is_empty() {
+        "]\n"
+    } else {
+        "\n          ]\n"
+    });
+    s.push_str("        }\n      },\n");
+
+    // base URI for relative artifact locations
+    s.push_str("      \"originalUriBaseIds\": {\n");
+    let _ = writeln!(
+        s,
+        "        {}: {{ \"uri\": {} }}",
+        json_str(SRCROOT),
+        json_str(&file_uri(&root, true))
+    );
+    s.push_str("      },\n");
+    s.push_str("      \"columnKind\": \"unicodeCodePoints\",\n");
+
+    // results
+    s.push_str("      \"results\": [");
+    for (i, r) in records.iter().enumerate() {
+        s.push_str(if i == 0 { "\n" } else { ",\n" });
+        let rule_index = rule_ids.iter().position(|id| *id == r.rule_id).unwrap_or(0);
+        push_result(&mut s, r, rule_index, &root);
+    }
+    s.push_str(if records.is_empty() {
+        "]\n"
+    } else {
+        "\n      ]\n"
+    });
+
+    s.push_str("    }\n  ]\n}\n");
+    s
+}
+
+fn push_rule(s: &mut String, id: &str) {
+    let (short, full, level, help_uri) = match rules::find(id) {
+        Some(r) => (
+            r.short.to_string(),
+            r.full.to_string(),
+            r.default_level,
+            Some(format!("{RULE_HELP_BASE}{}", r.source)),
+        ),
+        None => (
+            format!("san rule `{id}`."),
+            format!("san rule `{id}`."),
+            Level::Warning,
+            None,
+        ),
+    };
+    let name = pascal_case(id);
+    s.push_str("            {\n");
+    let _ = writeln!(s, "              \"id\": {},", json_str(id));
+    let _ = writeln!(s, "              \"name\": {},", json_str(&name));
+    let _ = writeln!(
+        s,
+        "              \"shortDescription\": {{ \"text\": {} }},",
+        json_str(&short)
+    );
+    let _ = writeln!(
+        s,
+        "              \"fullDescription\": {{ \"text\": {} }},",
+        json_str(&full)
+    );
+    let help = match &help_uri {
+        Some(u) => format!("{full}\n\nChecker source: {u}"),
+        None => full.clone(),
+    };
+    let _ = writeln!(
+        s,
+        "              \"help\": {{ \"text\": {} }},",
+        json_str(&help)
+    );
+    if let Some(u) = &help_uri {
+        let _ = writeln!(s, "              \"helpUri\": {},", json_str(u));
+    }
+    let _ = writeln!(
+        s,
+        "              \"defaultConfiguration\": {{ \"level\": {} }},",
+        json_str(level.as_sarif())
+    );
+    s.push_str("              \"properties\": { \"tags\": [\"unsafe\", \"soundness\"] }\n");
+    s.push_str("            }");
+}
+
+fn push_result(s: &mut String, r: &Record, rule_index: usize, root: &Path) {
+    let artifact = match relative_to(&r.path, root) {
+        Some(rel) => format!(
+            "{{ \"uri\": {}, \"uriBaseId\": {} }}",
+            json_str(&encode_uri_path(&rel)),
+            json_str(SRCROOT)
+        ),
+        None => format!("{{ \"uri\": {} }}", json_str(&file_uri(&r.path, false))),
+    };
+    // SARIF requires positive line/column numbers; clamp defensively.
+    let start_line = r.start_line.max(1);
+    let start_column = r.start_column.max(1);
+    let end_line = r.end_line.max(start_line);
+    let end_column = if end_line == start_line {
+        r.end_column.max(start_column)
+    } else {
+        r.end_column.max(1)
+    };
+
+    s.push_str("        {\n");
+    let _ = writeln!(s, "          \"ruleId\": {},", json_str(&r.rule_id));
+    let _ = writeln!(s, "          \"ruleIndex\": {rule_index},");
+    let _ = writeln!(s, "          \"level\": {},", json_str(r.level.as_sarif()));
+    let _ = writeln!(
+        s,
+        "          \"message\": {{ \"text\": {} }},",
+        json_str(&r.message)
+    );
+    s.push_str(
+        "          \"locations\": [\n            {\n              \"physicalLocation\": {\n",
+    );
+    let _ = writeln!(s, "                \"artifactLocation\": {artifact},");
+    let _ = writeln!(
+        s,
+        "                \"region\": {{ \"startLine\": {start_line}, \"startColumn\": {start_column}, \"endLine\": {end_line}, \"endColumn\": {end_column} }}"
+    );
+    s.push_str("              }\n            }\n          ]\n");
+    s.push_str("        }");
+}
+
+/// `use_after_free` → `UseAfterFree` (SARIF `reportingDescriptor.name`).
+fn pascal_case(id: &str) -> String {
+    id.split('_')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut c = p.chars();
+            match c.next() {
+                Some(f) => f.to_ascii_uppercase().to_string() + c.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests;

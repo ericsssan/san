@@ -1,6 +1,17 @@
 use std::env;
-use std::path::PathBuf;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::{self, Command};
+
+const USAGE: &str = "\
+Usage: cargo san [--sarif <FILE>] [CARGO CHECK OPTIONS]
+
+Options:
+    --sarif <FILE>   Also write findings as a SARIF 2.1.0 log to FILE
+                     (for GitHub code scanning). Paths in the log are
+                     relative to the git repository root.
+
+All other options are forwarded to `cargo check`.";
 
 fn find_san_driver() -> Option<PathBuf> {
     // When installed, san-driver lives next to cargo-san.
@@ -20,6 +31,118 @@ fn find_san_driver() -> Option<PathBuf> {
     })
 }
 
+/// Arguments after `cargo san`, split into san's own options and the rest,
+/// which are forwarded to `cargo check`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+    sarif: Option<PathBuf>,
+    help: bool,
+    cargo: Vec<String>,
+}
+
+fn parse_args(args: &[String]) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--" {
+            // Everything after `--` belongs to cargo untouched.
+            out.cargo.push(arg.clone());
+            out.cargo.extend(it.by_ref().cloned());
+            break;
+        }
+        if arg == "--sarif" {
+            let path = it.next().ok_or("`--sarif` requires a file path")?;
+            out.sarif = Some(PathBuf::from(path));
+        } else if let Some(path) = arg.strip_prefix("--sarif=") {
+            if path.is_empty() {
+                return Err("`--sarif` requires a file path".into());
+            }
+            out.sarif = Some(PathBuf::from(path));
+        } else {
+            if arg == "-h" || arg == "--help" {
+                out.help = true;
+            }
+            out.cargo.push(arg.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// `--manifest-path` value among the forwarded cargo arguments, if any.
+fn manifest_path(cargo_args: &[String]) -> Option<&str> {
+    let mut it = cargo_args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            break;
+        }
+        if a == "--manifest-path" {
+            return it.next().map(String::as_str);
+        }
+        if let Some(p) = a.strip_prefix("--manifest-path=") {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn command_stdout(cmd: &mut Command) -> Option<String> {
+    let out = cmd.stderr(process::Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Directory SARIF artifact paths are made relative to: the git repository
+/// containing the analyzed workspace (what GitHub code scanning expects),
+/// falling back to the cargo workspace root, then the current directory.
+fn source_root(cargo_args: &[String]) -> PathBuf {
+    let mut locate = Command::new("cargo");
+    locate.args(["locate-project", "--workspace", "--message-format", "plain"]);
+    if let Some(mp) = manifest_path(cargo_args) {
+        locate.args(["--manifest-path", mp]);
+    }
+    let workspace = command_stdout(&mut locate)
+        .and_then(|manifest| PathBuf::from(manifest).parent().map(Path::to_path_buf))
+        .or_else(|| env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    command_stdout(
+        Command::new("git")
+            .arg("-C")
+            .arg(&workspace)
+            .args(["rev-parse", "--show-toplevel"]),
+    )
+    .map(PathBuf::from)
+    .unwrap_or(workspace)
+}
+
+fn fresh_findings_dir() -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or_default();
+    env::temp_dir().join(format!("san-sarif-{}-{nanos}", process::id()))
+}
+
+fn write_sarif(findings_dir: &Path, out: &Path, root: &Path) -> Result<usize, String> {
+    let records = san_sarif::collect_records(findings_dir).map_err(|e| {
+        format!(
+            "failed to read findings from {}: {e}",
+            findings_dir.display()
+        )
+    })?;
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    }
+    let mut file =
+        fs::File::create(out).map_err(|e| format!("failed to create {}: {e}", out.display()))?;
+    san_sarif::write_sarif(&mut file, &records, root)
+        .map_err(|e| format!("failed to write {}: {e}", out.display()))?;
+    Ok(records.len())
+}
+
 fn main() {
     let mut args: Vec<String> = env::args().collect();
 
@@ -28,22 +151,119 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "san") {
         args.remove(1);
     }
-    let extra_args = &args[1..]; // everything the user typed after `cargo san`
+    let args = parse_args(&args[1..]).unwrap_or_else(|e| {
+        eprintln!("error: {e}\n\n{USAGE}");
+        process::exit(2);
+    });
+    if args.help {
+        println!("{USAGE}\n");
+    }
 
     let driver = find_san_driver().unwrap_or_else(|| {
         eprintln!("error: san-driver not found next to cargo-san or on PATH");
         process::exit(1);
     });
 
-    let status = Command::new("cargo")
-        .arg("check")
-        .args(extra_args)
-        .env("RUSTC_WORKSPACE_WRAPPER", &driver)
-        .status()
-        .unwrap_or_else(|e| {
-            eprintln!("error: failed to run cargo: {e}");
-            process::exit(1);
-        });
+    let mut cmd = Command::new("cargo");
+    cmd.arg("check")
+        .args(&args.cargo)
+        .env("RUSTC_WORKSPACE_WRAPPER", &driver);
 
-    process::exit(status.code().unwrap_or(1));
+    // For SARIF, san-driver drops per-crate findings into a fresh directory.
+    // The directory name is tracked in each crate's dep-info, so a new one
+    // also forces cargo to re-analyze every workspace crate.
+    let findings_dir = args.sarif.as_ref().map(|_| fresh_findings_dir());
+    match &findings_dir {
+        Some(dir) => cmd.env(san_sarif::FINDINGS_DIR_ENV, dir),
+        None => cmd.env_remove(san_sarif::FINDINGS_DIR_ENV),
+    };
+
+    let status = cmd.status().unwrap_or_else(|e| {
+        eprintln!("error: failed to run cargo: {e}");
+        process::exit(1);
+    });
+    let mut code = status.code().unwrap_or(1);
+
+    if let (Some(out), Some(dir)) = (&args.sarif, &findings_dir) {
+        let root = source_root(&args.cargo);
+        match write_sarif(dir, out, &root) {
+            Ok(n) => eprintln!("san: wrote {n} finding(s) to {}", out.display()),
+            Err(e) => {
+                eprintln!("error: {e}");
+                if code == 0 {
+                    code = 1;
+                }
+            }
+        }
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn plain_args_are_forwarded() {
+        let a = parse_args(&s(&["--all-targets", "-p", "foo"])).unwrap();
+        assert_eq!(
+            a,
+            Args {
+                sarif: None,
+                help: false,
+                cargo: s(&["--all-targets", "-p", "foo"])
+            }
+        );
+    }
+
+    #[test]
+    fn sarif_flag_is_consumed_in_both_forms() {
+        let a = parse_args(&s(&["--sarif", "out/san.sarif", "--workspace"])).unwrap();
+        assert_eq!(a.sarif, Some(PathBuf::from("out/san.sarif")));
+        assert_eq!(a.cargo, s(&["--workspace"]));
+
+        let a = parse_args(&s(&["-p", "x", "--sarif=san.sarif"])).unwrap();
+        assert_eq!(a.sarif, Some(PathBuf::from("san.sarif")));
+        assert_eq!(a.cargo, s(&["-p", "x"]));
+    }
+
+    #[test]
+    fn sarif_flag_requires_a_value() {
+        assert!(parse_args(&s(&["--sarif"])).is_err());
+        assert!(parse_args(&s(&["--sarif="])).is_err());
+    }
+
+    #[test]
+    fn args_after_double_dash_are_untouched() {
+        let a = parse_args(&s(&["--", "--sarif", "x"])).unwrap();
+        assert_eq!(a.sarif, None);
+        assert_eq!(a.cargo, s(&["--", "--sarif", "x"]));
+    }
+
+    #[test]
+    fn help_is_detected_and_forwarded() {
+        let a = parse_args(&s(&["--help"])).unwrap();
+        assert!(a.help);
+        assert_eq!(a.cargo, s(&["--help"]));
+    }
+
+    #[test]
+    fn manifest_path_is_found() {
+        assert_eq!(
+            manifest_path(&s(&["--manifest-path", "a/Cargo.toml"])),
+            Some("a/Cargo.toml")
+        );
+        assert_eq!(
+            manifest_path(&s(&["--manifest-path=b/Cargo.toml"])),
+            Some("b/Cargo.toml")
+        );
+        assert_eq!(manifest_path(&s(&["--", "--manifest-path", "c"])), None);
+        assert_eq!(manifest_path(&s(&["-p", "x"])), None);
+    }
 }

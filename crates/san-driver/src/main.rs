@@ -1,26 +1,39 @@
 #![feature(rustc_private)]
 
 extern crate rustc_driver;
+extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
 extern crate rustc_span;
 
 use rustc_driver::{Callbacks, Compilation};
-use rustc_interface::interface::Compiler;
+use rustc_interface::interface::{self, Compiler};
 use rustc_middle::ty::TyCtxt;
+use rustc_span::{FileName, Span, Symbol};
 
 use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 struct SanCallbacks;
 
 impl Callbacks for SanCallbacks {
-    fn after_analysis<'tcx>(
-        &mut self,
-        _compiler: &Compiler,
-        tcx: TyCtxt<'tcx>,
-    ) -> Compilation {
+    fn config(&mut self, config: &mut interface::Config) {
+        // Record the SARIF findings directory in the dep-info so cargo
+        // re-runs the analysis when it changes. `cargo san --sarif` uses a
+        // fresh directory per run, which guarantees every workspace crate is
+        // re-analyzed (and its findings captured) instead of served from
+        // cargo's cache.
+        let sarif_dir = env::var(san_sarif::FINDINGS_DIR_ENV).ok();
+        config.track_state = Some(Box::new(move |sess| {
+            sess.env_depinfo.borrow_mut().insert((
+                Symbol::intern(san_sarif::FINDINGS_DIR_ENV),
+                sarif_dir.as_deref().map(Symbol::intern),
+            ));
+        }));
+    }
+
+    fn after_analysis<'tcx>(&mut self, _compiler: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
         if env::var("SAN_DEBUG_PATHS").is_ok() {
             san::debug_print_all_paths(tcx);
         }
@@ -42,8 +55,75 @@ impl Callbacks for SanCallbacks {
                 dcx.span_warn(f.span, format!("[san::{}] {}", f.rule_id, f.message));
             }
         }
+        if let Some(dir) = env::var_os(san_sarif::FINDINGS_DIR_ENV) {
+            write_sarif_records(tcx, &findings, PathBuf::from(dir).as_path());
+        }
         Compilation::Continue
     }
+}
+
+/// Resolve each finding to an absolute file + 1-based region and append them
+/// to a record file in `dir` for `cargo san --sarif` to merge.
+fn write_sarif_records(tcx: TyCtxt<'_>, findings: &[san::Finding], dir: &Path) {
+    let cwd = env::current_dir().unwrap_or_default();
+    let records: Vec<_> = findings
+        .iter()
+        .filter_map(|f| {
+            let (path, span) = locate(tcx, f.span, &cwd)?;
+            let sm = tcx.sess.source_map();
+            let lo = sm.lookup_char_pos(span.lo());
+            let hi = sm.lookup_char_pos(span.hi());
+            Some(san_sarif::Record {
+                path,
+                start_line: lo.line as u32,
+                start_column: lo.col.0 as u32 + 1,
+                end_line: hi.line as u32,
+                end_column: hi.col.0 as u32 + 1,
+                rule_id: f.rule_id.to_string(),
+                level: match f.severity {
+                    san::Severity::Error => san_sarif::Level::Error,
+                    san::Severity::Warning => san_sarif::Level::Warning,
+                    san::Severity::Info => san_sarif::Level::Note,
+                },
+                message: f.message.clone(),
+            })
+        })
+        .collect();
+    let stem = tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).to_string();
+    if let Err(e) = san_sarif::write_records(dir, &stem, &records) {
+        eprintln!(
+            "san: failed to write SARIF findings to {}: {e}",
+            dir.display()
+        );
+    }
+}
+
+/// Map a span to a location in a real source file. Spans inside macros
+/// defined outside the local file system (e.g. std's, whose paths are
+/// remapped to `/rustc/<hash>/...`) are moved to their outermost call site.
+fn locate(tcx: TyCtxt<'_>, span: Span, cwd: &Path) -> Option<(PathBuf, Span)> {
+    let sm = tcx.sess.source_map();
+    let file_of = |span: Span| -> Option<PathBuf> {
+        let file = sm.lookup_source_file(span.lo());
+        let FileName::Real(real) = &file.name else {
+            return None;
+        };
+        let path = real.local_path()?;
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            cwd.join(path)
+        };
+        path.is_file().then_some(path)
+    };
+    if span.is_dummy() {
+        return None;
+    }
+    if let Some(path) = file_of(span) {
+        return Some((path, span));
+    }
+    let callsite = span.source_callsite();
+    file_of(callsite).map(|path| (path, callsite))
 }
 
 fn detect_sysroot() -> Option<String> {
@@ -74,14 +154,22 @@ fn main() -> ExitCode {
 
     // Cargo probes the wrapper with `san rustc -vV` to get version info.
     // Passthrough directly to the real rustc for any non-compilation invocation.
-    let is_version_probe = args.iter().any(|a| a == "-vV" || a == "--version" || a == "-V");
-    let is_print_only = args.iter().any(|a| a.starts_with("--print=") || a == "--print");
+    let is_version_probe = args
+        .iter()
+        .any(|a| a == "-vV" || a == "--version" || a == "-V");
+    let is_print_only = args
+        .iter()
+        .any(|a| a.starts_with("--print=") || a == "--print");
     if is_version_probe || is_print_only {
         let status = std::process::Command::new(&args[0])
             .args(&args[1..])
             .status()
             .unwrap_or_else(|e| panic!("failed to run rustc: {e}"));
-        return if status.success() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
+        return if status.success() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
     }
 
     let has_sysroot = args

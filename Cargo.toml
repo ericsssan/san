@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/san",
+    "crates/san-sarif",
     "crates/san-driver",
     "crates/cargo-san",
 ]
@@ -15,3 +16,4 @@ authors = ["Eric San"]
 
 [workspace.dependencies]
 san = { path = "crates/san" }
+san-sarif = { path = "crates/san-sarif" }
