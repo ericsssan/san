@@ -96,7 +96,7 @@ pub fn extract_summary<'tcx>(
     // are reflected in the summary.
     let mut joined: Option<BlockState> = None;
     for (bb, block_data) in body.basic_blocks.iter_enumerated() {
-        let Some(term) = &block_data.terminator else { continue };
+        let term = &block_data.terminator;
         if !matches!(term.kind, rustc_middle::mir::TerminatorKind::Return) {
             continue;
         }

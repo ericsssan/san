@@ -3,7 +3,7 @@ use std::io::BorrowedBuf;
 
 fn main() {
     let mut buf = [0u8; 64];
-    let mut bb: BorrowedBuf<'_> = buf.as_mut_slice().into();
+    let mut bb: BorrowedBuf<'_, u8> = buf.as_mut_slice().into();
     let mut cursor = bb.unfilled();
 
     // Actually write some data first.

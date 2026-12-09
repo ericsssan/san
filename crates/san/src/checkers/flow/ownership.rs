@@ -50,7 +50,7 @@ impl Checker for OwnershipProtocol {
                 continue;
             };
 
-            let Some(terminator) = &block_data.terminator else { continue };
+            let terminator = &block_data.terminator;
 
             match &terminator.kind {
                 TerminatorKind::Return => {
@@ -207,7 +207,7 @@ impl Checker for OwnershipProtocol {
 /// into? Freeing the receiver's owned buffer is correct in both.
 fn is_drop_method<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
     use rustc_middle::ty::InstanceKind;
-    if matches!(body.source.instance, InstanceKind::DropGlue(..)) {
+    if matches!(body.source.instance, InstanceKind::Shim(rustc_middle::ty::ShimKind::DropGlue(..))) {
         return true;
     }
     let Some(drop_trait) = tcx.lang_items().drop_trait() else { return false };

@@ -36,7 +36,7 @@ impl Checker for EpochGuard {
                 continue;
             };
 
-            let Some(terminator) = &block_data.terminator else { continue };
+            let terminator = &block_data.terminator;
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
             let path = tcx.def_path_str(def_id);

@@ -49,7 +49,7 @@ impl Checker for PinNewUnchecked {
         let mut findings = Vec::new();
 
         for (bb, block_data) in body.basic_blocks.iter_enumerated() {
-            let Some(terminator) = &block_data.terminator else { continue };
+            let terminator = &block_data.terminator;
 
             // pin_project!/pin! and similar widely-audited macros expand to
             // Pin::new_unchecked calls that are structurally correct by construction.

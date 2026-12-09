@@ -42,7 +42,7 @@ impl Checker for PrecondPropagation {
         };
 
         for (bb, block_data) in body.basic_blocks.iter_enumerated() {
-            let Some(term) = &block_data.terminator else { continue };
+            let term = &block_data.terminator;
             let TerminatorKind::Call { func, args, .. } = &term.kind else { continue };
             let Some((callee_def_id, _)) = func.const_fn_def() else { continue };
 

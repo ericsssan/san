@@ -1,4 +1,4 @@
 [toolchain]
-channel = "nightly-2026-05-20"
+channel = "nightly-2026-12-09"
 components = ["rustc-dev", "llvm-tools-preview", "rust-src"]
 profile = "minimal"

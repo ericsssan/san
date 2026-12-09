@@ -76,7 +76,7 @@ pub fn extract_precond_summary<'tcx>(
     let mut summary = PrecondSummary::default();
 
     for (bb, block_data) in body.basic_blocks.iter_enumerated() {
-        let Some(term) = &block_data.terminator else { continue };
+        let term = &block_data.terminator;
         let TerminatorKind::Call { func, args, .. } = &term.kind else { continue };
         let Some((def_id, _)) = func.const_fn_def() else { continue };
         let Some(state) = flow.state_before_terminator(tcx, body, bb) else { continue };

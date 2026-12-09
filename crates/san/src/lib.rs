@@ -201,7 +201,7 @@ pub fn debug_print_all_paths(tcx: TyCtxt<'_>) {
         }
         let body = tcx.optimized_mir(def_id);
         for block_data in body.basic_blocks.iter() {
-            let Some(terminator) = &block_data.terminator else { continue };
+            let terminator = &block_data.terminator;
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((callee_def_id, _)) = func.const_fn_def() else { continue };
             let path = tcx.def_path_str(callee_def_id);
@@ -306,7 +306,7 @@ pub fn run_checks(tcx: TyCtxt<'_>) -> Vec<Finding> {
             let mut next = Vec::new();
             for &def_id in &frontier {
                 for bb in tcx.optimized_mir(def_id).basic_blocks.iter() {
-                    let Some(term) = &bb.terminator else { continue };
+                    let term = &bb.terminator;
                     let TerminatorKind::Call { func, .. } = &term.kind else { continue };
                     let Some((callee, _)) = func.const_fn_def() else { continue };
                     if in_set.contains(&callee) || ext_count >= MAX_EXTERNAL_FNS {

@@ -124,9 +124,7 @@ fn run_fixpoint<'tcx>(
         for stmt in &block_data.statements {
             apply_statement(&mut state, tcx, body, stmt);
         }
-        if let Some(term) = &block_data.terminator {
-            apply_terminator(&mut state, tcx, body, bb, term, summaries);
-        }
+        apply_terminator(&mut state, tcx, body, bb, &block_data.terminator, summaries);
 
         // Propagate to each successor. For a `SwitchInt` on a comparison
         // temporary, refine the per-edge state so the taken branch records the
@@ -134,9 +132,7 @@ fn run_fixpoint<'tcx>(
         // edge). All other terminators propagate the same exit state unchanged.
         for succ in block_successors(block_data) {
             let mut edge_state = state.clone();
-            if let Some(term) = &block_data.terminator {
-                refine_switchint_edge(&mut edge_state, term, succ);
-            }
+            refine_switchint_edge(&mut edge_state, &block_data.terminator, succ);
             let changed = match &entry_states[succ.index()] {
                 None => {
                     entry_states[succ.index()] = Some(edge_state);
@@ -161,12 +157,10 @@ fn run_fixpoint<'tcx>(
 }
 
 fn block_successors(block_data: &BasicBlockData<'_>) -> Vec<BasicBlock> {
-    let Some(term) = &block_data.terminator else {
-        return vec![];
-    };
+    let term = &block_data.terminator;
     use TerminatorKind::*;
     match &term.kind {
-        Goto { target } => vec![*target],
+        Goto { target, .. } => vec![*target],
         SwitchInt { targets, .. } => targets.all_targets().to_vec(),
         Return | Unreachable | CoroutineDrop | TailCall { .. } => vec![],
         Call { target, unwind, .. } => {

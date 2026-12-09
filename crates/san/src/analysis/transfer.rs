@@ -1127,7 +1127,7 @@ pub fn apply_terminator<'tcx>(
                     // Only resolve if this is a trait method (trait_of_assoc returns Some).
                     let is_trait_method = tcx.trait_of_assoc(id).is_some();
                     if is_trait_method {
-                        let typing_env = TypingEnv::post_analysis(tcx, body.source.def_id());
+                        let typing_env = TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id());
                         Instance::try_resolve(tcx, typing_env, id, substs)
                             .ok()
                             .flatten()
