@@ -1,4 +1,8 @@
 /target
+target/
+
+# compiled Rust libraries (e.g. rustc scratch output) never belong in git
+*.rlib
 fixtures/*/target/
 fixtures/*/mir_dump/
 .envrc
@@ -16,7 +20,6 @@ fixtures/*/mir_dump/
 /hashmap_disjoint
 /intrinsics_test
 /lazy_lock_force_mut
-/librust_out.rlib
 /main
 /new_slice_ops2
 /once_lock
