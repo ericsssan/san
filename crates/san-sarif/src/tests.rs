@@ -407,3 +407,12 @@ fn catalog_is_sorted_unique_and_points_at_real_sources() {
         assert!(r.id.len() <= 255);
     }
 }
+
+#[test]
+fn write_records_requires_existing_dir() {
+    let dir = temp_dir("nodir");
+    let missing = dir.join("not-created");
+    assert!(write_records(&missing, "c", &[]).is_err());
+    assert!(!missing.exists());
+    fs::remove_dir_all(&dir).unwrap();
+}

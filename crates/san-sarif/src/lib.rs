@@ -168,8 +168,10 @@ impl Record {
 /// Write `records` to a fresh file in `dir`. `stem` should identify the
 /// invocation (e.g. crate name); the process id is appended so parallel
 /// compilations never collide.
+///
+/// `dir` must already exist: it is created (privately) by `cargo san`, and
+/// the driver deliberately never creates it itself.
 pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<PathBuf> {
-    fs::create_dir_all(dir)?;
     let stem: String = stem
         .chars()
         .map(|c| {

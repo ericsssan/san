@@ -117,12 +117,30 @@ fn source_root(cargo_args: &[String]) -> PathBuf {
     .unwrap_or(workspace)
 }
 
-fn fresh_findings_dir() -> PathBuf {
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or_default();
-    env::temp_dir().join(format!("san-sarif-{}-{nanos}", process::id()))
+/// Create a new, private directory for san-driver's per-crate findings.
+///
+/// The directory is created here (never by the driver) with `create_dir`,
+/// which fails if the path already exists, and is owner-only on Unix, so on
+/// a shared temp dir another user cannot pre-create it or plant findings.
+fn create_findings_dir() -> std::io::Result<PathBuf> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let base = env::temp_dir();
+    let mut last_err = None;
+    for attempt in 0..100u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let dir = base.join(format!("san-sarif-{}-{nanos}-{attempt}", process::id()));
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last_err = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("no free directory name")))
 }
 
 fn write_sarif(findings_dir: &Path, out: &Path, root: &Path) -> Result<usize, String> {
@@ -172,7 +190,12 @@ fn main() {
     // For SARIF, san-driver drops per-crate findings into a fresh directory.
     // The directory name is tracked in each crate's dep-info, so a new one
     // also forces cargo to re-analyze every workspace crate.
-    let findings_dir = args.sarif.as_ref().map(|_| fresh_findings_dir());
+    let findings_dir = args.sarif.as_ref().map(|_| {
+        create_findings_dir().unwrap_or_else(|e| {
+            eprintln!("error: failed to create a temporary findings directory: {e}");
+            process::exit(1);
+        })
+    });
     match &findings_dir {
         Some(dir) => cmd.env(san_sarif::FINDINGS_DIR_ENV, dir),
         None => cmd.env_remove(san_sarif::FINDINGS_DIR_ENV),
