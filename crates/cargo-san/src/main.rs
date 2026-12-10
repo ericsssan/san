@@ -115,13 +115,18 @@ fn git_tracked_files(root: &Path) -> Option<Vec<String>> {
     if !out.status.success() {
         return None;
     }
-    let list = String::from_utf8(out.stdout).ok()?;
-    Some(
-        list.split('\0')
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
+    Some(parse_ls_files(&out.stdout))
+}
+
+/// Split `git ls-files -z` output. Each name is converted on its own (lossy,
+/// like the paths it is compared against), so one non-UTF-8 file name
+/// cannot discard the whole list.
+fn parse_ls_files(stdout: &[u8]) -> Vec<String> {
+    stdout
+        .split(|&b| b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect()
 }
 
 /// Cargo's target directory for this invocation: `--target-dir` if given,
@@ -282,14 +287,29 @@ fn run(args: &Args) -> i32 {
                 }
             };
             let root = source_root(&args.cargo);
-            let target = target_dir(&args.cargo);
+            // Cargo's target dir is excluded only together with the list of
+            // git-tracked files, which are never excluded. Without that list
+            // (not a git checkout, git failed) nothing is excluded: fail
+            // closed rather than let a repo-chosen target dir hide sources.
+            let tracked = git_tracked_files(&root);
+            let target = match tracked {
+                Some(_) => target_dir(&args.cargo),
+                None => {
+                    eprintln!(
+                        "san: {} is not a git checkout; keeping findings in cargo's target \
+                         directory in the SARIF log",
+                        root.display()
+                    );
+                    None
+                }
+            };
             cmd.env(san_sarif::FINDINGS_DIR_ENV, &dir.0)
                 .env(san_sarif::ROOT_ENV, &root);
             match target.as_ref().and_then(|t| env::join_paths([t]).ok()) {
                 Some(list) => cmd.env(san_sarif::EXCLUDE_ENV, list),
                 None => cmd.env_remove(san_sarif::EXCLUDE_ENV),
             };
-            Some((out, dir, root, target))
+            Some((out, dir, root, target.zip(tracked)))
         }
         None => {
             cmd.env_remove(san_sarif::FINDINGS_DIR_ENV)
@@ -311,11 +331,8 @@ fn run(args: &Args) -> i32 {
     if let Some((out, dir, root, target)) = &sarif {
         // Built after cargo ran, so the target dir exists and canonicalizes.
         let mut scope = san_sarif::SourceScope::new(root);
-        if let Some(target) = target {
-            scope = scope.exclude(target);
-        }
-        if let Some(tracked) = git_tracked_files(root) {
-            scope = scope.keep_tracked(tracked);
+        if let Some((target, tracked)) = target {
+            scope = scope.exclude(target).keep_tracked(tracked.iter().cloned());
         }
         match write_sarif(&dir.0, out, &scope) {
             Ok(summary) => {
@@ -420,6 +437,16 @@ mod tests {
             cargo_flag(&s(&["--target-dir", "t"]), "--target-dir"),
             Some("t")
         );
+    }
+
+    #[test]
+    fn ls_files_output_survives_non_utf8_names() {
+        let out = b"src/lib.rs\0bad\xffname.rs\0src/main.rs\0";
+        let files = parse_ls_files(out);
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0], "src/lib.rs");
+        assert_eq!(files[2], "src/main.rs");
+        assert!(parse_ls_files(b"").is_empty());
     }
 
     #[test]

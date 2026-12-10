@@ -110,7 +110,9 @@ The log contains no absolute paths. A finding that cannot be placed in a
 repository file is left out of the log (it is still printed, and `cargo san`
 reports how many were left out). That includes code a build script generates
 into cargo's target directory (e.g. bindgen or prost output pulled in with
-`include!`), since it is not in git. Symlinks are resolved first.
+`include!`), since it is not in git. Files git tracks are never left out, and
+outside a git checkout nothing in the target directory is left out either.
+Symlinks are resolved first.
 
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
