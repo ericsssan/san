@@ -32,27 +32,21 @@ impl Checker for UnwrapUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("Option::<T>::unwrap_unchecked")
-                || path.ends_with("Option::unwrap_unchecked")
-            {
+            let (fn_name, note) = if path.is("std::option::Option::unwrap_unchecked") {
                 (
                     "Option::unwrap_unchecked",
                     "UB if called on None; use unwrap() or expect() if the None case \
                      is not provably impossible",
                 )
-            } else if path.ends_with("Result::<T, E>::unwrap_unchecked")
-                || path.ends_with("Result::unwrap_unchecked")
-            {
+            } else if path.is("std::result::Result::unwrap_unchecked") {
                 (
                     "Result::unwrap_unchecked",
                     "UB if called on Err; use unwrap() or expect() if Err is not \
                      provably impossible",
                 )
-            } else if path.ends_with("Result::<T, E>::unwrap_err_unchecked")
-                || path.ends_with("Result::unwrap_err_unchecked")
-            {
+            } else if path.is("std::result::Result::unwrap_err_unchecked") {
                 (
                     "Result::unwrap_err_unchecked",
                     "UB if called on Ok; use unwrap_err() if Ok is not provably impossible",

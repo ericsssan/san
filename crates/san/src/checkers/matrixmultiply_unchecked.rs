@@ -47,27 +47,27 @@ impl Checker for MatrixmultiplyUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let (fn_name, note) = if path.ends_with("::sgemm") {
+            let path = crate::items::item(tcx, def_id);
+            let (fn_name, note) = if path.is("matrixmultiply::sgemm") {
                 (
                     "sgemm (f32)",
                     "all pointer arguments must point to valid allocations of the declared size; \
                      incorrect dimensions or strides cause OOB reads/writes (UB); \
                      verify layout (row-major vs column-major) before calling",
                 )
-            } else if path.ends_with("::dgemm") {
+            } else if path.is("matrixmultiply::dgemm") {
                 (
                     "dgemm (f64)",
                     "all pointer arguments must point to valid allocations; \
                      incorrect strides or dimensions produce OOB reads/writes (UB)",
                 )
-            } else if path.ends_with("::cgemm") {
+            } else if path.is("matrixmultiply::cgemm") {
                 (
                     "cgemm (c32)",
                     "complex single-precision GEMM; each complex element is 2 floats; \
                      pointers must be valid for m*k, k*n, m*n complex elements respectively",
                 )
-            } else if path.ends_with("::zgemm") {
+            } else if path.is("matrixmultiply::zgemm") {
                 (
                     "zgemm (c64)",
                     "complex double-precision GEMM; pointers must be valid for m*k, k*n, m*n \

@@ -38,8 +38,7 @@ impl Checker for CloneToUninitImpl {
                 continue;
             }
             let Some(trait_def_id) = trait_impl.trait_ref.trait_def_id() else { continue };
-            let trait_path = tcx.def_path_str(trait_def_id);
-            if !trait_path.contains("CloneToUninit") {
+            if !crate::items::def_is(tcx, trait_def_id, "std::clone::CloneToUninit") {
                 continue;
             }
 

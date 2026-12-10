@@ -31,9 +31,9 @@ impl Checker for CharFromU32Unchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
             // Actual path: `std::char::methods::<impl char>::from_u32_unchecked`
-            if !path.ends_with("::from_u32_unchecked") || !path.contains("char") {
+            if !path.is_any(&["<char>::from_u32_unchecked", "std::char::from_u32_unchecked"]) {
                 continue;
             }
 

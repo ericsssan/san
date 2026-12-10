@@ -41,20 +41,16 @@ impl Checker for NixFork {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            // from_sigset_t_unchecked: _unchecked suffix carries the contract; no crate filter.
-            // fork/signal/sigaction: names are too generic without the nix module path.
-            let (fn_name, note) = if path.ends_with("::from_sigset_t_unchecked") {
+            let (fn_name, note) = if path.is("nix::sys::signal::SigSet::from_sigset_t_unchecked") {
                 (
                     "from_sigset_t_unchecked",
                     "constructs a SigSet from a raw libc::sigset_t without validation; an \
                      uninitialized or corrupted sigset causes subsequent signal mask operations \
                      (sigprocmask, pthread_sigmask) to manipulate wrong or undefined signal masks",
                 )
-            } else if !path.contains("nix") {
-                continue;
-            } else if path.ends_with("unistd::fork") {
+            } else if path.is("nix::unistd::fork") {
                 (
                     "nix::unistd::fork",
                     "child process may only call async-signal-safe functions before exec(); \
@@ -62,7 +58,7 @@ impl Checker for NixFork {
                      (inherited mutexes may be locked by dead threads); use std::process::Command \
                      or the fork-exec idiom with careful child-side code review",
                 )
-            } else if path.ends_with("signal::signal") && path.contains("sys") {
+            } else if path.is("nix::sys::signal::signal") {
                 (
                     "nix::sys::signal::signal",
                     "signal handler runs asynchronously in an interrupted context; only \
@@ -70,7 +66,7 @@ impl Checker for NixFork {
                      locking a mutex, or using stdio is UB; prefer signal_hook crate for safe \
                      signal handling via pipe or atomic writes",
                 )
-            } else if path.ends_with("signal::sigaction") && path.contains("sys") {
+            } else if path.is("nix::sys::signal::sigaction") {
                 (
                     "nix::sys::signal::sigaction",
                     "installs a signal handler via sigaction(2); handler must be async-signal-safe; \

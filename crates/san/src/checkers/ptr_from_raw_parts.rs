@@ -39,23 +39,23 @@ impl Checker for PtrFromRawParts {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("ptr::from_raw_parts_mut") {
+            let (fn_name, note) = if path.is("std::ptr::from_raw_parts_mut") {
                 (
                     "ptr::from_raw_parts_mut",
                     "for trait objects: vtable metadata must match the concrete type behind \
                      the data pointer exactly — type confusion is immediate UB; \
                      for slices: len must not exceed the backing allocation",
                 )
-            } else if path.ends_with("ptr::from_raw_parts") {
+            } else if path.is("std::ptr::from_raw_parts") {
                 (
                     "ptr::from_raw_parts",
                     "for trait objects: vtable metadata must match the concrete type behind \
                      the data pointer exactly — type confusion is immediate UB; \
                      for slices: len must not exceed the backing allocation",
                 )
-            } else if path.contains("NonNull") && path.ends_with("::from_raw_parts") {
+            } else if path.owner_is(crate::items::NON_NULL) && path.name_is("from_raw_parts") {
                 (
                     "NonNull::from_raw_parts",
                     "data pointer must be non-null and properly aligned; \

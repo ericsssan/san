@@ -46,10 +46,15 @@ impl Checker for AllocatorImpl {
                 continue;
             }
             let Some(trait_def_id) = trait_impl.trait_ref.trait_def_id() else { continue };
-            let trait_path = tcx.def_path_str(trait_def_id);
-            // Match core::alloc::Allocator / alloc::alloc::Allocator (the nightly per-collection allocator).
-            // Use ends_with so we don't accidentally match custom crate types named Allocator.
-            if !trait_path.ends_with("alloc::Allocator") {
+            // core::alloc::Allocator (the nightly per-collection allocator) or
+            // its stable copy allocator_api2::alloc::Allocator (used by
+            // hashbrown and bumpalo) — not a user trait that happens to be
+            // named Allocator.
+            if !crate::items::def_is_any(
+                tcx,
+                trait_def_id,
+                &["std::alloc::Allocator", "allocator_api2::alloc::Allocator"],
+            ) {
                 continue;
             }
 

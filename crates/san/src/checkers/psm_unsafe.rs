@@ -41,13 +41,9 @@ impl Checker for PsmUnsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.starts_with("psm::") {
-                continue;
-            }
-
-            let (fn_name, note) = if path == "psm::on_stack" {
+            let (fn_name, note) = if path.is("psm::on_stack") {
                 (
                     "psm::on_stack",
                     "executes `callback` on a caller-provided stack region; `base` must point \
@@ -55,7 +51,7 @@ impl Checker for PsmUnsafe {
                      bytes; undersized or misaligned stacks silently corrupt adjacent memory; \
                      stack overflow within the callback is undetectable and causes UB",
                 )
-            } else if path == "psm::replace_stack" {
+            } else if path.is("psm::replace_stack") {
                 (
                     "psm::replace_stack",
                     "switches to the provided stack and never returns — all RAII destructors \

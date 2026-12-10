@@ -47,13 +47,9 @@ impl Checker for SignalHookUnsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.starts_with("signal_hook_registry::") {
-                continue;
-            }
-
-            let (fn_name, note) = if path == "signal_hook_registry::register" {
+            let (fn_name, note) = if path.is("signal_hook_registry::register") {
                 (
                     "signal_hook_registry::register",
                     "handler executes asynchronously inside any thread at any point; \
@@ -61,14 +57,16 @@ impl Checker for SignalHookUnsafe {
                      no Rust I/O, no mutex locking, no panicking; use atomics or a \
                      self-pipe pattern to communicate with non-handler code",
                 )
-            } else if path == "signal_hook_registry::register_sigaction" {
+            } else if path.is("signal_hook_registry::register_sigaction") {
                 (
                     "signal_hook_registry::register_sigaction",
                     "same async-signal-safety constraints as `register`; the `&siginfo_t` \
                      passed to the handler must not be stored or used after the handler returns",
                 )
-            } else if path == "signal_hook_registry::register_unchecked"
-                || path == "signal_hook_registry::register_signal_unchecked"
+            } else if path.is_any(&[
+                "signal_hook_registry::register_unchecked",
+                "signal_hook_registry::register_signal_unchecked",
+            ])
             {
                 (
                     "signal_hook_registry::register_unchecked",

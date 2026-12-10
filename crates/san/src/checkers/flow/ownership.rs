@@ -94,7 +94,7 @@ impl Checker for OwnershipProtocol {
                     }) else {
                         continue;
                     };
-                    let path = tcx.def_path_str(def_id);
+                    let path = crate::items::item(tcx, def_id);
 
                     // Determine which argument locals this call frees: directly via
                     // `from_raw`, or via a callee summarised as reconstituting a
@@ -218,26 +218,27 @@ fn is_drop_method<'tcx>(tcx: TyCtxt<'tcx>, body: &Body<'tcx>) -> bool {
         && tcx.impl_trait_ref(impl_id).skip_binder().def_id == drop_trait
 }
 
-fn from_raw_short(path: &str) -> &str {
-    if path.ends_with("dealloc") {
+fn from_raw_short(item: &crate::items::Item<'_>) -> &'static str {
+    use crate::items::{ARC, ARC_WEAK, BOX, CSTRING, RC, RC_WEAK, STRING, THREAD, VEC};
+    if item.is("std::alloc::dealloc") || item.is_extern_fn("__rust_dealloc") {
         "alloc::dealloc"
-    } else if path.contains("triomphe") {
+    } else if item.crate_is("triomphe") {
         "triomphe::Arc::from_raw"
-    } else if path.contains("Weak") {
+    } else if item.owner_in(&[RC_WEAK, ARC_WEAK]) {
         "Weak::from_raw"
-    } else if path.contains("Box") {
+    } else if item.owner_is(BOX) {
         "Box::from_raw"
-    } else if path.contains("Arc") {
+    } else if item.owner_is(ARC) {
         "Arc::from_raw"
-    } else if path.contains("Rc") {
+    } else if item.owner_is(RC) {
         "Rc::from_raw"
-    } else if path.contains("Vec") {
+    } else if item.owner_is(VEC) {
         "Vec::from_raw_parts"
-    } else if path.contains("String") {
+    } else if item.owner_is(STRING) {
         "String::from_raw_parts"
-    } else if path.contains("CString") {
+    } else if item.owner_is(CSTRING) {
         "CString::from_raw"
-    } else if path.contains("Thread") {
+    } else if item.owner_is(THREAD) {
         "Thread::from_raw"
     } else {
         "from_raw"

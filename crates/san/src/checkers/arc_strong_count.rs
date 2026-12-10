@@ -46,13 +46,12 @@ impl Checker for ArcStrongCount {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::increment_strong_count")
-                && (path.contains("Arc") || path.contains("Rc"))
+            let (fn_name, note) = if path.is_method_of_any(&[crate::items::ARC, crate::items::RC], "increment_strong_count")
             {
-                let type_name = if path.contains("Arc") { "Arc" } else { "Rc" };
-                let fn_name = if path.contains("Arc") {
+                let type_name = if path.owner_is(crate::items::ARC) { "Arc" } else { "Rc" };
+                let fn_name = if path.owner_is(crate::items::ARC) {
                     "Arc::increment_strong_count"
                 } else {
                     "Rc::increment_strong_count"
@@ -67,11 +66,10 @@ impl Checker for ArcStrongCount {
                          `{type_name}` was dropped is use-after-free"
                     ),
                 )
-            } else if path.ends_with("::decrement_strong_count")
-                && (path.contains("Arc") || path.contains("Rc"))
+            } else if path.is_method_of_any(&[crate::items::ARC, crate::items::RC], "decrement_strong_count")
             {
-                let type_name = if path.contains("Arc") { "Arc" } else { "Rc" };
-                let fn_name = if path.contains("Arc") {
+                let type_name = if path.owner_is(crate::items::ARC) { "Arc" } else { "Rc" };
+                let fn_name = if path.owner_is(crate::items::ARC) {
                     "Arc::decrement_strong_count"
                 } else {
                     "Rc::decrement_strong_count"
@@ -85,11 +83,10 @@ impl Checker for ArcStrongCount {
                          must be exactly balanced with prior increments or clones"
                     ),
                 )
-            } else if path.ends_with("::increment_strong_count_in")
-                && (path.contains("Arc") || path.contains("Rc"))
+            } else if path.is_method_of_any(&[crate::items::ARC, crate::items::RC], "increment_strong_count_in")
             {
-                let type_name = if path.contains("Arc") { "Arc" } else { "Rc" };
-                let fn_name = if path.contains("Arc") {
+                let type_name = if path.owner_is(crate::items::ARC) { "Arc" } else { "Rc" };
+                let fn_name = if path.owner_is(crate::items::ARC) {
                     "Arc::increment_strong_count_in"
                 } else {
                     "Rc::increment_strong_count_in"
@@ -102,11 +99,10 @@ impl Checker for ArcStrongCount {
                          exactly match the one used when the `{type_name}` was created"
                     ),
                 )
-            } else if path.ends_with("::decrement_strong_count_in")
-                && (path.contains("Arc") || path.contains("Rc"))
+            } else if path.is_method_of_any(&[crate::items::ARC, crate::items::RC], "decrement_strong_count_in")
             {
-                let type_name = if path.contains("Arc") { "Arc" } else { "Rc" };
-                let fn_name = if path.contains("Arc") {
+                let type_name = if path.owner_is(crate::items::ARC) { "Arc" } else { "Rc" };
+                let fn_name = if path.owner_is(crate::items::ARC) {
                     "Arc::decrement_strong_count_in"
                 } else {
                     "Rc::decrement_strong_count_in"

@@ -46,92 +46,92 @@ impl Checker for PtrArith {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
             // Match raw pointer arithmetic and NonNull::add/sub/offset variants.
-            let is_ptr_type = path.contains("const_ptr")
-                || path.contains("mut_ptr")
-                || path.contains("NonNull");
+            let is_ptr_type = path.owner_is(crate::items::RAW_CONST)
+                || path.owner_is(crate::items::RAW_MUT)
+                || path.owner_is(crate::items::NON_NULL);
             if !is_ptr_type {
                 continue;
             }
 
-            let message = if path.ends_with("::wrapping_byte_offset") {
+            let message = if path.name_is("wrapping_byte_offset") {
                 "`ptr::wrapping_byte_offset` (wrapping, byte) — result may be outside the \
                  allocation; must not be dereferenced unless provably within bounds"
                     .to_string()
-            } else if path.ends_with("::wrapping_byte_add") {
+            } else if path.name_is("wrapping_byte_add") {
                 "`ptr::wrapping_byte_add` (wrapping, byte) — result may be outside the \
                  allocation; must not be dereferenced unless provably within bounds"
                     .to_string()
-            } else if path.ends_with("::wrapping_byte_sub") {
+            } else if path.name_is("wrapping_byte_sub") {
                 "`ptr::wrapping_byte_sub` (wrapping, byte) — result may be outside the \
                  allocation; must not be dereferenced unless provably within bounds"
                     .to_string()
-            } else if path.ends_with("::wrapping_add") {
+            } else if path.name_is("wrapping_add") {
                 "`ptr::wrapping_add` (wrapping) — result may be outside the allocation; \
                  must not be dereferenced unless provably within bounds"
                     .to_string()
-            } else if path.ends_with("::wrapping_sub") {
+            } else if path.name_is("wrapping_sub") {
                 "`ptr::wrapping_sub` (wrapping) — result may be outside the allocation; \
                  must not be dereferenced unless provably within bounds"
                     .to_string()
-            } else if path.ends_with("::wrapping_offset") {
+            } else if path.name_is("wrapping_offset") {
                 "`ptr::wrapping_offset` (wrapping) — result may be outside the allocation; \
                  must not be dereferenced unless provably within bounds"
                     .to_string()
-            } else if path.ends_with("::add") {
+            } else if path.name_is("add") {
                 "`ptr::add` — both original and result must stay within the same \
                  allocation; offset*size_of::<T>() must not overflow isize; \
                  going before the start of an allocation is UB"
                     .to_string()
-            } else if path.ends_with("::sub") {
+            } else if path.name_is("sub") {
                 "`ptr::sub` — both original and result must stay within the same \
                  allocation; offset*size_of::<T>() must not overflow isize; \
                  going before the start of an allocation is UB"
                     .to_string()
-            } else if path.ends_with("::offset") {
+            } else if path.name_is("offset") {
                 "`ptr::offset` — both original and result must stay within the same \
                  allocation; offset*size_of::<T>() must not overflow isize; \
                  going before the start of an allocation is UB"
                     .to_string()
-            } else if path.ends_with("::offset_from") {
+            } else if path.name_is("offset_from") {
                 "`ptr::offset_from` — both self and origin must point into the same \
                  allocated object; cross-allocation offset_from is immediate UB; \
                  result is in units of T, not bytes"
                     .to_string()
-            } else if path.ends_with("::byte_add") {
+            } else if path.name_is("byte_add") {
                 "`ptr::byte_add` — result must stay within the same allocation; \
                  byte offset must not overflow isize; going past the end (or before start) is UB"
                     .to_string()
-            } else if path.ends_with("::byte_sub") {
+            } else if path.name_is("byte_sub") {
                 "`ptr::byte_sub` — result must stay within the same allocation; \
                  byte offset must not overflow isize; going before the start of an allocation is UB"
                     .to_string()
-            } else if path.ends_with("::byte_offset") {
+            } else if path.name_is("byte_offset") {
                 "`ptr::byte_offset` — result must stay within the same allocation; \
                  signed byte offset must not overflow isize; going outside the allocation is UB"
                     .to_string()
-            } else if path.ends_with("::byte_offset_from") {
+            } else if path.name_is("byte_offset_from") {
                 "`ptr::byte_offset_from` — both self and origin must point into the same \
                  allocated object; cross-allocation comparison is immediate UB; \
                  result is in bytes (not T elements)"
                     .to_string()
-            } else if path.ends_with("::sub_ptr") {
+            } else if path.name_is("sub_ptr") {
                 "`ptr::sub_ptr` — self must be >= origin and both must point into the same \
                  allocation; cross-allocation subtraction is UB; result is in units of T"
                     .to_string()
-            } else if path.ends_with("::offset_from_unsigned") {
+            } else if path.name_is("offset_from_unsigned") {
                 "`ptr::offset_from_unsigned` — self must be >= origin and both must point into \
                  the same allocated object; cross-allocation comparison is UB; result is the \
                  distance in units of T (unsigned)"
                     .to_string()
-            } else if path.ends_with("::byte_offset_from_unsigned") {
+            } else if path.name_is("byte_offset_from_unsigned") {
                 "`ptr::byte_offset_from_unsigned` — self must be >= origin and both must point \
                  into the same allocated object; cross-allocation comparison is UB; result is \
                  the distance in bytes (unsigned)"
                     .to_string()
-            } else if path.ends_with("::mask") {
+            } else if path.name_is("mask") {
                 "`ptr::mask` — the resulting pointer must still point into the same allocation \
                  as the original; masking bits that cross allocation boundaries produces a \
                  dangling pointer — any dereference would be UB \

@@ -37,17 +37,17 @@ impl Checker for PtrAsRefUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, extra) = if path.ends_with("::as_ref_unchecked")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            let (fn_name, extra) = if path.name_is("as_ref_unchecked")
+                && path.on_raw_ptr()
             {
                 (
                     "as_ref_unchecked",
                     "no check is made for null; pointer must be non-null, valid, aligned, \
                      and point to initialized T; no mutable alias may exist",
                 )
-            } else if path.ends_with("::as_mut_unchecked") && path.contains("mut_ptr") {
+            } else if path.name_is("as_mut_unchecked") && path.owner_is(crate::items::RAW_MUT) {
                 (
                     "as_mut_unchecked",
                     "no check is made for null; pointer must be non-null, valid, aligned, \

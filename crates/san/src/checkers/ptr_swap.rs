@@ -37,11 +37,10 @@ impl Checker for PtrSwap {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::swap_nonoverlapping")
-                || path.ends_with("ptr::swap_nonoverlapping")
-                || path.ends_with("intrinsics::swap_nonoverlapping")
+            let (fn_name, note) = if (path.name_is("swap_nonoverlapping") && path.on_ptr_like())
+                || path.is("std::ptr::swap_nonoverlapping")
             {
                 (
                     "ptr::swap_nonoverlapping",
@@ -50,9 +49,9 @@ impl Checker for PtrSwap {
                      overlapping regions are immediate UB; common mistake: passing byte \
                      counts instead of element counts",
                 )
-            } else if path.ends_with("ptr::swap")
-                || (path.ends_with("::swap")
-                    && (path.contains("const_ptr") || path.contains("mut_ptr")))
+            } else if path.is("std::ptr::swap")
+                || (path.name_is("swap")
+                    && path.on_raw_ptr())
             {
                 (
                     "ptr::swap",
@@ -61,7 +60,7 @@ impl Checker for PtrSwap {
                      regions may overlap (ptr::swap handles this), but each must be within \
                      a single allocation",
                 )
-            } else if path.ends_with("::swap") && path.contains("NonNull") {
+            } else if path.name_is("swap") && path.owner_is(crate::items::NON_NULL) {
                 (
                     "NonNull::swap",
                     "both NonNull pointers must be properly aligned for T and valid for \

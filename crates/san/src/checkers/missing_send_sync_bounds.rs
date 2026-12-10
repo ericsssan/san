@@ -25,11 +25,9 @@ impl Checker for MissingSendSyncBounds {
 
             // Resolve the implemented trait.
             let Some(trait_def_id) = trait_impl.trait_ref.trait_def_id() else { continue };
-            let trait_path = tcx.def_path_str(trait_def_id);
-
-            let (is_send, trait_name) = if trait_path.contains("marker::Send") {
+            let (is_send, trait_name) = if crate::items::def_is(tcx, trait_def_id, "std::marker::Send") {
                 (true, "Send")
-            } else if trait_path.contains("marker::Sync") {
+            } else if crate::items::def_is(tcx, trait_def_id, "std::marker::Sync") {
                 (false, "Sync")
             } else {
                 continue
@@ -73,8 +71,8 @@ impl Checker for MissingSendSyncBounds {
                         let Some(bound_did) = poly.trait_ref.trait_def_id() else {
                             return false;
                         };
-                        let p = tcx.def_path_str(bound_did);
-                        if is_send { p.contains("marker::Send") } else { p.contains("marker::Sync") }
+                        let marker = if is_send { "std::marker::Send" } else { "std::marker::Sync" };
+                        crate::items::def_is(tcx, bound_did, marker)
                     });
 
                     has_bound.then_some(param_name)

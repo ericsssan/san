@@ -60,6 +60,7 @@ declare -A EXPECTED=(
     [str_mutation]="str_mutation"
     [thread_spawn_unchecked]="thread_spawn_unchecked"
     [unchecked_int_arith]="unchecked_int_arith"
+    [unchecked_int_arith_unbounded]="unchecked_int_arith"
     [maybeuninit_field_init]=""
     [union_field]="union_wrong_field"
     [union_wrong_variant]="union_wrong_field"
@@ -150,6 +151,7 @@ declare -A EXPECTED=(
     [nix_fork]="nix_fork"
     [spin_unsafe]="lock_api_unsafe"
     [triomphe_unchecked]="triomphe_unchecked"
+    [triomphe_arc_from_raw]="triomphe_unchecked"
     [nalgebra_unchecked]="nalgebra_unchecked"
     [zerocopy_unchecked]="zerocopy_unchecked"
     [regex_automata_unchecked]="from_bytes_unchecked"
@@ -158,6 +160,9 @@ declare -A EXPECTED=(
     [matrixmultiply_unchecked_safe]=""
     [hashbrown_map_unchecked]="hashbrown_map_unchecked"
     [hashbrown_map_unchecked_safe]=""
+    [hashbrown_table_disjoint]="disjoint_unchecked_mut"
+    [downcast_unchecked_ref]="downcast_unchecked"
+    [allocator_api2_unsafe]="allocator_impl allocator_methods vec_from_raw_parts"
     [slab_unchecked]="disjoint_unchecked_mut"
     [slab_unchecked_safe]=""
     [slotmap_unchecked]="disjoint_unchecked_mut"
@@ -196,6 +201,8 @@ declare -A EXPECTED=(
     # hello and no_findings_safe_code are negative tests — must produce zero findings
     [hello]=""
     [no_findings_safe_code]=""
+    # user items named like std APIs (Mailbox, fn from_raw, mod rc, ...)
+    [lookalike_names]=""
 )
 
 # Negative fixtures that currently raise known false positives, mapped to the

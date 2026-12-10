@@ -34,6 +34,14 @@ use rustc_middle::ty::{IntTy, TyCtxt, TyKind, UintTy};
 
 pub struct UncheckedIntArith;
 
+/// Integer primitives plus `NonZero` (whose `unchecked_add`/`unchecked_mul`
+/// have the same overflow precondition).
+const INT_ARITH_OWNERS: &[&str] = &[
+    "<i8>", "<i16>", "<i32>", "<i64>", "<i128>", "<isize>",
+    "<u8>", "<u16>", "<u32>", "<u64>", "<u128>", "<usize>",
+    "std::num::NonZero",
+];
+
 impl Checker for UncheckedIntArith {
     fn check<'tcx>(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &crate::analysis::FlowResults) -> Vec<Finding> {
         let mut findings = Vec::new();
@@ -43,87 +51,87 @@ impl Checker for UncheckedIntArith {
             let TerminatorKind::Call { func, args, destination, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.contains("num") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.owner_in(INT_ARITH_OWNERS) {
                 continue;
             }
 
-            let (fn_name, note) = if path.ends_with("::unchecked_add") {
+            let (fn_name, note) = if path.name_is("unchecked_add") {
                 (
                     "unchecked_add",
                     "overflow is UB (not a panic or wrap); the optimizer may \
                      eliminate branches guarded by the assumption that addition cannot overflow",
                 )
-            } else if path.ends_with("::unchecked_sub") {
+            } else if path.name_is("unchecked_sub") {
                 (
                     "unchecked_sub",
                     "underflow is UB; unsigned underflow (lhs < rhs) and signed overflow \
                      are both immediate UB — use `checked_sub` or `wrapping_sub` if unsure",
                 )
-            } else if path.ends_with("::unchecked_mul") {
+            } else if path.name_is("unchecked_mul") {
                 (
                     "unchecked_mul",
                     "overflow is UB; multiplicative overflow on size/length values is a \
                      frequent source of allocator bugs (CVE-class: integer overflow → heap OOB)",
                 )
-            } else if path.ends_with("::unchecked_shl") {
+            } else if path.name_is("unchecked_shl") {
                 (
                     "unchecked_shl",
                     "shift amount must be < bit-width of the type; any larger shift is UB \
                      (not masked like `<<` in C — LLVM may produce poison)",
                 )
-            } else if path.ends_with("::unchecked_shr") {
+            } else if path.name_is("unchecked_shr") {
                 (
                     "unchecked_shr",
                     "shift amount must be < bit-width of the type; any larger shift is UB",
                 )
-            } else if path.ends_with("::unchecked_neg") {
+            } else if path.name_is("unchecked_neg") {
                 (
                     "unchecked_neg",
                     "negating T::MIN is UB (no positive counterpart); for i8: \
                      `(-128i8).unchecked_neg()` is immediately undefined behaviour",
                 )
-            } else if path.ends_with("::unchecked_div") {
+            } else if path.name_is("unchecked_div") {
                 (
                     "unchecked_div",
                     "divisor must be non-zero; dividing by zero is UB (not a panic); \
                      for signed types T::MIN / -1 is also UB (nightly feature `division_unchecked`)",
                 )
-            } else if path.ends_with("::unchecked_rem") {
+            } else if path.name_is("unchecked_rem") {
                 (
                     "unchecked_rem",
                     "divisor must be non-zero; remainder with zero divisor is UB; \
                      for signed types T::MIN % -1 is also UB (nightly feature `division_unchecked`)",
                 )
-            } else if path.ends_with("::unchecked_div_exact") {
+            } else if path.name_is("unchecked_div_exact") {
                 (
                     "unchecked_div_exact",
                     "divisor must be non-zero, self must be exactly divisible by rhs (no remainder), \
                      and for signed types T::MIN / -1 is UB; all three conditions must hold simultaneously \
                      (nightly feature `exact_div`)",
                 )
-            } else if path.ends_with("::unchecked_shl_exact") {
+            } else if path.name_is("unchecked_shl_exact") {
                 (
                     "unchecked_shl_exact",
                     "shift amount must be < bit-width; additionally the shifted-out bits must all \
                      be zero (no 1-bits lost); both conditions are UB if violated \
                      (nightly feature `exact_bitshifts`)",
                 )
-            } else if path.ends_with("::unchecked_shr_exact") {
+            } else if path.name_is("unchecked_shr_exact") {
                 (
                     "unchecked_shr_exact",
                     "shift amount must be < bit-width; the shifted-out low bits must all be zero; \
                      both conditions are UB if violated \
                      (nightly feature `exact_bitshifts`)",
                 )
-            } else if path.ends_with("::unchecked_disjoint_bitor") {
+            } else if path.name_is("unchecked_disjoint_bitor") {
                 (
                     "unchecked_disjoint_bitor",
                     "self and rhs must have no overlapping set bits (self & rhs == 0); \
                      if any bit is set in both, the result is UB; the compiler uses this \
                      to emit a single OR without masking (nightly feature `disjoint_bitor`)",
                 )
-            } else if path.ends_with("::unchecked_funnel_shl") {
+            } else if path.name_is("unchecked_funnel_shl") {
                 (
                     "unchecked_funnel_shl",
                     "shift amount `n` must be < bit-width of the type; a funnel shift \
@@ -131,7 +139,7 @@ impl Checker for UncheckedIntArith {
                      taking the high bits from self and low bits from low; if n >= bit-width, \
                      the result is UB (nightly feature `funnel_shifts`, issue #145686)",
                 )
-            } else if path.ends_with("::unchecked_funnel_shr") {
+            } else if path.name_is("unchecked_funnel_shr") {
                 (
                     "unchecked_funnel_shr",
                     "shift amount `n` must be < bit-width of the type; a funnel shift \
@@ -154,7 +162,7 @@ impl Checker for UncheckedIntArith {
                 let a = arg_local(0);
                 let b = arg_local(1);
 
-                let suppressed = if path.ends_with("::unchecked_add") || path.ends_with("::unchecked_mul") {
+                let suppressed = if path.name_is("unchecked_add") || path.name_is("unchecked_mul") {
                     // suppress when both operands have const_upper and their sum/product can't overflow
                     if let (Some(al), Some(bl)) = (a, b) {
                         let a_ub = state.const_upper.get(&al).copied();
@@ -162,7 +170,7 @@ impl Checker for UncheckedIntArith {
                         if let (Some(au), Some(bu)) = (a_ub, b_ub) {
                             let dest_ty = body.local_decls[destination.local].ty;
                             if let Some(type_max) = uint_type_max(dest_ty) {
-                                if path.ends_with("::unchecked_add") {
+                                if path.name_is("unchecked_add") {
                                     // au + bu <= type_max means no overflow
                                     au.checked_add(bu).map_or(false, |s| s <= type_max)
                                 } else {
@@ -172,15 +180,15 @@ impl Checker for UncheckedIntArith {
                             } else { false }
                         } else { false }
                     } else { false }
-                } else if path.ends_with("::unchecked_sub") {
+                } else if path.name_is("unchecked_sub") {
                     // suppress for unsigned when const_lower[a] >= const_upper[b]
                     if let (Some(al), Some(bl)) = (a, b) {
                         let a_lb = state.const_lower.get(&al).copied().unwrap_or(0);
                         let b_ub = state.const_upper.get(&bl).copied().unwrap_or(u64::MAX);
                         a_lb >= b_ub
                     } else { false }
-                } else if path.ends_with("::unchecked_shl") || path.ends_with("::unchecked_shr")
-                    || path.ends_with("::unchecked_shl_exact") || path.ends_with("::unchecked_shr_exact")
+                } else if path.name_is("unchecked_shl") || path.name_is("unchecked_shr")
+                    || path.name_is("unchecked_shl_exact") || path.name_is("unchecked_shr_exact")
                 {
                     // suppress when shift amount < bit width of type
                     if let Some(shift_local) = b {

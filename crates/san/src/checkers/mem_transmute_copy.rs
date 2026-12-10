@@ -40,29 +40,29 @@ impl Checker for MemTransmuteCopy {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, args)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let (fn_name, extra_note) = if path.ends_with("mem::transmute_copy") {
+            let path = crate::items::item(tcx, def_id);
+            let (fn_name, extra_note) = if path.is("std::mem::transmute_copy") {
                 (
                     "mem::transmute_copy",
                     "unlike transmute, the compiler does NOT check size equality; \
                      size_of::<U>() must not exceed size_of::<T>(); \
                      all copied bytes must be valid for U",
                 )
-            } else if path.ends_with("transmute_prefix") {
+            } else if path.is("?std::mem::transmute_prefix") {
                 (
                     "mem::transmute_prefix",
                     "compiler enforces size_of::<Dst>() <= size_of::<Src>(); \
                      all Dst-sized leading bytes of Src must be valid for Dst \
                      (nightly feature `transmute_prefix`)",
                 )
-            } else if path.ends_with("transmute_neo") {
+            } else if path.is("?std::mem::transmute_neo") {
                 (
                     "mem::transmute_neo",
                     "compiler checks both size AND alignment (stricter than transmute); \
                      still unsafe — all bit patterns of Src must be valid for Dst \
                      (nightly feature `transmute_neo`)",
                 )
-            } else if path.ends_with("conjure_zst") {
+            } else if path.is("?std::mem::conjure_zst") {
                 (
                     "mem::conjure_zst",
                     "creates a T from thin air — UB if T is not a zero-sized type \

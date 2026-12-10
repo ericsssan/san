@@ -36,8 +36,10 @@ impl Checker for FloatToIntUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.contains("to_int_unchecked") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is_method_of_any(crate::items::FLOAT_OWNERS, "to_int_unchecked")
+                && !path.is("std::intrinsics::float_to_int_unchecked")
+            {
                 continue;
             }
 

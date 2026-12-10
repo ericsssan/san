@@ -53,11 +53,12 @@ impl Checker for LayoutUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
             let (fn_name, note) =
-                if path.ends_with("Layout::from_size_align_unchecked")
-                    || path.ends_with("Layout::from_size_alignment_unchecked")
-                {
+                if path.is_method(
+                    "std::alloc::Layout",
+                    &["from_size_align_unchecked", "from_size_alignment_unchecked"],
+                ) {
                     // Flow suppression: if size (arg[0]) has proven const_upper ≤
                     // SAFE_LAYOUT_SIZE, overflow on rounding is impossible — suppress.
                     let size_arg = args.first();
@@ -89,7 +90,7 @@ impl Checker for LayoutUnchecked {
                         continue;
                     }
                 }
-                    let note = if path.ends_with("Layout::from_size_alignment_unchecked") {
+                    let note = if path.name_is("from_size_alignment_unchecked") {
                         "size must not overflow isize::MAX when rounded to the given Alignment; \
                          the `Alignment` type guarantees power-of-two but size overflow is still \
                          unchecked (nightly feature `ptr_alignment_type`)"
@@ -98,8 +99,15 @@ impl Checker for LayoutUnchecked {
                          isize::MAX when rounded to align; use `Layout::from_size_align` \
                          (returns Result) instead"
                     };
-                    (path.rsplit("::").next().unwrap_or("from_size_align_unchecked"), note)
-                } else if path.ends_with("Alignment::new_unchecked") {
+                    (
+                        if path.name_is("from_size_alignment_unchecked") {
+                            "from_size_alignment_unchecked"
+                        } else {
+                            "from_size_align_unchecked"
+                        },
+                        note,
+                    )
+                } else if path.is("std::mem::Alignment::new_unchecked") {
                     (
                         "Alignment::new_unchecked",
                         "align must be a power of two; any other value produces an \

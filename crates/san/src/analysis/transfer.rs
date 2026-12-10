@@ -9,6 +9,7 @@ use crate::analysis::object::{HeapState, InitState, ObjectId};
 use crate::analysis::state::BlockState;
 use crate::analysis::summary::{apply_fn_summary, SummaryMap};
 use crate::analysis::typestate::{ProtocolId, ProtocolState};
+use crate::items::{self, Item, ARC, ARC_WEAK, BOX, CSTRING, MANUALLY_DROP, MAYBE_UNINIT, NON_NULL, RC, RC_WEAK, STRING, THREAD, VEC};
 
 /// Object-id namespace for pointers invalidated by a reallocation, kept clear of
 /// call-site ids (small `bb.index()` values) and summary ids (`SUMMARY_BASE`).
@@ -1155,7 +1156,7 @@ pub fn apply_terminator<'tcx>(
             // summarised as `reallocs_param` (a wrapper like
             // BitVec::into_boxed_slice → Vec::into_boxed_slice).
             let realloc_recv: Option<Local> =
-                if callee.is_some_and(|id| is_reallocating_method(&tcx.def_path_str(id))) {
+                if callee.is_some_and(|id| is_reallocating_method(&items::item(tcx, id))) {
                     args.first().and_then(|a| operand_local(&a.node))
                 } else if let Some(n) =
                     callee.and_then(|id| summaries.get(&id)).and_then(|s| s.reallocs_param)
@@ -1244,7 +1245,7 @@ pub fn apply_terminator<'tcx>(
                 escape_raw_ptr_args(state, body, args);
                 return;
             };
-            let path = tcx.def_path_str(def_id);
+            let path = items::item(tcx, def_id);
 
             // Only track if destination is a plain local (no projection).
             if !destination.projection.is_empty() {
@@ -1292,10 +1293,12 @@ pub fn apply_terminator<'tcx>(
             state.index_bounded_or_eq_for.retain(|&(i, c)| i != dest && c != dest);
             // Record `len()`/`capacity()` results so a following comparison can be
             // attributed to the receiver collection.
-            if path.ends_with("::len") || path.ends_with("::capacity") {
+            // By convention, not by item: any collection's `len`/`capacity`
+            // method (std, heapless, arrayvec, smallvec, user types alike).
+            if path.name_in(&["len", "capacity"]) {
                 if let Some(recv) = first_arg_local(args) {
                     let coll = state.deref_base(recv);
-                    if path.ends_with("::capacity") {
+                    if path.name_is("capacity") {
                         state.cap_of.insert(dest, coll);
                     } else {
                         state.len_of.insert(dest, coll);
@@ -1305,11 +1308,11 @@ pub fn apply_terminator<'tcx>(
             // Record is_nan() / is_finite() results for the `finite` domain.
             // is_nan(recv) → true if NaN; false → finite (not NaN).
             // is_finite(recv) → true if finite; false → NaN or infinite.
-            if path.ends_with("::is_nan") {
+            if path.is_method_of_any(items::FLOAT_OWNERS, "is_nan") {
                 if let Some(recv) = first_arg_local(args) {
                     state.nan_if_true.insert(dest, recv);
                 }
-            } else if path.ends_with("::is_finite") {
+            } else if path.is_method_of_any(items::FLOAT_OWNERS, "is_finite") {
                 if let Some(recv) = first_arg_local(args) {
                     state.finite_if_true.insert(dest, recv);
                 }
@@ -1318,7 +1321,7 @@ pub fn apply_terminator<'tcx>(
             // Deref/DerefMut yield a view of the receiver collection; carry
             // `ref_base` through so a subsequent `PtrMetadata`/`Len` on the
             // result attributes to the collection (heapless::Vec etc.).
-            if path.ends_with("::deref") || path.ends_with("::deref_mut") {
+            if path.is_any_or_impl(&["std::ops::Deref::deref", "std::ops::DerefMut::deref_mut"]) {
                 if let Some(recv) = first_arg_local(args) {
                     state.ref_base.insert(dest, state.deref_base(recv));
                 }
@@ -1334,10 +1337,11 @@ pub fn apply_terminator<'tcx>(
             }
 
             // Thread spawn: from this point on, concurrent env access is unsafe.
-            if path.ends_with("thread::spawn")
-                || path.ends_with("Builder::spawn")
-                || path.ends_with("Builder::spawn_unchecked")
-            {
+            if path.is_any(&[
+                "std::thread::spawn",
+                "std::thread::Builder::spawn",
+                "std::thread::Builder::spawn_unchecked",
+            ]) {
                 state.thread_spawned = true;
             }
 
@@ -1347,12 +1351,12 @@ pub fn apply_terminator<'tcx>(
             // struct-typed keys reaches the same SwitchInt edge suppression as integers.
             // args[0] = &self, args[1] = &other — look through ref_base to get the
             // referent locals.
-            if (path.ends_with("::ne") || path.ends_with("::eq")) && args.len() == 2 {
+            if path.is_any_or_impl(&["std::cmp::PartialEq::ne", "std::cmp::PartialEq::eq"]) && args.len() == 2 {
                 let arg_deref = |idx: usize| -> Option<Local> {
                     args.get(idx).and_then(|a| operand_local(&a.node)).map(|l| state.deref_base(l))
                 };
                 if let (Some(a), Some(b)) = (arg_deref(0), arg_deref(1)) {
-                    if path.ends_with("::ne") {
+                    if path.name_is("ne") {
                         state.ne_pair_if_true.insert(dest, (a, b));
                     } else {
                         state.eq_pair_if_true.insert(dest, (a, b));
@@ -1638,7 +1642,7 @@ pub fn apply_terminator<'tcx>(
                 if crate::is_owned_buffer_accessor(&path) && !state.points_to.contains_key(&dest) {
                     if let Some(arg0) = first_arg_local(args) {
                         let arg0_pts = state.points_to.get(&arg0).cloned();
-                        if std::env::var_os("SAN_DBG2").is_some() && path.contains("as_ptr") {
+                        if std::env::var_os("SAN_DBG2").is_some() && path.name_is("as_ptr") {
                             eprintln!("FALLBACK as_ptr in {:?} arg0={:?} pts={:?}",
                                 tcx.def_path_str(body.source.def_id()), arg0, arg0_pts);
                         }
@@ -1720,26 +1724,30 @@ pub fn apply_terminator<'tcx>(
             // as_ptr()/as_mut_ptr()/as_non_null_ptr() always return a non-null pointer
             // (containers use a dangling pointer for zero-capacity, but never null).
             // This lets NonNull::new_unchecked(vec.as_mut_ptr()) be suppressed.
-            if path.ends_with("::as_ptr")
-                || path.ends_with("::as_mut_ptr")
-                || path.ends_with("::as_non_null_ptr")
-                || path.ends_with("::as_non_null_slice")
-                || path.ends_with("::as_non_null")
-            {
+            // By convention, not by item: container `as_ptr`-style accessors.
+            if path.name_in(&[
+                "as_ptr",
+                "as_mut_ptr",
+                "as_non_null_ptr",
+                "as_non_null_slice",
+                "as_non_null",
+            ]) {
                 state.nonzero.insert(dest);
             }
             // NonNull::dangling() creates a well-typed non-null sentinel pointer
             // (value = align_of::<T>()). It is provably non-null and commonly used
             // as the empty-collection sentinel (e.g. Vec's zero-capacity internal ptr).
             // Suppress nonnull_new_unchecked for locals derived from dangling().
-            if path.ends_with("::dangling") {
+            if path.is_any(&["std::ptr::NonNull::dangling", "std::ptr::dangling", "std::ptr::dangling_mut"]) {
                 state.nonzero.insert(dest);
             }
             // Layout::from_size_align_unchecked(size, _) where size ∈ mul_overflow:
             // mark the resulting Layout as layout_overflow so that alloc(layout)
             // call sites can also fire alloc_size_overflow.
-            if (path.ends_with("Layout::from_size_align_unchecked")
-                || path.ends_with("Layout::from_size_alignment_unchecked"))
+            if path.is_method(
+                "std::alloc::Layout",
+                &["from_size_align_unchecked", "from_size_alignment_unchecked"],
+            )
                 && args.first().and_then(|a| match &a.node {
                     Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => {
                         Some(state.mul_overflow.contains(&p.local))
@@ -1864,27 +1872,25 @@ fn is_mutable_ref_ty<'tcx>(ty: rustc_middle::ty::Ty<'tcx>) -> bool {
 /// `Vec`/`String` methods that may reallocate (and thus move) the backing
 /// buffer, invalidating any raw pointer previously taken into it. Restricted to
 /// Vec/String so unrelated `push`/`insert` (e.g. on maps) are not matched.
-pub fn is_reallocating_method(path: &str) -> bool {
-    let on_buffer = path.contains("vec::Vec") || path.contains("string::String");
-    if !on_buffer {
-        return false;
-    }
-    path.ends_with("::reserve")
-        || path.ends_with("::reserve_exact")
-        || path.ends_with("::try_reserve")
-        || path.ends_with("::try_reserve_exact")
-        || path.ends_with("::shrink_to_fit")
-        || path.ends_with("::shrink_to")
-        || path.ends_with("::into_boxed_slice")
-        || path.ends_with("::push")
-        || path.ends_with("::push_str")
-        || path.ends_with("::insert")
-        || path.ends_with("::append")
-        || path.ends_with("::extend_from_slice")
-        || path.ends_with("::resize")
-        || path.ends_with("::resize_with")
-        || path.ends_with("::extend_from_within")
-        || path.ends_with("::insert_str")
+pub fn is_reallocating_method(item: &Item<'_>) -> bool {
+    item.name_in(&[
+        "reserve",
+        "reserve_exact",
+        "try_reserve",
+        "try_reserve_exact",
+        "shrink_to_fit",
+        "shrink_to",
+        "into_boxed_slice",
+        "push",
+        "push_str",
+        "insert",
+        "append",
+        "extend_from_slice",
+        "resize",
+        "resize_with",
+        "extend_from_within",
+        "insert_str",
+    ]) && item.owner_in(&[VEC, STRING])
 }
 
 /// Recompute `owner_alias[dst]` from the assigned rvalue. A pointer aliases an
@@ -2287,24 +2293,41 @@ pub fn first_arg_base_local<'tcx>(
     })
 }
 
-/// Returns `true` if `ty` looks like a lock guard (type name contains "Guard").
-/// Used to detect when a guard received as a function parameter is forgotten.
+/// Lock / epoch guard types. Used to detect when a guard received as a
+/// function parameter is forgotten.
+const GUARD_TYPES: &[&str] = &[
+    "std::sync::MutexGuard",
+    "std::sync::RwLockReadGuard",
+    "std::sync::RwLockWriteGuard",
+    "std::sync::MappedMutexGuard",
+    "std::sync::MappedRwLockReadGuard",
+    "std::sync::MappedRwLockWriteGuard",
+    "std::sync::ReentrantLockGuard",
+    "lock_api::MutexGuard",
+    "lock_api::MappedMutexGuard",
+    "lock_api::ArcMutexGuard",
+    "lock_api::RwLockReadGuard",
+    "lock_api::RwLockWriteGuard",
+    "lock_api::RwLockUpgradableReadGuard",
+    "lock_api::MappedRwLockReadGuard",
+    "lock_api::MappedRwLockWriteGuard",
+    "lock_api::ReentrantMutexGuard",
+    "lock_api::MappedReentrantMutexGuard",
+    "spin::MutexGuard",
+    "spin::RwLockReadGuard",
+    "spin::RwLockWriteGuard",
+    "spin::RwLockUpgradableGuard",
+    "crossbeam_epoch::Guard",
+];
+
+/// Returns `true` if `ty` (or the referent of a reference) is a lock or epoch
+/// guard type.
 fn is_guard_type<'tcx>(tcx: TyCtxt<'tcx>, ty: rustc_middle::ty::Ty<'tcx>) -> bool {
-    let check_adt = |def_id| {
-        let name = tcx.item_name(def_id);
-        name.as_str().contains("Guard")
+    let ty = match ty.kind() {
+        TyKind::Ref(_, inner, _) => *inner,
+        _ => ty,
     };
-    match ty.kind() {
-        TyKind::Adt(adt_def, _) => check_adt(adt_def.did()),
-        TyKind::Ref(_, inner, _) => {
-            if let TyKind::Adt(adt_def, _) = inner.kind() {
-                check_adt(adt_def.did())
-            } else {
-                false
-            }
-        }
-        _ => false,
-    }
+    items::ty_is_any(tcx, ty, GUARD_TYPES)
 }
 
 /// Escape any tracked locals passed as raw pointers to an opaque call.
@@ -2325,251 +2348,247 @@ fn escape_raw_ptr_args<'tcx>(
 
 // ── predicate helpers ─────────────────────────────────────────────────────────
 
-pub fn is_into_raw(path: &str) -> bool {
-    let tail_matches = path.ends_with("::into_raw")
-        || path.ends_with("::into_raw_with_allocator")
-        || path.ends_with("::into_non_null")
-        || path.ends_with("::into_raw_parts")
-        || path.ends_with("::into_raw_parts_with_alloc");
-    let type_matches = path.contains("::Box::")
-        || path.contains("::Box<")
-        || path.contains("::Arc::")
-        || path.contains("::Arc<")
-        || path.contains("::Rc::")
-        || path.contains("::Rc<")
-        || path.contains("::Vec::")
-        || path.contains("::Vec<")
-        || path.contains("::String::")
-        || path.contains("::Thread::")
-        || path.contains("::Weak::")
-        || path.contains("::Weak<")
-        || path.contains("::CString::")
-        || path.contains("::CStr::")
-        || path.contains("triomphe");
+/// Types whose `into_raw`-family methods hand ownership out as a raw pointer.
+const RAW_OWNERS: &[&str] = &[BOX, ARC, RC, VEC, STRING, THREAD, RC_WEAK, ARC_WEAK, CSTRING];
+
+/// Pointer and `NonNull` methods named `cast*` (identity on the address).
+pub const PTR_CASTS: &[&str] =
+    &["cast", "cast_mut", "cast_const", "cast_uninit", "cast_init", "cast_array"];
+
+pub fn is_into_raw(item: &Item<'_>) -> bool {
+    let into_raw_names = [
+        "into_raw",
+        "into_raw_with_allocator",
+        "into_non_null",
+        "into_raw_parts",
+        "into_raw_parts_with_alloc",
+        "into_raw_parts_with_allocator",
+    ];
+    let into_raw = item.name_in(&into_raw_names)
+        && (item.owner_in(RAW_OWNERS) || item.crate_is("triomphe"));
     // Raw allocator alloc: `alloc::alloc` / `alloc::alloc_zeroed` return a
     // freshly-owned *mut u8 that must be freed via `alloc::dealloc` exactly once.
     // Tracking these enables double-free and UAF detection for hand-rolled allocators.
-    let raw_alloc = matches!(path,
-        "std::alloc::alloc" | "core::alloc::alloc" | "alloc::alloc::alloc"
-        | "__rust_alloc"
-        | "std::alloc::alloc_zeroed" | "core::alloc::alloc_zeroed" | "alloc::alloc::alloc_zeroed"
-        | "__rust_alloc_zeroed")
-        || path.ends_with("Allocator::allocate")
-        || path.ends_with("Allocator::allocate_zeroed");
-    (tail_matches && type_matches) || raw_alloc
+    let raw_alloc = item.is_any(&[
+        "std::alloc::alloc",
+        "std::alloc::alloc_zeroed",
+        "std::alloc::Allocator::allocate",
+        "std::alloc::Allocator::allocate_zeroed",
+        "allocator_api2::alloc::Allocator::allocate",
+        "allocator_api2::alloc::Allocator::allocate_zeroed",
+    ]) || item.is_extern_fn("__rust_alloc")
+        || item.is_extern_fn("__rust_alloc_zeroed");
+    into_raw || raw_alloc
 }
 
 /// Global `ptr::copy(src, dst, count)` and `ptr::copy_nonoverlapping(src, dst, count)`:
 /// dst is arg[1] (not arg[0]). We don't escape dst and mark buf owners written.
-pub fn is_global_ptr_copy_to_second_arg(path: &str) -> bool {
-    (path.ends_with("ptr::copy") || path.ends_with("ptr::copy_nonoverlapping"))
-        && !path.contains("const_ptr")
-        && !path.contains("mut_ptr")
-        && !path.contains("NonNull")
+pub fn is_global_ptr_copy_to_second_arg(item: &Item<'_>) -> bool {
+    item.is_any(&["std::ptr::copy", "std::ptr::copy_nonoverlapping"])
 }
 
 /// Functions that write through their first (dst) raw-pointer argument but do NOT
 /// consume the pointer itself. We skip escaping (the dst ptr is still valid after
 /// the write) and additionally mark BufMut owners of dst as written.
-pub fn is_ptr_write_to_first_arg(path: &str) -> bool {
-    let is_raw_ptr = path.contains("const_ptr") || path.contains("mut_ptr");
-    let is_nonnull = path.contains("NonNull");
+pub fn is_ptr_write_to_first_arg(item: &Item<'_>) -> bool {
     // Only include methods where self/first-arg IS the destination being written to.
     // copy_to / copy_to_nonoverlapping: self is the SOURCE, not the destination — excluded.
-    let is_write = path.ends_with("::write")
-        || path.ends_with("::write_unaligned")
-        || path.ends_with("::write_bytes")
-        || path.ends_with("::copy_from")            // dst = self
-        || path.ends_with("::copy_from_nonoverlapping"); // dst = self
-    (is_raw_ptr || is_nonnull) && is_write
+    item.name_in(&[
+        "write",
+        "write_unaligned",
+        "write_bytes",
+        "copy_from",                 // dst = self
+        "copy_from_nonoverlapping", // dst = self
+    ]) && item.on_ptr_like()
 }
 
 /// Pure reads on raw pointers that don't move ownership or affect validity.
 /// For these functions, we skip `escape_raw_ptr_args` so that the tracked
 /// heap state remains accurate after a null-check or address query.
-pub fn is_ptr_pure_read(path: &str) -> bool {
-    let is_raw_ptr = path.contains("const_ptr") || path.contains("mut_ptr");
-    let is_nonnull = path.contains("NonNull");
-    let is_predicate = path.ends_with("::is_null")
-        || path.ends_with("::is_aligned")
-        || path.ends_with("::is_aligned_to")
-        || path.ends_with("::addr")
-        || path.ends_with("::expose_provenance")
-        || path.ends_with("::as_ptr")  // immutable ptr view — no ownership transfer
-        || path.ends_with("::guaranteed_ne")
-        || path.ends_with("::guaranteed_eq")
-        || path.ends_with("::align_offset")  // returns usize, no pointee access
-        || path.ends_with("::offset_from")   // computes pointer distance, no pointee access
-        || path.ends_with("::byte_offset_from")
-        || path.ends_with("::sub_ptr");  // unsigned offset_from variant
-    (is_raw_ptr || is_nonnull) && is_predicate
+pub fn is_ptr_pure_read(item: &Item<'_>) -> bool {
+    item.name_in(&[
+        "is_null",
+        "is_aligned",
+        "is_aligned_to",
+        "addr",
+        "expose_provenance",
+        "as_ptr", // immutable ptr view — no ownership transfer
+        "guaranteed_ne",
+        "guaranteed_eq",
+        "align_offset",     // returns usize, no pointee access
+        "offset_from",      // computes pointer distance, no pointee access
+        "byte_offset_from",
+        "sub_ptr", // unsigned offset_from variant
+    ]) && item.on_ptr_like()
 }
 
-pub fn is_from_raw(path: &str) -> bool {
-    let direct = path.ends_with("::from_raw")
-        && (path.contains("::Box::")
-            || path.contains("::Box<")
-            || path.contains("::Arc::")
-            || path.contains("::Arc<")
-            || path.contains("::Rc::")
-            || path.contains("::Rc<")
-            || path.contains("::Weak::")
-            || path.contains("::Weak<")
-            || path.contains("::Thread::")
-            || path.contains("::CString::")
-            || path.contains("::CStr::")
-            || path.contains("triomphe"));
-    let from_raw_in = path.ends_with("::from_raw_in")
-        && (path.contains("::Box::")
-            || path.contains("::Box<")
-            || path.contains("::Arc::")
-            || path.contains("::Arc<")
-            || path.contains("::Rc::")
-            || path.contains("::Rc<"));
-    let from_non_null = (path.ends_with("::from_non_null")
-        || path.ends_with("::from_non_null_in"))
-        && (path.contains("::Box::") || path.contains("::Box<"));
-    let vec_parts = (path.ends_with("::from_raw_parts")
-        || path.ends_with("::from_raw_parts_in"))
-        && (path.contains("::Vec::") || path.contains("::Vec<") || path.contains("::String::"));
+pub fn is_from_raw(item: &Item<'_>) -> bool {
+    let direct = item.name_is("from_raw")
+        && (item.owner_in(&[BOX, ARC, RC, RC_WEAK, ARC_WEAK, THREAD, CSTRING])
+            || item.crate_is("triomphe"));
+    let from_raw_in = item.is_method_of_any(&[BOX, ARC, RC], "from_raw_in");
+    let from_non_null = item.is_method(BOX, &["from_non_null", "from_non_null_in"]);
+    let vec_parts = (item.is_method(VEC, &["from_raw_parts", "from_raw_parts_in"]))
+        || item.is_method(STRING, &["from_raw_parts", "from_raw_parts_in"]);
     // triomphe's ThinArc::from_raw and from_raw_slice are ownership-reconstituting.
-    let triomphe_thin = path.ends_with("::from_raw_slice") && path.contains("triomphe");
+    let triomphe_thin = item.name_is("from_raw_slice") && item.crate_is("triomphe");
     // Raw allocator dealloc: when a tracked pointer (from into_raw) is cast to *mut u8
     // and passed to alloc::dealloc or Allocator::deallocate, that constitutes a free
     // of the tracked allocation.
-    let raw_dealloc = matches!(path,
-        "std::alloc::dealloc" | "core::alloc::dealloc" | "alloc::alloc::dealloc"
-        | "__rust_dealloc")
-        || path.ends_with("Allocator::deallocate");
+    let raw_dealloc = item.is_any(&[
+        "std::alloc::dealloc",
+        "std::alloc::Allocator::deallocate",
+        "allocator_api2::alloc::Allocator::deallocate",
+    ])
+        || item.is_extern_fn("__rust_dealloc");
     direct || from_raw_in || from_non_null || vec_parts || raw_dealloc || triomphe_thin
 }
 
-pub fn is_mem_forget(path: &str) -> bool {
-    matches!(path, "std::mem::forget" | "core::mem::forget")
+pub fn is_mem_forget(item: &Item<'_>) -> bool {
+    item.is("std::mem::forget")
 }
 
 /// Returns `true` for raw allocator `realloc` calls — the old pointer is consumed
 /// (like `dealloc`) AND the return value is a fresh raw-owned allocation (like `alloc`).
-pub fn is_raw_realloc(path: &str) -> bool {
-    matches!(path,
-        "std::alloc::realloc" | "core::alloc::realloc" | "alloc::alloc::realloc" | "__rust_realloc")
-        || path.ends_with("Allocator::grow")
-        || path.ends_with("Allocator::grow_zeroed")
-        || path.ends_with("Allocator::shrink")
+pub fn is_raw_realloc(item: &Item<'_>) -> bool {
+    item.is_any(&[
+        "std::alloc::realloc",
+        "std::alloc::Allocator::grow",
+        "std::alloc::Allocator::grow_zeroed",
+        "std::alloc::Allocator::shrink",
+        "allocator_api2::alloc::Allocator::grow",
+        "allocator_api2::alloc::Allocator::grow_zeroed",
+        "allocator_api2::alloc::Allocator::shrink",
+    ]) || item.is_extern_fn("__rust_realloc")
 }
 
 /// Matches `ptr::read`, `ptr::read_unaligned`, and the inherent method forms on
 /// `*const T`, `*mut T`, and `NonNull<T>`. Excludes `read_volatile` — it is used
 /// for hardware I/O and not for ownership-transfer patterns.
-pub fn is_ptr_read(path: &str) -> bool {
-    path.ends_with("ptr::read") || path.ends_with("ptr::read_unaligned")
-        || ((path.contains("const_ptr") || path.contains("mut_ptr") || path.contains("NonNull"))
-            && (path.ends_with("::read") || path.ends_with("::read_unaligned")))
+pub fn is_ptr_read(item: &Item<'_>) -> bool {
+    item.is_any(&["std::ptr::read", "std::ptr::read_unaligned"])
+        || (item.name_in(&["read", "read_unaligned"]) && item.on_ptr_like())
         // ManuallyDrop::new wraps a value without consuming its raw-pointer provenance;
         // ::take and ::into_inner are bitwise copies of the inner value — same aliasing
         // semantics as ptr::read. Two into_inner/take calls yield two owners of the same
         // allocation. We propagate points_to for all three so ownership tracks through.
-        || (path.contains("ManuallyDrop")
-            && (path.ends_with("::new")
-                || path.ends_with("::take")
-                || path.ends_with("::into_inner")))
+        || item.is_method(MANUALLY_DROP, &["new", "take", "into_inner"])
 }
 
-pub fn is_epoch_pin(path: &str) -> bool {
-    (path.ends_with("::pin") || path.ends_with("::pin_reuse")) && path.contains("epoch")
+pub fn is_epoch_pin(item: &Item<'_>) -> bool {
+    item.is_any(&["crossbeam_epoch::pin", "crossbeam_epoch::LocalHandle::pin"])
 }
+
+/// Mutex-like types whose `lock`/`try_lock` returns a guard.
+const LOCKS: &[&str] = &[
+    "std::sync::Mutex",
+    "std::sync::nonpoison::Mutex",
+    "lock_api::Mutex",
+    "lock_api::ReentrantMutex",
+    "spin::Mutex",
+    "spin::mutex::SpinMutex",
+];
 
 /// Matches lock *acquisition* methods on well-known sync primitives.
 /// `::read` and `::write` are deliberately excluded — they are too ambiguous
 /// with async RwLock types that return futures instead of guards.
-pub fn is_lock_acquire(path: &str) -> bool {
-    let is_acquire = path.ends_with("::lock")
-        || path.ends_with("::try_lock")
-        || path.ends_with("::lock_arc");
-    let is_sync = path.contains("::Mutex::")
-        || path.contains("::Mutex<")
-        || path.contains("::RwLock::")
-        || path.contains("::RwLock<")
-        || path.contains("::ReentrantMutex::")
-        || path.contains("::ReentrantMutex<");
-    is_acquire && is_sync
+pub fn is_lock_acquire(item: &Item<'_>) -> bool {
+    item.name_in(&["lock", "try_lock", "lock_arc"]) && item.owner_in(LOCKS)
 }
 
-pub fn is_force_unlock(path: &str) -> bool {
-    path.ends_with("::force_unlock")
-        || path.ends_with("::force_unlock_fair")
-        || path.ends_with("::force_unlock_read")
-        || path.ends_with("::force_unlock_write")
-        || path.ends_with("::force_unlock_read_fair")
-        || path.ends_with("::force_unlock_write_fair")
+/// lock_api / spin `force_unlock*` (and spin's `force_*` RwLock releases are
+/// handled by their checker).
+pub fn is_force_unlock(item: &Item<'_>) -> bool {
+    item.name_in(&[
+        "force_unlock",
+        "force_unlock_fair",
+        "force_unlock_read",
+        "force_unlock_write",
+        "force_unlock_read_fair",
+        "force_unlock_write_fair",
+    ]) && item.crate_in(&["lock_api", "spin", "parking_lot"])
 }
 
-pub fn is_shared_deref(path: &str) -> bool {
-    (path.ends_with("::deref") || path.ends_with("::deref_mut") || path.ends_with("::as_ref"))
-        && path.contains("Shared")
+/// `crossbeam_epoch::Shared` dereferences.
+pub fn is_shared_deref(item: &Item<'_>) -> bool {
+    item.is_method("crossbeam_epoch::Shared", &["deref", "deref_mut", "as_ref"])
 }
 
-/// Returns `true` for `MaybeUninit` constructors that produce a provably initialized value:
-/// `MaybeUninit::new(val)`, `MaybeUninit::zeroed()`, and `MaybeUninit::write(val)`.
 /// Returns `true` for `MaybeUninit` constructors whose RETURN VALUE is the initialized
 /// MaybeUninit: `new(val)` and `zeroed()`. Does NOT include `write(&mut self, val)`
 /// because that returns `&mut T`, not `MaybeUninit<T>` — the write() case is handled
 /// separately via `ref_base` to mark the underlying MaybeUninit local as initialized.
-pub fn is_maybe_uninit_init(path: &str) -> bool {
-    path.contains("MaybeUninit")
-        && (path.ends_with("::new") || path.ends_with("::zeroed"))
+pub fn is_maybe_uninit_init(item: &Item<'_>) -> bool {
+    item.is_method(MAYBE_UNINIT, &["new", "zeroed"])
 }
 
 /// Returns `true` for `MaybeUninit::write(&mut self, val) -> &mut T` — mutates self
 /// in place. The init fact must be applied to the receiver (via ref_base), not dest.
-pub fn is_maybe_uninit_write(path: &str) -> bool {
-    path.contains("MaybeUninit") && path.ends_with("::write")
+pub fn is_maybe_uninit_write(item: &Item<'_>) -> bool {
+    item.is_method(MAYBE_UNINIT, &["write"])
 }
 
 /// Returns `true` for `MaybeUninit::as_mut_ptr(&mut self) -> *mut T` — the returned
 /// pointer points into the MaybeUninit's value slot.
-pub fn is_maybe_uninit_as_mut_ptr(path: &str) -> bool {
-    path.contains("MaybeUninit") && path.ends_with("::as_mut_ptr")
+pub fn is_maybe_uninit_as_mut_ptr(item: &Item<'_>) -> bool {
+    item.is_method(MAYBE_UNINIT, &["as_mut_ptr"])
 }
 
 /// Returns `true` for `BufMut` write methods that guarantee bytes are written before advancing.
-pub fn is_buf_write(path: &str) -> bool {
-    path.ends_with("::put_slice") || path.ends_with("::put_bytes") || path.ends_with("::put")
-        || path.ends_with("::put_u8") || path.ends_with("::put_i8")
-        || path.ends_with("::put_u16") || path.ends_with("::put_u16_le") || path.ends_with("::put_u16_ne")
-        || path.ends_with("::put_i16") || path.ends_with("::put_i16_le") || path.ends_with("::put_i16_ne")
-        || path.ends_with("::put_u32") || path.ends_with("::put_u32_le") || path.ends_with("::put_u32_ne")
-        || path.ends_with("::put_i32") || path.ends_with("::put_i32_le") || path.ends_with("::put_i32_ne")
-        || path.ends_with("::put_u64") || path.ends_with("::put_u64_le") || path.ends_with("::put_u64_ne")
-        || path.ends_with("::put_i64") || path.ends_with("::put_i64_le") || path.ends_with("::put_i64_ne")
-        || path.ends_with("::put_f32") || path.ends_with("::put_f32_le") || path.ends_with("::put_f32_ne")
-        || path.ends_with("::put_f64") || path.ends_with("::put_f64_le") || path.ends_with("::put_f64_ne")
+pub fn is_buf_write(item: &Item<'_>) -> bool {
+    const PUTS: &[&str] = &[
+        "put_slice", "put_bytes", "put", "put_u8", "put_i8", "put_u16", "put_u16_le",
+        "put_u16_ne", "put_i16", "put_i16_le", "put_i16_ne", "put_u32", "put_u32_le",
+        "put_u32_ne", "put_i32", "put_i32_le", "put_i32_ne", "put_u64", "put_u64_le",
+        "put_u64_ne", "put_i64", "put_i64_le", "put_i64_ne", "put_f32", "put_f32_le",
+        "put_f32_ne", "put_f64", "put_f64_le", "put_f64_ne",
+    ];
+    item.name_in(PUTS) && item.owner_is("bytes::BufMut")
 }
 
+/// `MaybeUninit` methods (and the `[MaybeUninit<T>]` slice methods) that
+/// assert the value is initialized.
+pub const ASSUME_INIT: &[&str] = &[
+    "assume_init",
+    "assume_init_ref",
+    "assume_init_mut",
+    "assume_init_read",
+    "assume_init_drop",
+    "array_assume_init",
+    "slice_assume_init_ref",
+    "slice_assume_init_mut",
+];
+
 /// Returns `true` for `MaybeUninit::assume_init` and related consuming variants.
-pub fn is_maybe_uninit_assume_init(path: &str) -> bool {
-    path.contains("MaybeUninit") && path.contains("assume_init")
+pub fn is_maybe_uninit_assume_init(item: &Item<'_>) -> bool {
+    item.name_in(ASSUME_INIT) && item.owner_in(&[MAYBE_UNINIT, "<[std::mem::MaybeUninit]>"])
 }
 
 /// Returns `true` for I/O handle ownership-extraction calls: `into_raw_fd`,
 /// `into_raw_socket`, `into_raw_handle`. The result is a raw integer that is the
 /// SOLE owner of the underlying OS handle.
-pub fn is_into_raw_fd(path: &str) -> bool {
-    path.ends_with("::into_raw_fd")
-        || path.ends_with("::into_raw_socket")
-        || path.ends_with("::into_raw_handle")
+pub fn is_into_raw_fd(item: &Item<'_>) -> bool {
+    item.is_any_or_impl(&[
+        "?std::os::fd::IntoRawFd::into_raw_fd",
+        "?std::os::windows::io::IntoRawSocket::into_raw_socket",
+        "?std::os::windows::io::IntoRawHandle::into_raw_handle",
+    ])
 }
 
 /// Returns `true` for calls that reconstitute a Rust-owned I/O type from a raw
-/// integer: `from_raw_fd`, `from_raw_socket`, `from_raw_handle`,
-/// `from_raw_handle_or_invalid`, and `borrow_raw` on `BorrowedFd`/`BorrowedSocket`.
-pub fn is_from_raw_fd_call(path: &str) -> bool {
-    path.ends_with("::from_raw_fd")
-        || path.ends_with("::from_raw_socket")
-        || path.ends_with("::from_raw_handle")
-        || path.ends_with("::from_raw_handle_or_invalid")
-        || (path.ends_with("::borrow_raw")
-            && (path.contains("BorrowedFd") || path.contains("BorrowedSocket")))
+/// integer: `from_raw_fd`, `from_raw_socket`, `from_raw_handle`, and
+/// `borrow_raw` on `BorrowedFd`/`BorrowedSocket`.
+pub fn is_from_raw_fd_call(item: &Item<'_>) -> bool {
+    item.is_any_or_impl(&[
+        "?std::os::fd::FromRawFd::from_raw_fd",
+        "?std::os::fd::BorrowedFd::borrow_raw",
+        "?std::os::windows::io::FromRawSocket::from_raw_socket",
+        "?std::os::windows::io::FromRawHandle::from_raw_handle",
+        "?std::os::windows::io::HandleOrInvalid::from_raw_handle",
+        "?std::os::windows::io::HandleOrNull::from_raw_handle",
+        "?std::os::windows::io::BorrowedSocket::borrow_raw",
+        "?std::os::windows::io::BorrowedHandle::borrow_raw",
+    ])
 }
 
 // ── Type-level semantic analysis helpers ─────────────────────────────────────
@@ -2588,13 +2607,10 @@ pub fn uint_type_max(ty: Ty<'_>) -> Option<u64> {
     }
 }
 
-/// Returns true if the type structurally guarantees all values are nonzero.
-/// Covers `NonZero<T>` (core/std), `NonNull<T>`, and any type whose def-path
-/// contains "NonZero" or "NonNull" (custom wrappers following the convention).
+/// Returns true if the type structurally guarantees all values are nonzero:
+/// `NonZero<T>` (and its `NonZeroU32`-style aliases) and `NonNull<T>`.
 pub fn ty_is_nonzero<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> bool {
-    let TyKind::Adt(adt, _) = ty.kind() else { return false };
-    let path = tcx.def_path_str(adt.did());
-    path.contains("NonZero") || path.contains("NonNull")
+    items::ty_is_any(tcx, ty, &["std::num::NonZero", NON_NULL])
 }
 
 /// Apply unconditional type-level invariants to a local after any assignment.

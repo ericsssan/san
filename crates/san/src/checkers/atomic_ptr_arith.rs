@@ -36,16 +36,16 @@ impl Checker for AtomicPtrArith {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("fetch_ptr_add") && path.contains("Atomic") {
+            let (fn_name, note) = if path.is("std::sync::atomic::AtomicPtr::fetch_ptr_add") {
                 (
                     "AtomicPtr::fetch_ptr_add",
                     "atomically adds val*size_of::<T>() to the pointer; the result must remain \
                      within the same allocation (or one byte past its end) — dereferencing an \
                      out-of-bounds result is UB; unit is T elements, not bytes",
                 )
-            } else if path.ends_with("fetch_ptr_sub") && path.contains("Atomic") {
+            } else if path.is("std::sync::atomic::AtomicPtr::fetch_ptr_sub") {
                 (
                     "AtomicPtr::fetch_ptr_sub",
                     "atomically subtracts val*size_of::<T>() from the pointer; result must not \

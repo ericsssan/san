@@ -52,9 +52,9 @@ impl Checker for EnvSetVar {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("env::set_var") {
+            let (fn_name, note) = if path.is("std::env::set_var") {
                 (
                     "env::set_var",
                     "not thread-safe on POSIX: concurrent reads of the environment \
@@ -62,7 +62,7 @@ impl Checker for EnvSetVar {
                      only safe before the first `thread::spawn` call; \
                      prefer `Command::env` to set vars for child processes",
                 )
-            } else if path.ends_with("env::remove_var") {
+            } else if path.is("std::env::remove_var") {
                 (
                     "env::remove_var",
                     "not thread-safe on POSIX: concurrent reads of the environment \

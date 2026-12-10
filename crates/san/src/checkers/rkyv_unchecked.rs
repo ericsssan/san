@@ -35,33 +35,33 @@ impl Checker for RkyvUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
             // access_unchecked* — generalised: any zero-copy deserializer using this naming
             // pattern has the same byte-validity contract regardless of crate.
-            let (fn_name, note) = if path.ends_with("::access_unchecked_mut") {
+            let (fn_name, note) = if path.crate_is("rkyv") && path.name_is("access_unchecked_mut") {
                 (
-                    path.rsplit("::").next().unwrap_or("access_unchecked_mut"),
+                    "access_unchecked_mut",
                     "bytes must be properly aligned for the archived type and contain valid \
                      initialized data; no concurrent reference to the byte range may exist; \
                      validate with the checked variant (returns Result) before accessing \
                      untrusted archived data",
                 )
-            } else if path.ends_with("::access_unchecked") {
+            } else if path.crate_is("rkyv") && path.name_is("access_unchecked") {
                 (
-                    path.rsplit("::").next().unwrap_or("access_unchecked"),
+                    "access_unchecked",
                     "bytes must be properly aligned for the archived type and contain valid \
                      initialized data; misaligned or invalid bytes are immediate UB; validate \
                      with the checked variant (returns Result) before accessing untrusted data",
                 )
             // archived_root* — rkyv-specific naming, keep crate guard
-            } else if path.ends_with("::archived_root_mut") && path.contains("rkyv") {
+            } else if path.is("rkyv::archived_root_mut") {
                 (
                     "rkyv::archived_root_mut",
                     "bytes must be a valid archived T with proper alignment; \
                      mutating through an invalid archived reference is immediate UB",
                 )
-            } else if path.ends_with("::archived_root") && path.contains("rkyv") {
+            } else if path.is("rkyv::archived_root") {
                 (
                     "rkyv::archived_root",
                     "bytes must be a valid archived T starting at the position returned by \

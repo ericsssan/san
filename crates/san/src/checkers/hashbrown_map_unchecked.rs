@@ -46,32 +46,30 @@ impl Checker for HashbrownMapUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::insert_unique_unchecked")
-                && path.contains("HashSet")
-            {
+            let (fn_name, note) = if path.is("hashbrown::HashSet::insert_unique_unchecked") {
                 (
                     "HashSet::insert_unique_unchecked",
                     "inserts without checking for duplicate values — if the value is already \
                      present, the set contains two identical entries, violating uniqueness \
                      invariants; use insert() instead",
                 )
-            } else if path.ends_with("::insert_unique_unchecked") && path.contains("HashMap") {
+            } else if path.is("hashbrown::HashMap::insert_unique_unchecked") {
                 (
                     "HashMap::insert_unique_unchecked",
                     "inserts without checking for duplicate keys — if the key already exists, \
                      two entries with the same key are created, causing future lookups to return \
                      either one (logical UB); use insert() or entry() instead",
                 )
-            } else if path.ends_with("::insert_unique_unchecked") {
+            } else if path.crate_is("hashbrown") && path.name_is("insert_unique_unchecked") {
                 (
                     "insert_unique_unchecked",
                     "inserts without checking for duplicate keys or values — if the entry already \
                      exists, two identical entries are created, violating the collection's \
                      uniqueness invariant; use the checked insert instead",
                 )
-            } else if path.ends_with("::replace_key_unchecked") {
+            } else if path.is("hashbrown::hash_map::OccupiedEntry::replace_key_unchecked") {
                 (
                     "OccupiedEntry::replace_key_unchecked",
                     "replaces the key without verifying that the new key hashes to the same \

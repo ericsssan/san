@@ -39,9 +39,7 @@ impl Checker for VaListNextArg {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-
-            if !path.contains("VaList") || !path.contains("next_arg") {
+            if !crate::items::item(tcx, def_id).is("std::ffi::VaList::next_arg") {
                 continue;
             }
 

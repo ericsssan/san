@@ -38,16 +38,16 @@ impl Checker for PtrAsRef {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, extra) = if path.ends_with("::as_ref")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            let (fn_name, extra) = if path.name_is("as_ref")
+                && path.on_raw_ptr()
             {
                 (
                     "*const T::as_ref",
                     "no mutable reference to the same memory must exist simultaneously",
                 )
-            } else if path.ends_with("::as_mut") && path.contains("mut_ptr") {
+            } else if path.name_is("as_mut") && path.owner_is(crate::items::RAW_MUT) {
                 (
                     "*mut T::as_mut",
                     "no other reference (mutable or shared) to the same memory must exist \

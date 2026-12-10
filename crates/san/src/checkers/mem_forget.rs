@@ -41,8 +41,8 @@ impl Checker for MemForget {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let (fn_name, note) = if path.ends_with("mem::forget") {
+            let path = crate::items::item(tcx, def_id);
+            let (fn_name, note) = if path.is("std::mem::forget") {
                 (
                     "mem::forget",
                     "verify no panic path exists between taking raw pointers to the \

@@ -36,26 +36,26 @@ impl Checker for UnsafeCellAccess {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.contains("UnsafeCell") {
+            if !path.owner_in(&["std::cell::UnsafeCell", "std::cell::SyncUnsafeCell"]) {
                 continue;
             }
 
-            let (fn_name, note) = if path.ends_with("::as_ref_unchecked") {
+            let (fn_name, note) = if path.name_is("as_ref_unchecked") {
                 (
                     "UnsafeCell::as_ref_unchecked",
                     "no mutable reference to the interior may exist simultaneously; \
                      no concurrent mutation may occur",
                 )
-            } else if path.ends_with("::as_mut_unchecked") {
+            } else if path.name_is("as_mut_unchecked") {
                 (
                     "UnsafeCell::as_mut_unchecked",
                     "exclusive access required — no other reference (shared or mutable) \
                      may exist simultaneously; the noalias annotation on the returned \
                      &mut T enables miscompilation if aliased",
                 )
-            } else if path.ends_with("::replace") && path.contains("UnsafeCell") {
+            } else if path.name_is("replace") {
                 (
                     "UnsafeCell::replace",
                     "swaps the inner value in place; no other reference to the interior \

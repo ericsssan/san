@@ -36,16 +36,16 @@ impl Checker for MemSizeOfValRaw {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("size_of_val_raw") {
+            let (fn_name, note) = if path.is("std::mem::size_of_val_raw") {
                 (
                     "mem::size_of_val_raw",
                     "pointer must be non-null; for fat pointers (slices, dyn Trait), \
                      the metadata must be valid — invalid slice length or wrong vtable \
                      is UB; prefer mem::size_of_val(&*ptr) when the value is accessible",
                 )
-            } else if path.ends_with("align_of_val_raw") {
+            } else if path.is("std::mem::align_of_val_raw") {
                 (
                     "mem::align_of_val_raw",
                     "pointer must be non-null; for fat pointers (slices, dyn Trait), \

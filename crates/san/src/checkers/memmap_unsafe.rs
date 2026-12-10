@@ -51,10 +51,11 @@ impl Checker for MemmapUnsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
+            // memmap2 (and the older memmap) methods, by name.
+            let mm = |name: &str| path.crate_in(&["memmap2", "memmap"]) && path.name_is(name);
 
-            // unchecked_advise* fire on any crate — the _unchecked suffix carries the contract.
-            if path.ends_with("::unchecked_advise_range") {
+            if mm("unchecked_advise_range") {
                 findings.push(Finding {
                     rule_id: "memmap_unsafe",
                     severity: Severity::Warning,
@@ -65,7 +66,7 @@ impl Checker for MemmapUnsafe {
                 });
                 continue;
             }
-            if path.ends_with("::unchecked_advise") {
+            if mm("unchecked_advise") {
                 findings.push(Finding {
                     rule_id: "memmap_unsafe",
                     severity: Severity::Warning,
@@ -78,59 +79,39 @@ impl Checker for MemmapUnsafe {
                 continue;
             }
 
-            // All other arms require the memmap2/Mmap crate context.
-            if !path.contains("memmap2") && !path.contains("Mmap") {
-                continue;
-            }
-
-            let (fn_name, note) = if path.ends_with("::remap")
-                && (path.contains("Mmap") || path.contains("memmap2"))
-            {
+            let (fn_name, note) = if mm("remap") {
                 (
                     "Mmap::remap",
                     "new length must not exceed the backing file's size — mapping past EOF \
                      triggers SIGBUS (UB) on access; Linux-only mremap call",
                 )
-            } else if path.ends_with("::map_copy_read_only")
-                && (path.contains("Mmap") || path.contains("MmapOptions") || path.contains("memmap2"))
-            {
+            } else if mm("map_copy_read_only") {
                 (
                     "MmapOptions::map_copy_read_only",
                     "copy-on-write read-only map — if the file is modified before a CoW fault, \
                      mapped bytes may change; the file must not be concurrently truncated",
                 )
-            } else if path.ends_with("::map_copy")
-                && (path.contains("Mmap") || path.contains("MmapOptions") || path.contains("memmap2"))
-            {
+            } else if mm("map_copy") {
                 (
                     "MmapOptions::map_copy",
                     "copy-on-write writable map — file must not be concurrently modified or \
                      truncated for the lifetime of the mapping",
                 )
-            } else if path.ends_with("::map_exec")
-                && (path.contains("Mmap") || path.contains("MmapOptions") || path.contains("memmap2"))
-            {
+            } else if mm("map_exec") {
                 (
                     "MmapOptions::map_exec",
                     "executable map — if the file is writable by an untrusted principal, an \
                      attacker can inject arbitrary code; file must not be modified or truncated \
                      while the map is live",
                 )
-            } else if path.ends_with("::map_mut")
-                && (path.contains("Mmap") || path.contains("MmapMut") || path.contains("memmap2"))
-            {
+            } else if mm("map_mut") {
                 (
                     "MmapMut::map_mut",
                     "writable file-backed map — another process or thread writing to the same \
                      file concurrently creates a data race (Rust assumes &mut [u8] is exclusively \
                      owned); file must not be truncated while the map is open",
                 )
-            } else if (path.ends_with("Mmap::map") || path.ends_with("::map"))
-                && (path.contains("Mmap") || path.contains("MmapOptions") || path.contains("memmap2"))
-                && !path.ends_with("::map_mut")
-                && !path.ends_with("::map_exec")
-                && !path.ends_with("::map_copy")
-            {
+            } else if mm("map") {
                 (
                     "Mmap::map",
                     "file-backed read-only map — another process modifying the underlying file \

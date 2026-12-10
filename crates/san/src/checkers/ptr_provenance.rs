@@ -38,16 +38,16 @@ impl Checker for PtrProvenance {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("ptr::with_exposed_provenance_mut") {
+            let (fn_name, note) = if path.is("std::ptr::with_exposed_provenance_mut") {
                 (
                     "ptr::with_exposed_provenance_mut",
                     "address must have been obtained via `ptr::expose_provenance` on a \
                      live, valid *mut T; using an arbitrary integer or a non-exposed \
                      pointer address is immediate UB",
                 )
-            } else if path.ends_with("ptr::with_exposed_provenance") {
+            } else if path.is("std::ptr::with_exposed_provenance") {
                 (
                     "ptr::with_exposed_provenance",
                     "address must have been obtained via `ptr::expose_provenance` on a \

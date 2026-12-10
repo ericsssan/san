@@ -41,25 +41,29 @@ impl Checker for DowncastUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let is_downcast = path.ends_with("downcast_unchecked")
-                || path.ends_with("downcast_unchecked_ref")
-                || path.ends_with("downcast_unchecked_mut");
+            let path = crate::items::item(tcx, def_id);
+            use crate::items::{ARC, BOX, RC};
+            let is_downcast = path.is_method_of_any(&[BOX, RC, ARC], "downcast_unchecked")
+                || path.is_method_of_any(
+                    &["<dyn std::any::Any>"],
+                    "downcast_unchecked_ref",
+                )
+                || path.is_method_of_any(&["<dyn std::any::Any>"], "downcast_unchecked_mut");
             if !is_downcast {
                 continue;
             }
 
-            let fn_name = if path.ends_with("downcast_unchecked_ref") {
+            let fn_name = if path.name_is("downcast_unchecked_ref") {
                 "downcast_unchecked_ref"
-            } else if path.ends_with("downcast_unchecked_mut") {
+            } else if path.name_is("downcast_unchecked_mut") {
                 "downcast_unchecked_mut"
             } else {
                 "downcast_unchecked"
             };
 
-            let container = if path.contains("Rc") {
+            let container = if path.owner_is(RC) {
                 "Rc<dyn Any>"
-            } else if path.contains("Arc") {
+            } else if path.owner_is(ARC) {
                 "Arc<dyn Any>"
             } else {
                 "Box<dyn Any>"

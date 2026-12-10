@@ -55,11 +55,10 @@ impl Checker for NdarrayUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
             let span = terminator.source_info.span;
 
-            // from_shape_vec_unchecked — _unchecked suffix carries the contract; no crate filter.
-            if path.ends_with("::from_shape_vec_unchecked") {
+            if path.is("ndarray::ArrayBase::from_shape_vec_unchecked") {
                 findings.push(Finding {
                     rule_id: "ndarray_unchecked",
                     severity: Severity::Warning,
@@ -73,13 +72,13 @@ impl Checker for NdarrayUnchecked {
                 continue;
             }
 
-            // uget/uget_mut/uswap/from_shape_ptr require ndarray module context.
-            if !path.contains("ndarray") {
+            // uget/uget_mut/uswap/from_shape_ptr are `ArrayBase` methods.
+            if !path.owner_is("ndarray::ArrayBase") {
                 continue;
             }
 
             // ── uget / uget_mut: suppress if every index component is bounded ──
-            if path.ends_with("::uget") || path.ends_with("::uget_mut") {
+            if path.name_in(&["uget", "uget_mut"]) {
                 // args[0] = receiver, args[1] = index
                 let idx_local = args.get(1).and_then(|a| match &a.node {
                     Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => {
@@ -95,7 +94,7 @@ impl Checker for NdarrayUnchecked {
                     }
                 }
 
-                let (fn_name, note) = if path.ends_with("::uget_mut") {
+                let (fn_name, note) = if path.name_is("uget_mut") {
                     (
                         "ArrayBase::uget_mut",
                         "each index component must be < the corresponding dimension; \
@@ -122,7 +121,7 @@ impl Checker for NdarrayUnchecked {
             }
 
             // ── uswap: suppress if BOTH index arguments have all components bounded ──
-            if path.ends_with("::uswap") {
+            if path.name_is("uswap") {
                 let idx1 = args.get(1).and_then(|a| match &a.node {
                     Operand::Move(p) | Operand::Copy(p) if p.projection.is_empty() => {
                         Some(p.local)
@@ -156,7 +155,7 @@ impl Checker for NdarrayUnchecked {
             }
 
             // ── from_shape_ptr: pattern-match only ──
-            let (fn_name, note) = if path.ends_with("::from_shape_ptr") && path.contains("ndarray") {
+            let (fn_name, note) = if path.name_is("from_shape_ptr") {
                 (
                     "ArrayView::from_shape_ptr",
                     "ptr must point to a contiguous allocation of at least shape.size() elements \

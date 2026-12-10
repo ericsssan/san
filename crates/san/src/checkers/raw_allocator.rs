@@ -35,23 +35,23 @@ impl Checker for RawAllocator {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("alloc::realloc")
-                || path.ends_with("GlobalAlloc::realloc")
+            let (fn_name, note) = if path.is_any(&["std::alloc::realloc", "std::alloc::GlobalAlloc::realloc"])
             {
                 ("realloc", "old pointer is invalid after call; check return for null; \
                  new_size must not overflow when rounded up for alignment")
-            } else if path.ends_with("alloc::dealloc")
-                || path.ends_with("GlobalAlloc::dealloc")
+            } else if path.is_any(&["std::alloc::dealloc", "std::alloc::GlobalAlloc::dealloc"])
             {
                 ("dealloc", "pointer must have been allocated by this allocator with the \
                  exact same layout; must not be used after this call (use-after-free); \
                  must be called exactly once (double-free)")
-            } else if path.ends_with("alloc::alloc_zeroed")
-                || path.ends_with("GlobalAlloc::alloc_zeroed")
-                || path.ends_with("alloc::alloc")
-                || path.ends_with("GlobalAlloc::alloc")
+            } else if path.is_any(&[
+                "std::alloc::alloc_zeroed",
+                "std::alloc::GlobalAlloc::alloc_zeroed",
+                "std::alloc::alloc",
+                "std::alloc::GlobalAlloc::alloc",
+            ])
             {
                 ("alloc", "layout.size() must be > 0; check return value for null; \
                  returned pointer must be deallocated with the same layout")

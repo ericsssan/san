@@ -30,9 +30,8 @@ impl Checker for ZerovecUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-
-            if path.ends_with("::to_char_unchecked") {
+            // `PotentialCodePoint` lives in `potential_utf` (re-exported by zerovec).
+            if crate::items::item(tcx, def_id).is("potential_utf::PotentialCodePoint::to_char_unchecked") {
                 findings.push(Finding {
                     rule_id: "zerovec_unchecked",
                     severity: Severity::Warning,

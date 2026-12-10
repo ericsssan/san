@@ -39,27 +39,27 @@ impl Checker for BTreeCursorUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.contains("CursorMut") {
+            if !path.owner_in(&["std::collections::btree_map::CursorMut", "std::collections::btree_set::CursorMut"]) {
                 continue;
             }
 
-            let (fn_name, note) = if path.ends_with("::insert_after_unchecked") {
+            let (fn_name, note) = if path.name_is("insert_after_unchecked") {
                 (
                     "CursorMut::insert_after_unchecked",
                     "key must not already exist in the map; key must be greater than all \
                      keys before the cursor and less than the key immediately after; \
                      invariant violation silently corrupts the BTree structure",
                 )
-            } else if path.ends_with("::insert_before_unchecked") {
+            } else if path.name_is("insert_before_unchecked") {
                 (
                     "CursorMut::insert_before_unchecked",
                     "key must not already exist in the map; key must be greater than the \
                      key immediately before the cursor and less than all keys after; \
                      invariant violation silently corrupts the BTree structure",
                 )
-            } else if path.ends_with("::with_mutable_key") {
+            } else if path.name_is("with_mutable_key") {
                 (
                     "CursorMut::with_mutable_key",
                     "returns CursorMutKey which allows direct mutation of keys; caller must \

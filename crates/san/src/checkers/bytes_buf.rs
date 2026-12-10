@@ -33,9 +33,9 @@ impl Checker for BytesBuf {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::advance_mut") && path.contains("bytes") {
+            let (fn_name, note) = if path.is("bytes::BufMut::advance_mut") {
                 (
                     "BufMut::advance_mut",
                     "the first cnt bytes of the unfilled region must be fully initialized BEFORE \
@@ -43,14 +43,14 @@ impl Checker for BytesBuf {
                      cnt must be <= remaining_mut(); prefer put_slice/put_bytes which write and \
                      advance atomically",
                 )
-            } else if path.ends_with("::from_raw_parts_mut") && path.contains("UninitSlice") {
+            } else if path.is("bytes::buf::UninitSlice::from_raw_parts_mut") {
                 (
                     "UninitSlice::from_raw_parts_mut",
                     "creates a mutable uninit byte slice from a raw pointer without validity \
                      checks; ptr must be non-null, aligned, valid for len bytes of writes, and \
                      not aliased by any other reference for the slice's lifetime",
                 )
-            } else if path.ends_with("::as_uninit_slice_mut") && path.contains("UninitSlice") {
+            } else if path.is("bytes::buf::UninitSlice::as_uninit_slice_mut") {
                 (
                     "UninitSlice::as_uninit_slice_mut",
                     "returns the underlying &mut [MaybeUninit<u8>]; reading any byte that has \
@@ -62,7 +62,7 @@ impl Checker for BytesBuf {
 
             // Suppress `advance_mut` findings when bytes were demonstrably written to the
             // buffer on ALL predecessor paths (buf_written is intersection across join points).
-            if path.ends_with("::advance_mut") && path.contains("bytes") {
+            if path.is("bytes::BufMut::advance_mut") {
                 if let Some(state) = flow.state_before_terminator(tcx, body, bb) {
                     // The self/buf argument is args[0].
                     if let Some(buf_local) = args.first().and_then(|a| match &a.node {

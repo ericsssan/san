@@ -1,25 +1,13 @@
-/// Detects calls to `CString::as_ptr`, `CString::into_raw`, and
-/// `CString::from_vec_unchecked`.
+/// Detects calls to `CString::from_vec_unchecked` and
+/// `CString::from_vec_with_nul_unchecked`.
 ///
-/// `CString::as_ptr()` returns a `*const c_char` that borrows the CString's
-/// internal allocation. The pointer is valid only as long as the CString is
-/// alive. A classic and very easy bug:
+/// (Despite the rule id, `CString::as_ptr` is not matched: `CString` has no
+/// inherent `as_ptr`, so `c.as_ptr()` resolves through `Deref` to
+/// `CStr::as_ptr`. The classic dangling-temporary bug,
+/// `CString::new("hi").unwrap().as_ptr()`, is caught by rustc's
+/// `dangling_pointers_from_temporaries` lint.)
 ///
-/// ```rust
-/// // WRONG: CString is dropped at the semicolon — ptr is dangling
-/// let ptr = CString::new("hello").unwrap().as_ptr();
-/// libc_fn(ptr); // use-after-free
-/// ```
-///
-/// The correct pattern is to keep the CString alive for the duration of use:
-/// ```rust
-/// let s = CString::new("hello").unwrap();
-/// libc_fn(s.as_ptr()); // s is still alive here
-/// ```
-///
-/// `CString::into_raw()` deliberately leaks the CString and transfers ownership
-/// of the pointer to the caller. The memory must be freed exactly once via
-/// `CString::from_raw` with the same CString, or manually via the same allocator.
+/// (`CString::into_raw` is covered by the `into_raw` rule.)
 ///
 /// RustSec: RUSTSEC-2025-0022 (openssl — `Md::fetch` use-after-free due to
 /// `CString::drop`'s behavior with temporary values).
@@ -38,16 +26,12 @@ impl Checker for CStringAsPtr {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("CString::as_ptr") {
-                (
-                    "CString::as_ptr",
-                    "pointer is only valid while the CString is alive; if called on a \
-                     temporary (`CString::new(...).unwrap().as_ptr()`), the CString is \
-                     dropped at the semicolon and the pointer is immediately dangling",
-                )
-            } else if path.ends_with("CString::from_vec_unchecked") {
+            // `CString` has no inherent `as_ptr`: `c.as_ptr()` resolves through
+            // `Deref` to `CStr::as_ptr`, so there is no CString item to match
+            // (the old `ends_with("CString::as_ptr")` arm never fired).
+            let (fn_name, note) = if path.is("std::ffi::CString::from_vec_unchecked") {
                 (
                     "CString::from_vec_unchecked",
                     "bytes must not contain interior nul bytes; if they do, C functions \
@@ -55,7 +39,7 @@ impl Checker for CStringAsPtr {
                      or security-relevant null-byte injection (e.g. in path construction); \
                      use `CString::new` for the checked version",
                 )
-            } else if path.ends_with("CString::from_vec_with_nul_unchecked") {
+            } else if path.is("std::ffi::CString::from_vec_with_nul_unchecked") {
                 (
                     "CString::from_vec_with_nul_unchecked",
                     "bytes must end with exactly one nul byte and contain no interior nuls; \

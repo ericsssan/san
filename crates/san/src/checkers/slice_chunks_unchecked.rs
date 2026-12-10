@@ -36,16 +36,16 @@ impl Checker for SliceChunksUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("as_chunks_unchecked_mut") {
+            let (fn_name, note) = if path.is("<[T]>::as_chunks_unchecked_mut") {
                 (
                     "as_chunks_unchecked_mut",
                     "self.len() must be an exact multiple of N; if not, the last chunk reads \
                      past the allocation (OOB write UB); no other reference may exist during \
                      the mutable borrow — use `as_chunks_mut` for the safe checked version",
                 )
-            } else if path.ends_with("as_chunks_unchecked") {
+            } else if path.is("<[T]>::as_chunks_unchecked") {
                 (
                     "as_chunks_unchecked",
                     "self.len() must be an exact multiple of N; if not, the last chunk \

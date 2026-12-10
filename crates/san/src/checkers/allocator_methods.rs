@@ -46,17 +46,21 @@ impl Checker for AllocatorMethods {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("Allocator::deallocate") {
+            let (fn_name, note) = if path.is_any(&["std::alloc::Allocator::deallocate", "allocator_api2::alloc::Allocator::deallocate"]) {
                 (
                     "Allocator::deallocate",
                     "ptr must have been returned by this same allocator with the exact same \
                      layout; wrong allocator, wrong layout, or double-free is immediate UB; \
                      the allocation is consumed — do not use ptr after this call",
                 )
-            } else if path.ends_with("Allocator::grow")
-                || path.ends_with("Allocator::grow_zeroed")
+            } else if path.is_any(&[
+                "std::alloc::Allocator::grow",
+                "std::alloc::Allocator::grow_zeroed",
+                "allocator_api2::alloc::Allocator::grow",
+                "allocator_api2::alloc::Allocator::grow_zeroed",
+            ])
             {
                 (
                     "Allocator::grow",
@@ -64,7 +68,7 @@ impl Checker for AllocatorMethods {
                      must be >= old_layout.size(); the old ptr is consumed on success — \
                      do not use it after a successful grow",
                 )
-            } else if path.ends_with("Allocator::shrink") {
+            } else if path.is_any(&["std::alloc::Allocator::shrink", "allocator_api2::alloc::Allocator::shrink"]) {
                 (
                     "Allocator::shrink",
                     "ptr must come from this allocator with old_layout; new_layout.size() \

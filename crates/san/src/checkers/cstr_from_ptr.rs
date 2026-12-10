@@ -41,28 +41,28 @@ impl Checker for CStrFromPtr {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("CStr::from_ptr") {
+            let (fn_name, note) = if path.is("std::ffi::CStr::from_ptr") {
                 (
                     "CStr::from_ptr",
                     "ptr must be non-null, point to a valid null-terminated C string, and \
                      remain valid for the returned &CStr's lifetime; embedded null bytes \
                      silently truncate the string (path injection risk)",
                 )
-            } else if path.ends_with("CStr::from_bytes_with_nul_unchecked") {
+            } else if path.is("std::ffi::CStr::from_bytes_with_nul_unchecked") {
                 (
                     "CStr::from_bytes_with_nul_unchecked",
                     "bytes must end with exactly one b'\\0' and contain no interior null bytes; \
                      use CStr::from_bytes_with_nul (returns Result) instead",
                 )
-            } else if path.ends_with("CString::from_vec_unchecked") {
+            } else if path.is("std::ffi::CString::from_vec_unchecked") {
                 (
                     "CString::from_vec_unchecked",
                     "bytes must contain no null bytes (interior or trailing); \
                      use CString::new (returns Result) instead",
                 )
-            } else if path.ends_with("CString::from_vec_with_nul_unchecked") {
+            } else if path.is("std::ffi::CString::from_vec_with_nul_unchecked") {
                 (
                     "CString::from_vec_with_nul_unchecked",
                     "bytes must contain exactly one null byte and it must be the last byte; \

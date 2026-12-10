@@ -38,19 +38,19 @@ impl Checker for ArcGetMutUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.ends_with("::get_mut_unchecked") {
+            if !path.is_method_of_any(&[crate::items::ARC, crate::items::RC], "get_mut_unchecked") {
                 continue;
             }
 
-            let (container, extra) = if path.contains("Arc") {
+            let (container, extra) = if path.owner_is(crate::items::ARC) {
                 (
                     "Arc",
                     "also ensure no other Arc/Weak is dropped concurrently — \
                      the refcount write races with the returned &mut T (Issue #136322)",
                 )
-            } else if path.contains("Rc") {
+            } else if path.owner_is(crate::items::RC) {
                 (
                     "Rc",
                     "also ensure no Rc clone is dropped for the borrow duration — \

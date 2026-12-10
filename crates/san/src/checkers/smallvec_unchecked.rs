@@ -31,8 +31,8 @@ impl Checker for SmallVecUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("::from_buf_and_len_unchecked") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("smallvec::SmallVec::from_buf_and_len_unchecked") {
                 continue;
             }
 

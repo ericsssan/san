@@ -40,11 +40,13 @@ impl Checker for AllocSizeOverflow {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
             let Some(state) = flow.state_before_terminator(tcx, body, bb) else { continue };
 
-            if path.ends_with("Layout::from_size_align_unchecked")
-                || path.ends_with("Layout::from_size_alignment_unchecked")
+            if path.is_method(
+                "std::alloc::Layout",
+                &["from_size_align_unchecked", "from_size_alignment_unchecked"],
+            )
             {
                 // The first argument is the `size` parameter.
                 let size_local = match args.first().map(|a| &a.node) {
@@ -64,17 +66,24 @@ impl Checker for AllocSizeOverflow {
                             .to_string(),
                     });
                 }
-            } else if path.ends_with("GlobalAlloc::alloc")
-                || path.ends_with("GlobalAlloc::alloc_zeroed")
-                || path.ends_with("GlobalAlloc::realloc")
-                || path.ends_with("alloc::alloc")
-                || path.ends_with("alloc::alloc_zeroed")
-                || path.ends_with("alloc::realloc")
-                || path.ends_with("Allocator::allocate")
-                || path.ends_with("Allocator::allocate_zeroed")
-                || path.ends_with("Allocator::grow")
-                || path.ends_with("Allocator::grow_zeroed")
-                || path.ends_with("Allocator::shrink")
+            } else if path.is_any(&[
+                "std::alloc::GlobalAlloc::alloc",
+                "std::alloc::GlobalAlloc::alloc_zeroed",
+                "std::alloc::GlobalAlloc::realloc",
+                "std::alloc::alloc",
+                "std::alloc::alloc_zeroed",
+                "std::alloc::realloc",
+                "std::alloc::Allocator::allocate",
+                "std::alloc::Allocator::allocate_zeroed",
+                "std::alloc::Allocator::grow",
+                "std::alloc::Allocator::grow_zeroed",
+                "std::alloc::Allocator::shrink",
+                "allocator_api2::alloc::Allocator::allocate",
+                "allocator_api2::alloc::Allocator::allocate_zeroed",
+                "allocator_api2::alloc::Allocator::grow",
+                "allocator_api2::alloc::Allocator::grow_zeroed",
+                "allocator_api2::alloc::Allocator::shrink",
+            ])
             {
                 // alloc(layout) / realloc(ptr, layout, new_size): the layout arg
                 // is the first arg (alloc) or second (realloc). Check first arg only;
@@ -94,7 +103,7 @@ impl Checker for AllocSizeOverflow {
                              the allocator will receive a too-small size and subsequent \
                              writes overflow the allocation; use `Layout::array::<T>(n)` \
                              or `n.checked_mul(size_of::<T>())` at the layout construction site",
-                            path.rsplit("::").next().unwrap_or("alloc")
+                            path.name().map_or_else(|| "alloc".to_string(), |n| n.to_string())
                         ),
                     });
                 }

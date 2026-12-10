@@ -45,22 +45,22 @@ impl Checker for NalgebraUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let (fn_name, note) = if path.ends_with("::matrix_mut_unchecked") {
+            let path = crate::items::item(tcx, def_id);
+            let (fn_name, note) = if path.is("nalgebra::Rotation::matrix_mut_unchecked") {
                 (
                     "Rotation::matrix_mut_unchecked",
                     "direct mutable access bypasses the rotation invariant (orthogonal matrix, \
                      det = +1); modifying the matrix can silently corrupt all subsequent \
                      rotation operations (inverse, composition, point transformation)",
                 )
-            } else if path.ends_with("::inverse_unchecked") && path.contains("Scale") {
+            } else if path.is("nalgebra::Scale::inverse_unchecked") {
                 (
                     "Scale::inverse_unchecked",
                     "all scale factors must be non-zero; a zero component produces \
                      `1/0 = infinity` for float types or a panic for integer-backed types; \
                      validate all components before calling",
                 )
-            } else if path.ends_with("::from_slice_with_strides_unchecked") {
+            } else if path.is("nalgebra::Matrix::from_slice_with_strides_unchecked") {
                 (
                     "MatrixView::from_slice_with_strides_unchecked",
                     "slice bounds and stride arithmetic are not checked; if any element \

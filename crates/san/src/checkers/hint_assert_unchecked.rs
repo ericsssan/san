@@ -38,10 +38,10 @@ impl Checker for HintAssertUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let fn_name = if path.ends_with("hint::assert_unchecked") {
+            let path = crate::items::item(tcx, def_id);
+            let fn_name = if path.is("std::hint::assert_unchecked") {
                 "hint::assert_unchecked"
-            } else if path.ends_with("intrinsics::assume") {
+            } else if path.is("std::intrinsics::assume") {
                 "intrinsics::assume"
             } else {
                 continue;

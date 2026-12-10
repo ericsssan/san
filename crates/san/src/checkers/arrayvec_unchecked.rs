@@ -33,9 +33,9 @@ impl Checker for ArrayvecUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if path.ends_with("::into_inner_unchecked") {
+            if path.is("arrayvec::ArrayVec::into_inner_unchecked") {
                 // Suppress when the vector is proven exactly full (`len == CAP`)
                 // on all paths — e.g. `if v.len() == v.capacity() { v.into_inner_unchecked() }`.
                 if let Some(state) = flow.state_before_terminator(tcx, body, bb) {

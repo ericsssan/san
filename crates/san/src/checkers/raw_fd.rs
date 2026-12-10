@@ -44,28 +44,21 @@ impl Checker for RawFd {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
             let span = terminator.source_info.span;
             if span.from_expansion() {
                 continue;
             }
 
             // ── from_raw_* family: may suppress (transfer) or escalate (double-own) ──
-            let is_from_call = path.ends_with("::from_raw_fd")
-                || path.ends_with("::from_raw_socket")
-                || path.ends_with("::from_raw_handle")
-                || path.ends_with("::from_raw_handle_or_invalid")
-                || (path.ends_with("::borrow_raw")
-                    && (path.contains("BorrowedFd") || path.contains("BorrowedSocket")));
+            let is_from_call = crate::analysis::transfer::is_from_raw_fd_call(&path);
 
             if is_from_call {
-                let fn_name = if path.ends_with("::from_raw_fd") {
+                let fn_name = if path.name_is("from_raw_fd") {
                     "from_raw_fd"
-                } else if path.ends_with("::from_raw_socket") {
+                } else if path.name_is("from_raw_socket") {
                     "from_raw_socket"
-                } else if path.ends_with("::from_raw_handle")
-                    || path.ends_with("::from_raw_handle_or_invalid")
-                {
+                } else if path.name_is("from_raw_handle") {
                     "from_raw_handle"
                 } else {
                     "borrow_raw"
@@ -119,20 +112,21 @@ impl Checker for RawFd {
             }
 
             // ── into_raw_* family: always flag (ownership leaked to raw integer) ──
-            let (fn_name, note) = if path.ends_with("::into_raw_fd") {
+            let into_raw = crate::analysis::transfer::is_into_raw_fd(&path);
+            let (fn_name, note) = if into_raw && path.name_is("into_raw_fd") {
                 (
                     "into_raw_fd",
                     "leaks the file descriptor — caller must close it exactly once \
                      (e.g. via OwnedFd::from_raw_fd); forgetting to close causes an \
                      fd leak; closing twice (via another owner) causes use-after-close",
                 )
-            } else if path.ends_with("::into_raw_socket") {
+            } else if into_raw && path.name_is("into_raw_socket") {
                 (
                     "into_raw_socket",
                     "leaks the socket — caller must close it exactly once; \
                      double-close or forgetting to close are both bugs",
                 )
-            } else if path.ends_with("::into_raw_handle") {
+            } else if into_raw && path.name_is("into_raw_handle") {
                 (
                     "into_raw_handle",
                     "leaks the Windows HANDLE — caller must close it exactly once \

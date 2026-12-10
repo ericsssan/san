@@ -39,8 +39,8 @@ impl Checker for CStringFromRaw {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("CString::from_raw") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("std::ffi::CString::from_raw") {
                 continue;
             }
 

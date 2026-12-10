@@ -33,9 +33,9 @@ impl Checker for PtrWrite {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, message) = if path.ends_with("::write_volatile") && path.contains("mut_ptr") {
+            let (fn_name, message) = if path.name_is("write_volatile") && path.owner_is(crate::items::RAW_MUT) {
                 (
                     "ptr::write_volatile",
                     "`ptr::write_volatile` — dst must be non-null, aligned, and a valid \
@@ -44,7 +44,7 @@ impl Checker for PtrWrite {
                      at dst is NOT dropped"
                         .to_string(),
                 )
-            } else if path.ends_with("ptr::write_bytes") {
+            } else if path.is("std::ptr::write_bytes") {
                 (
                     "ptr::write_bytes",
                     "`ptr::write_bytes` — verify dst is non-null, aligned, and valid for \
@@ -52,7 +52,7 @@ impl Checker for PtrWrite {
                      states — only safe to use on MaybeUninit or to zero-init plain-data types"
                         .to_string(),
                 )
-            } else if path.ends_with("ptr::write_unaligned") {
+            } else if path.is("std::ptr::write_unaligned") {
                 (
                     "ptr::write_unaligned",
                     "`ptr::write_unaligned` — verify dst is non-null and valid for \
@@ -60,7 +60,7 @@ impl Checker for PtrWrite {
                      if initialized)"
                         .to_string(),
                 )
-            } else if path.ends_with("ptr::write") {
+            } else if path.is("std::ptr::write") {
                 (
                     "ptr::write",
                     "`ptr::write` — verify dst is non-null, properly aligned, and valid for \
@@ -68,28 +68,28 @@ impl Checker for PtrWrite {
                      if initialized)"
                         .to_string(),
                 )
-            } else if path.ends_with("ptr::replace") {
+            } else if path.is("std::ptr::replace") {
                 (
                     "ptr::replace",
                     "`ptr::replace` — dst must be non-null, aligned, and valid; returns the \
                      old value (ownership transferred to caller — must be dropped or used)"
                         .to_string(),
                 )
-            } else if path.ends_with("::write") && path.contains("NonNull") {
+            } else if path.name_is("write") && path.owner_is(crate::items::NON_NULL) {
                 (
                     "NonNull::write",
                     "`NonNull::write` — dst must be properly aligned for T and valid for \
                      size_of::<T>() bytes; previous value at dst is NOT dropped (leak if initialized)"
                         .to_string(),
                 )
-            } else if path.ends_with("::replace") && path.contains("NonNull") {
+            } else if path.name_is("replace") && path.owner_is(crate::items::NON_NULL) {
                 (
                     "NonNull::replace",
                     "`NonNull::replace` — dst must be non-null, aligned, and valid; \
                      returns the old value (caller owns it and must drop it)"
                         .to_string(),
                 )
-            } else if path.ends_with("::write_bytes") && path.contains("NonNull") {
+            } else if path.name_is("write_bytes") && path.owner_is(crate::items::NON_NULL) {
                 (
                     "NonNull::write_bytes",
                     "`NonNull::write_bytes` — verify dst is non-null and valid for \
@@ -97,7 +97,7 @@ impl Checker for PtrWrite {
                      invalid states — only safe on MaybeUninit or for zero-init of plain-data types"
                         .to_string(),
                 )
-            } else if path.ends_with("::write_volatile") && path.contains("NonNull") {
+            } else if path.name_is("write_volatile") && path.owner_is(crate::items::NON_NULL) {
                 (
                     "NonNull::write_volatile",
                     "`NonNull::write_volatile` — pointer must be non-null (guaranteed), properly \
@@ -105,15 +105,15 @@ impl Checker for PtrWrite {
                      previous value at dst is NOT dropped"
                         .to_string(),
                 )
-            } else if path.ends_with("::write_unaligned") && path.contains("NonNull") {
+            } else if path.name_is("write_unaligned") && path.owner_is(crate::items::NON_NULL) {
                 (
                     "NonNull::write_unaligned",
                     "`NonNull::write_unaligned` — pointer must be non-null (guaranteed) and valid \
                      for size_of::<T>() bytes; previous value at dst is NOT dropped (leak if initialized)"
                         .to_string(),
                 )
-            } else if path.ends_with("::write_bytes")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("write_bytes")
+                && path.on_raw_ptr()
             {
                 (
                     "ptr::write_bytes",
@@ -122,8 +122,8 @@ impl Checker for PtrWrite {
                      states — only safe to use on MaybeUninit or to zero-init plain-data types"
                         .to_string(),
                 )
-            } else if path.ends_with("::write_unaligned")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("write_unaligned")
+                && path.on_raw_ptr()
             {
                 (
                     "ptr::write_unaligned",
@@ -132,8 +132,8 @@ impl Checker for PtrWrite {
                      if initialized)"
                         .to_string(),
                 )
-            } else if path.ends_with("::replace")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("replace")
+                && path.on_raw_ptr()
             {
                 (
                     "ptr::replace",
@@ -141,8 +141,8 @@ impl Checker for PtrWrite {
                      old value (ownership transferred to caller — must be dropped or used)"
                         .to_string(),
                 )
-            } else if path.ends_with("::write")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("write")
+                && path.on_raw_ptr()
             {
                 (
                     "ptr::write",

@@ -37,18 +37,16 @@ impl Checker for ManuallyDropOps {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("ManuallyDrop::<T>::drop")
-                || path.ends_with("ManuallyDrop::drop")
+            let (fn_name, note) = if path.is("std::mem::ManuallyDrop::drop")
             {
                 (
                     "ManuallyDrop::drop",
                     "must be called exactly once; double-drop if called twice or if the \
                      inner value was already moved out via ManuallyDrop::take",
                 )
-            } else if path.ends_with("ManuallyDrop::<T>::take")
-                || path.ends_with("ManuallyDrop::take")
+            } else if path.is("std::mem::ManuallyDrop::take")
             {
                 (
                     "ManuallyDrop::take",

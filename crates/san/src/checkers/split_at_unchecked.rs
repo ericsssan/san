@@ -34,16 +34,16 @@ impl Checker for SplitAtUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("split_at_mut_unchecked") {
+            let (fn_name, note) = if path.owner_in(&["<[T]>", "<str>"]) && path.name_is("split_at_mut_unchecked") {
                 (
                     "split_at_mut_unchecked",
                     "mid must be <= self.len(); out-of-bounds mid produces overlapping \
                      mutable references whose ranges extend past the allocation (UB); \
                      use `split_at_mut` or `split_at_mut_checked` instead",
                 )
-            } else if path.ends_with("split_at_unchecked") {
+            } else if path.owner_in(&["<[T]>", "<str>"]) && path.name_is("split_at_unchecked") {
                 (
                     "split_at_unchecked",
                     "mid must be <= self.len(); out-of-bounds mid creates a reference \

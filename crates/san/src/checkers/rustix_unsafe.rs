@@ -89,13 +89,20 @@ impl Checker for RustixUnsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.starts_with("rustix::") {
+            if !path.crate_is("rustix") {
                 continue;
             }
+            // rustix's experimental runtime module is `rustix::runtime` in 0.38 but
+            // is exported as `rustix::runtime_<hash>` in 1.x (with a crate-private
+            // `runtime` alias), so these fns are matched by defining module prefix
+            // plus exact name rather than by one public path.
+            let segs = path.def_path_segments();
+            let in_runtime = segs.len() == 2 && segs[0].starts_with("runtime");
+            let runtime_fn = |names: &[&str]| in_runtime && path.name_in(names);
 
-            let (fn_name, note) = if path.ends_with("::exit_thread") && path.contains("runtime")
+            let (fn_name, note) = if runtime_fn(&["exit_thread"])
             {
                 (
                     "rustix::runtime::exit_thread",
@@ -104,7 +111,7 @@ impl Checker for RustixUnsafe {
                      exit remain locked, causing deadlock for any other thread that tries \
                      to acquire them; heap allocations and file handles leak",
                 )
-            } else if path.ends_with("::kernel_fork") && path.contains("runtime") {
+            } else if runtime_fn(&["kernel_fork"]) {
                 (
                     "rustix::runtime::kernel_fork",
                     "raw fork without libc: in a multi-threaded parent only the calling thread \
@@ -112,8 +119,7 @@ impl Checker for RustixUnsafe {
                      subsequent malloc, I/O, or locking in the child may deadlock or corrupt state; \
                      always exec immediately after fork in the child path",
                 )
-            } else if (path.ends_with("::execve") || path.ends_with("::execveat"))
-                && path.contains("runtime")
+            } else if runtime_fn(&["execve", "execveat"])
             {
                 (
                     "rustix::runtime::execve",
@@ -121,17 +127,14 @@ impl Checker for RustixUnsafe {
                      RAII cleanup; argv and envp must be valid null-terminated arrays of valid C \
                      strings valid at the time of the call; the process state is fully replaced",
                 )
-            } else if path.ends_with("::kernel_brk") && path.contains("runtime") {
+            } else if runtime_fn(&["kernel_brk"]) {
                 (
                     "rustix::runtime::kernel_brk",
                     "moves the data-segment break via brk(2); moving it below existing malloc \
                      allocations causes the heap allocator to access unmapped memory \
                      (heap corruption, immediate UB); only safe when no dynamic allocations exist",
                 )
-            } else if (path.ends_with("::set_thread_area")
-                || path.ends_with("::arm_set_tls")
-                || path.ends_with("::set_fs"))
-                && path.contains("runtime")
+            } else if runtime_fn(&["set_thread_area", "arm_set_tls", "set_fs"])
             {
                 (
                     "rustix::runtime::set_tls",
@@ -140,14 +143,14 @@ impl Checker for RustixUnsafe {
                      stdlib's own TLS) is immediately invalid (wrong addresses, UB); use only \
                      when implementing a custom TLS scheme",
                 )
-            } else if path.ends_with("::tkill") && path.contains("runtime") {
+            } else if runtime_fn(&["tkill"]) {
                 (
                     "rustix::runtime::tkill",
                     "sends a signal to a thread by TID; if the TID is stale (thread exited and \
                      TID was reused by a new thread), the signal is delivered to the wrong \
                      thread — unexpected signal delivery is UB if the handler is not async-signal-safe",
                 )
-            } else if path.ends_with("::kernel_sigaction") && path.contains("runtime") {
+            } else if runtime_fn(&["kernel_sigaction"]) {
                 (
                     "rustix::runtime::kernel_sigaction",
                     "installs a signal handler via raw sigaction(2) without libc wrapping; \
@@ -155,7 +158,7 @@ impl Checker for RustixUnsafe {
                      locking a mutex, or using stdio inside the handler is UB; the previous \
                      action stored in `old_action` may itself be unsafe to call",
                 )
-            } else if path.ends_with("rustix::io::close") || path == "rustix::io::close" {
+            } else if path.is("rustix::io::close") {
                 (
                     "rustix::io::close",
                     "closes a raw file descriptor without ownership checks; if this fd is still \
@@ -163,10 +166,11 @@ impl Checker for RustixUnsafe {
                      object will later close an already-closed or reused fd (double-close / \
                      wrong-fd close, UB); use OwnedFd's drop to manage fd lifetime safely",
                 )
-            } else if (path.ends_with("::take_stdin")
-                || path.ends_with("::take_stdout")
-                || path.ends_with("::take_stderr"))
-                && path.contains("stdio")
+            } else if path.is_any(&[
+                "rustix::stdio::take_stdin",
+                "rustix::stdio::take_stdout",
+                "rustix::stdio::take_stderr",
+            ])
             {
                 (
                     "rustix::stdio::take_stdio",
@@ -175,7 +179,7 @@ impl Checker for RustixUnsafe {
                      potentially-closed or reused fd; the caller must not allow the returned \
                      OwnedFd to drop unless all other users of that stdio stream have finished",
                 )
-            } else if (path.ends_with("::vmsplice")) && path.contains("pipe") {
+            } else if path.is("rustix::pipe::vmsplice") {
                 (
                     "rustix::pipe::vmsplice",
                     "the kernel reads from the described user-space memory pages at an \
@@ -183,8 +187,7 @@ impl Checker for RustixUnsafe {
                      reallocated, or mutated before the kernel finishes reading, the pipe \
                      contains stale or garbage data (information leak, potential UB)",
                 )
-            } else if (path.ends_with("::mmap") || path.ends_with("::mmap_anonymous"))
-                && path.contains("mm")
+            } else if path.is_any(&["rustix::mm::mmap", "rustix::mm::mmap_anonymous"])
             {
                 (
                     "rustix::mm::mmap",
@@ -193,15 +196,14 @@ impl Checker for RustixUnsafe {
                      permissions consistent with prot; the mapping must be explicitly \
                      munmap'd before the backing resource is freed",
                 )
-            } else if path.ends_with("::munmap") && path.contains("mm") {
+            } else if path.is("rustix::mm::munmap") {
                 (
                     "rustix::mm::munmap",
                     "all pointers and references into the unmapped region become dangling \
                      after this call — any subsequent access is use-after-free (UB); \
                      ensure no live Rust borrows cover the region at the time of unmap",
                 )
-            } else if (path.ends_with("::mremap") || path.ends_with("::mremap_fixed"))
-                && path.contains("mm")
+            } else if path.is_any(&["rustix::mm::mremap", "rustix::mm::mremap_fixed"])
             {
                 (
                     "rustix::mm::mremap",
@@ -209,7 +211,7 @@ impl Checker for RustixUnsafe {
                      range become dangling if the mapping was moved; mremap_fixed may silently \
                      unmap any mapping already at the target address",
                 )
-            } else if path.ends_with("::madvise") && path.contains("mm") {
+            } else if path.is("rustix::mm::madvise") {
                 (
                     "rustix::mm::madvise",
                     "MADV_DONTNEED / MADV_FREE can reclaim or zero pages that are still pointed \
@@ -217,7 +219,7 @@ impl Checker for RustixUnsafe {
                      return zeros or stale data instead of the written values (UB); \
                      addr must be within a valid mapping",
                 )
-            } else if path.ends_with("::msync") && path.contains("mm") {
+            } else if path.is("rustix::mm::msync") {
                 (
                     "rustix::mm::msync",
                     "addr and len must refer to an active memory-mapped region; msync on \

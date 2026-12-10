@@ -47,15 +47,11 @@ impl Checker for MutexAssumeUnpoisoned {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.ends_with("::clear_poison") {
-                continue;
-            }
-
-            let container = if path.contains("RwLock") {
+            let container = if path.is("std::sync::RwLock::clear_poison") {
                 "RwLock"
-            } else if path.contains("Mutex") {
+            } else if path.is("std::sync::Mutex::clear_poison") {
                 "Mutex"
             } else {
                 continue;

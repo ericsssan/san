@@ -24,8 +24,13 @@ impl Checker for VecSetLen {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("::set_len") {
+            // std `Vec::set_len`, plus any other `unsafe fn set_len` — the rule
+            // targets hand-rolled Vec-like containers (arr, arenavec, ...), which
+            // name this method by convention. A safe `set_len` has no precondition.
+            let callee = crate::items::item(tcx, def_id);
+            if !callee.is("std::vec::Vec::set_len")
+                && !(callee.name_is("set_len") && tcx.fn_sig(def_id).skip_binder().safety().is_unsafe())
+            {
                 continue;
             }
 

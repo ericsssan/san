@@ -33,8 +33,8 @@ impl Checker for CStrFromBytesUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("CStr::from_bytes_with_nul_unchecked") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("std::ffi::CStr::from_bytes_with_nul_unchecked") {
                 continue;
             }
 

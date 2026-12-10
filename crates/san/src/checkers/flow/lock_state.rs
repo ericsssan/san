@@ -39,7 +39,7 @@ impl Checker for LockState {
             let terminator = &block_data.terminator;
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
             if !is_force_unlock(&path) {
                 continue;
@@ -67,12 +67,12 @@ impl Checker for LockState {
     }
 }
 
-fn force_unlock_name(path: &str) -> &str {
-    if path.ends_with("::force_unlock_write") || path.ends_with("::force_unlock_write_fair") {
+fn force_unlock_name(item: &crate::items::Item<'_>) -> &'static str {
+    if item.name_in(&["force_unlock_write", "force_unlock_write_fair"]) {
         "force_unlock_write"
-    } else if path.ends_with("::force_unlock_read") || path.ends_with("::force_unlock_read_fair") {
+    } else if item.name_in(&["force_unlock_read", "force_unlock_read_fair"]) {
         "force_unlock_read"
-    } else if path.ends_with("::force_unlock_fair") {
+    } else if item.name_is("force_unlock_fair") {
         "force_unlock_fair"
     } else {
         "force_unlock"

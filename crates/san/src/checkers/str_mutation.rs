@@ -30,15 +30,15 @@ impl Checker for StrMutation {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::as_bytes_mut") {
+            let (fn_name, note) = if path.is("<str>::as_bytes_mut") {
                 (
                     "as_bytes_mut",
                     "all written bytes must form valid UTF-8 when the borrow ends; \
                      truncating a multi-byte codepoint or writing non-UTF-8 bytes is UB",
                 )
-            } else if path.ends_with("String::as_mut_vec") || path.ends_with("::as_mut_vec") {
+            } else if path.is("std::string::String::as_mut_vec") {
                 (
                     "as_mut_vec",
                     "the underlying Vec<u8> must contain valid UTF-8 at all times; \

@@ -45,7 +45,7 @@ impl Checker for MemTransmute {
                 //   • NonNull<T> → *const/*mut T  (how Box::deref works in MIR)
                 //   • *const ()  → usize           (RawVec's dangling-pointer sentinel)
                 if let TyKind::Adt(adt, _) = src_ty.kind() {
-                    if tcx.item_name(adt.did()).as_str() == "NonNull" {
+                    if crate::items::def_is(tcx, adt.did(), crate::items::NON_NULL) {
                         if matches!(dst_ty.kind(), TyKind::RawPtr(..)) {
                             continue;
                         }

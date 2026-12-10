@@ -37,13 +37,13 @@ impl Checker for BinaryHeapUnsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.contains("BinaryHeap") {
+            if !path.owner_is("std::collections::BinaryHeap") {
                 continue;
             }
 
-            let (fn_name, note) = if path.ends_with("::as_mut_slice") {
+            let (fn_name, note) = if path.name_is("as_mut_slice") {
                 (
                     "BinaryHeap::as_mut_slice",
                     "any write through the returned slice must leave a valid max-heap; \
@@ -51,7 +51,7 @@ impl Checker for BinaryHeapUnsafe {
                      operations silently return wrong results; restore with rebuild() \
                      if needed",
                 )
-            } else if path.ends_with("::from_raw_vec") {
+            } else if path.name_is("from_raw_vec") {
                 (
                     "BinaryHeap::from_raw_vec",
                     "the Vec's elements must already satisfy the max-heap invariant; \

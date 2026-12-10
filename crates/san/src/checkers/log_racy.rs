@@ -37,18 +37,18 @@ impl Checker for LogRacy {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::set_logger_racy") {
+            let (fn_name, note) = if path.is("log::set_logger_racy") {
                 (
-                    path.rsplit("::").next().unwrap_or("set_logger_racy"),
+                    "set_logger_racy",
                     "installs a global logger without atomic CAS; concurrent calls with any \
                      other logger-installation function are immediate UB; use log::set_logger() \
                      which uses CAS and returns Err if already set",
                 )
-            } else if path.ends_with("::set_max_level_racy") {
+            } else if path.is("log::set_max_level_racy") {
                 (
-                    path.rsplit("::").next().unwrap_or("set_max_level_racy"),
+                    "set_max_level_racy",
                     "on targets without atomic pointer support the underlying Cell is not \
                      thread-safe — concurrent writes from multiple threads are a data race (UB); \
                      use log::set_max_level() which always uses atomic storage",

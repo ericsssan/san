@@ -59,13 +59,13 @@ impl Checker for HashbrownRaw {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.contains("hashbrown") {
+            if !path.crate_is("hashbrown") {
                 continue;
             }
 
-            let (fn_name, note) = if path.ends_with("::insert_no_grow") {
+            let (fn_name, note) = if path.name_is("insert_no_grow") {
                 (
                     "RawTable::insert_no_grow",
                     "inserts without checking capacity — table must have a free slot; \
@@ -73,7 +73,7 @@ impl Checker for HashbrownRaw {
                      hash must match the key stored in value, or future lookups will miss it; \
                      call reserve() before inserting if capacity is uncertain",
                 )
-            } else if path.ends_with("::as_mut") && path.contains("Bucket") {
+            } else if path.is("hashbrown::raw::Bucket::as_mut") {
                 (
                     "Bucket::as_mut",
                     "bucket must be occupied (not erased/empty) — reading an empty bucket is \
@@ -81,14 +81,14 @@ impl Checker for HashbrownRaw {
                      simultaneously (aliased &mut T is UB); bucket pointer is invalidated \
                      by any subsequent table resize or rehash",
                 )
-            } else if path.ends_with("::as_ref") && path.contains("Bucket") {
+            } else if path.is("hashbrown::raw::Bucket::as_ref") {
                 (
                     "Bucket::as_ref",
                     "bucket must be occupied (not erased/empty) — reading an empty bucket is \
                      UB (uninitialized memory); bucket pointer is invalidated by any subsequent \
                      table resize or rehash (e.g. after insert or reserve)",
                 )
-            } else if path.ends_with("::erase") && path.contains("RawTable") {
+            } else if path.is("hashbrown::raw::RawTable::erase") {
                 (
                     "RawTable::erase",
                     "marks the bucket as empty but does NOT drop the value — if the value \
@@ -96,35 +96,35 @@ impl Checker for HashbrownRaw {
                      (or use remove() which returns ownership); after erasing, the bucket \
                      pointer is invalid",
                 )
-            } else if path.ends_with("::remove") && path.contains("RawTable") {
+            } else if path.is("hashbrown::raw::RawTable::remove") {
                 (
                     "RawTable::remove",
                     "bucket must be occupied; calling on an empty bucket is UB; \
                      moves out the value (returns ownership) and marks the slot empty; \
                      after calling, the bucket pointer is invalid",
                 )
-            } else if path.ends_with("::get_bucket_unchecked") && path.contains("HashTable") {
+            } else if path.is("hashbrown::HashTable::get_bucket_unchecked") {
                 (
                     "HashTable::get_bucket_unchecked",
                     "index must correspond to an occupied bucket; reading an empty or \
                      out-of-bounds bucket is UB (uninitialized memory); there is no bounds \
                      check — index must be < table.capacity(); use find() for safe access",
                 )
-            } else if path.ends_with("::get_bucket_unchecked_mut") && path.contains("HashTable") {
+            } else if path.is("hashbrown::HashTable::get_bucket_unchecked_mut") {
                 (
                     "HashTable::get_bucket_unchecked_mut",
                     "index must correspond to an occupied bucket; reading or writing an empty \
                      or out-of-bounds bucket is UB; no other reference to this bucket entry \
                      may exist simultaneously (aliased &mut T is UB)",
                 )
-            } else if path.ends_with("::get_bucket_entry_unchecked") && path.contains("HashTable") {
+            } else if path.is("hashbrown::HashTable::get_bucket_entry_unchecked") {
                 (
                     "HashTable::get_bucket_entry_unchecked",
                     "index must correspond to an occupied bucket; accessing an empty or \
                      out-of-bounds bucket is UB; the returned OccupiedEntry must not \
                      outlive a concurrent resize or rehash",
                 )
-            } else if path.ends_with("::insert_in_slot") && path.contains("hashbrown") {
+            } else if path.name_is("insert_in_slot") {
                 (
                     "RawTable::insert_in_slot",
                     "slot must have been returned by find_or_find_insert_slot on this same table \
@@ -132,13 +132,13 @@ impl Checker for HashbrownRaw {
                      grow; hash must be the actual hash of the key stored in value — a mismatch \
                      causes future lookups to miss the entry (logical UB)",
                 )
-            } else if path.ends_with("::is_bucket_full") && path.contains("hashbrown") {
+            } else if path.name_is("is_bucket_full") {
                 (
                     "RawTable::is_bucket_full",
                     "index must be < table.buckets(); reading the control byte of an \
                      out-of-bounds index is UB (reads past the allocated control array)",
                 )
-            } else if path.ends_with("::iter_hash") && path.contains("hashbrown") {
+            } else if path.name_is("iter_hash") {
                 (
                     "RawTable::iter_hash",
                     "iterates over all buckets whose stored hash matches the given hash; \

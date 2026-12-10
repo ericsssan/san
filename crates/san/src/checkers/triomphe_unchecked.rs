@@ -49,48 +49,52 @@ impl Checker for TriompheUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
+            if !path.crate_is("triomphe") {
+                continue;
+            }
 
-            let is_from_raw = path.ends_with("::from_raw")
-                || path.ends_with("::from_raw_slice")
-                || (path.ends_with("::from_ptr") && path.contains("ArcBorrow"));
+            let is_from_raw = path.is_any(&[
+                "triomphe::Arc::from_raw",
+                "triomphe::Arc::from_raw_slice",
+                "triomphe::ThinArc::from_raw",
+                "triomphe::ArcBorrow::from_ptr",
+            ]);
 
-            let (fn_name, note) = if path.ends_with("::from_ptr") && path.contains("ArcBorrow") {
+            let (fn_name, note) = if path.is("triomphe::ArcBorrow::from_ptr") {
                 (
                     "triomphe::ArcBorrow::from_ptr",
                     "ptr must point to a live triomphe::Arc<T> allocation; the borrow does NOT \
                      increment the reference count — the Arc must outlive the ArcBorrow; \
                      using a pointer from a dropped Arc or a different allocator is use-after-free",
                 )
-            } else if path.ends_with("::from_raw") && path.contains("ThinArc") {
+            } else if path.is("triomphe::ThinArc::from_raw") {
                 (
                     "triomphe::ThinArc::from_raw",
                     "ptr must have been produced by ThinArc::into_raw on a live ThinArc; \
                      the thin-arc layout (header + slice in one allocation) differs from \
                      std::sync::Arc — using a std Arc pointer is immediate UB",
                 )
-            } else if path.ends_with("::from_raw") && path.contains("Arc") {
+            } else if path.is_any(&["triomphe::Arc::from_raw", "triomphe::Arc::from_raw_slice"]) {
                 (
                     "triomphe::Arc::from_raw",
                     "ptr must have been produced by triomphe::Arc::into_raw on a live Arc<T>; \
                      triomphe's internal layout differs from std::sync::Arc — do not mix pointers; \
                      must call exactly once per into_raw to avoid double-free or memory leak",
                 )
-            } else if path.ends_with("::assume_init_slice_with_header") {
+            } else if path.is("triomphe::UniqueArc::assume_init_slice_with_header") {
                 (
                     "UniqueArc::assume_init_slice_with_header",
                     "both the header and all slice elements must be fully initialized before this \
                      call; partial initialization is UB",
                 )
-            } else if path.ends_with("::assume_init_slice") {
+            } else if path.is("triomphe::UniqueArc::assume_init_slice") {
                 (
                     "UniqueArc::assume_init_slice",
                     "every element of the MaybeUninit<[T]> slice must be initialized before this \
                      call; partial initialization followed by assume_init_slice is UB",
                 )
-            } else if path.ends_with("::assume_init")
-                && (path.contains("UniqueArc") || path.contains("triomphe"))
-            {
+            } else if path.is("triomphe::UniqueArc::assume_init") {
                 (
                     "UniqueArc::assume_init",
                     "all bytes of the MaybeUninit<T> must be written before calling assume_init; \
