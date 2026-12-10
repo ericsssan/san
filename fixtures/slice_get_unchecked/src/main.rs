@@ -72,6 +72,13 @@ fn first_after_field_reset(s: &mut Buf) -> u32 {
     }
 }
 
+/// Bug: the vector was replaced after its length was read.
+fn third_after_replace(v: &mut Vec<u32>) -> u32 {
+    let n = v.len();
+    *v = Vec::new();
+    if n >= 3 { unsafe { *v.get_unchecked(2) } } else { 0 }
+}
+
 fn main() {
     let v = [10u32, 20, 30, 40, 50];
 
@@ -89,4 +96,5 @@ fn main() {
     println!("{}", first_after_closure(&mut vec![1]));
     let mut b = Buf { data: [1; 4], len: 2 };
     println!("{}", first_after_field_reset(&mut b));
+    println!("{}", third_after_replace(&mut vec![1, 2, 3]));
 }

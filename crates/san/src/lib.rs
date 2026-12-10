@@ -449,7 +449,10 @@ pub fn run_checks(tcx: TyCtxt<'_>) -> Vec<Finding> {
     // whether or not it reported them: the spans it flags when flow proves
     // nothing. The `unsafe_fn_call` backstop stays quiet there — the specific
     // checker either reported the call or proved its whole contract.
-    let mut examined: std::collections::HashSet<(rustc_span::BytePos, rustc_span::BytePos)> =
+    // Keyed on the full span, syntax context included: the copies of one
+    // `macro_rules!` call site in different expansions share a byte range but
+    // not a context, and proving one of them says nothing about the others.
+    let mut examined: std::collections::HashSet<rustc_span::Span> =
         std::collections::HashSet::new();
 
     for &def_id in &local_fns {
@@ -467,7 +470,7 @@ pub fn run_checks(tcx: TyCtxt<'_>) -> Vec<Finding> {
                     .check(tcx, body, &no_facts)
                     .iter()
                     .filter(|f| f.rule_id != "unsafe_fn_call")
-                    .map(|f| (f.span.lo(), f.span.hi())),
+                    .map(|f| f.span),
             );
         }
     }
@@ -478,6 +481,12 @@ pub fn run_checks(tcx: TyCtxt<'_>) -> Vec<Finding> {
     // spans). A derive written in the project itself is the user's code, so
     // its findings stay.
     findings.retain(|f| !synthesized_by_macro(tcx, f.span));
+
+    // The backstop stays quiet at a call a whole-contract checker examined
+    // (it either reported the call or proved it safe). Done before the
+    // deduplication below, which would otherwise let an examined copy of a
+    // macro call site stand in for an unexamined one.
+    findings.retain(|f| f.rule_id != "unsafe_fn_call" || !examined.contains(&f.span));
 
     // Deduplicate by (rule_id, source position). A single source location is
     // frequently reached by many MIR bodies — e.g. a `get_unchecked_mut` inside
@@ -507,9 +516,8 @@ pub fn run_checks(tcx: TyCtxt<'_>) -> Vec<Finding> {
             return true;
         }
         let (lo, hi) = (f.span.lo(), f.span.hi());
-        // Keep only if no other-rule span intersects [lo, hi), and no specific
-        // checker examined exactly this call (and proved it safe).
-        !covered.iter().any(|&(clo, chi)| clo < hi && lo < chi) && !examined.contains(&(lo, hi))
+        // Keep only if no other-rule span intersects [lo, hi).
+        !covered.iter().any(|&(clo, chi)| clo < hi && lo < chi)
     });
 
     findings

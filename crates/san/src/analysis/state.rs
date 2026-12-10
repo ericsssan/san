@@ -456,7 +456,12 @@ impl BlockState {
             }
         }
 
-        // Join the spare/full-capacity fact maps: UNION (same as lt_facts).
+        // Join the attribution maps (borrow -> collection, len()/capacity()
+        // result -> collection, condition -> collection): keep a key only when
+        // both paths map it to the SAME collection. A union would let one
+        // path's attribution describe a value that, on the other path, came
+        // from a different collection (or none), e.g. `n` = `v.len()` on one
+        // arm and `w.len()` or a constant on the other.
         for (map_self, map_other) in [
             (&mut result.ref_base, &other.ref_base),
             (&mut result.len_of, &other.len_of),
@@ -467,11 +472,10 @@ impl BlockState {
             (&mut result.full_if_false, &other.full_if_false),
             (&mut result.nonempty_if_false, &other.nonempty_if_false),
         ] {
-            for (local, base) in map_other {
-                map_self.entry(*local).or_insert_with(|| {
-                    changed = true;
-                    *base
-                });
+            let before = map_self.len();
+            map_self.retain(|local, base| map_other.get(local) == Some(base));
+            if map_self.len() != before {
+                changed = true;
             }
         }
 

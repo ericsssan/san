@@ -31,6 +31,18 @@ pub fn apply_statement<'tcx>(
     // flagged, while the buggy fall-through path (no such store) stays flagged.
     state.invalidate_owner(dst.local);
 
+    // A store through a deref or into a field (`*v = Vec::new()`,
+    // `s.len = 0`) may replace the collection behind `dst`, so its length
+    // facts no longer hold. Element writes (`s[i] = x`) keep the length.
+    if !dst.projection.is_empty()
+        && !dst.projection.iter().any(|e| {
+            matches!(e, ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. })
+        })
+    {
+        let base = state.deref_base(dst.local);
+        state.forget_length_facts(base);
+    }
+
     // Store into projection (field/deref) → handle tracked source locals carefully.
     // Exception: field writes to the return place (`_0.field = ...`, no Deref) are
     // common in optimized MIR for Clone-style bodies. Propagate the source's
@@ -119,7 +131,10 @@ pub fn apply_statement<'tcx>(
     state.full_if_false.remove(&dst_local);
     state.is_full.remove(&dst_local);
     state.nonempty_if_false.remove(&dst_local);
-    state.nonempty.remove(&dst_local);
+    // A write to (a field of) `dst` may replace the collection it holds, so a
+    // `len()` result or `is_empty()` condition taken from the old value no
+    // longer describes it.
+    state.forget_length_facts(dst_local);
     // value-range clears
     state.nonzero.remove(&dst_local);
     state.nonzero_if_true.remove(&dst_local);
@@ -1298,6 +1313,10 @@ pub fn apply_terminator<'tcx>(
                     }
                 }
             }
+
+            // The call (re)defines its destination, or a field of it: the
+            // collection there is a new value.
+            state.forget_length_facts(destination.local);
 
             let Some(def_id) = callee else {
                 escape_raw_ptr_args(state, body, args);

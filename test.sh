@@ -447,8 +447,8 @@ declare -A MUST_FIND=(
     [waker_from_raw]="unsafe_fn_call@src/main.rs:23"
     # a user type named NonZero* proves nothing
     [nonzero_new_unchecked]="nonzero_new_unchecked@src/main.rs:15"
-    # length facts die on clear-after-len, closure capture, field borrow, user is_empty
-    [slice_get_unchecked]="slice_get_unchecked@src/main.rs:25 slice_get_unchecked@src/main.rs:36 slice_get_unchecked@src/main.rs:69"
+    # length facts die on clear-after-len, closure capture, field borrow, user is_empty, and replacing the collection
+    [slice_get_unchecked]="slice_get_unchecked@src/main.rs:25 slice_get_unchecked@src/main.rs:36 slice_get_unchecked@src/main.rs:69 slice_get_unchecked@src/main.rs:79"
     # a nonzero fact is not a bound on another argument
     [unsafe_fn_call]="unsafe_fn_call@src/main.rs:17"
     # a project's own derive is its code

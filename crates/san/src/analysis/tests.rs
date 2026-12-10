@@ -102,13 +102,30 @@ fn join_conditional_facts_union() {
     let a = BlockState::default();
     let mut b = BlockState::default();
     b.nonzero_if_true.insert(l(7), l(1));
-    b.nonempty_if_false.insert(l(8), l(2));
-    b.len_of.insert(l(9), l(2));
     let (j, changed) = a.join_with(&b);
     assert!(changed);
     assert_eq!(j.nonzero_if_true.get(&l(7)), Some(&l(1)));
-    assert_eq!(j.nonempty_if_false.get(&l(8)), Some(&l(2)));
-    assert_eq!(j.len_of.get(&l(9)), Some(&l(2)));
+}
+
+#[test]
+fn join_attributions_keep_only_agreeing_pairs() {
+    // `n` is `v.len()` on one path and `w.len()` (or unattributed) on the
+    // other: after the join it describes neither collection.
+    let mut a = BlockState::default();
+    a.len_of.insert(l(9), l(2));
+    a.len_of.insert(l(10), l(2));
+    a.len_of.insert(l(11), l(2));
+    a.nonempty_if_false.insert(l(8), l(2));
+    let mut b = BlockState::default();
+    b.len_of.insert(l(9), l(3));
+    b.len_of.insert(l(10), l(2));
+    b.nonempty_if_false.insert(l(8), l(4));
+    let (j, changed) = a.join_with(&b);
+    assert!(changed);
+    assert_eq!(j.len_of.get(&l(9)), None);
+    assert_eq!(j.len_of.get(&l(10)), Some(&l(2)));
+    assert_eq!(j.len_of.get(&l(11)), None);
+    assert_eq!(j.nonempty_if_false.get(&l(8)), None);
 }
 
 #[test]
