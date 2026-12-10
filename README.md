@@ -361,9 +361,10 @@ tools:
   crates.io packages resolve to their source on docs.rs
   (`https://docs.rs/crate/<name>/<version>/source/`); other sources carry
   only a description (`path dependency`, `git <url> <commit>`, `registry
-  <url>`; URLs lose credentials and query strings, and local `file:`
-  registries and repositories are shown as `(local)`). The log contains no
-  local paths. A finding outside its package (in build-script output) has no
+  <scheme://host>`; URLs lose credentials, query strings and fragments,
+  registries are shown by host only since index paths can carry tokens, and
+  local `file:` registries and repositories are shown as `(local)`). The log
+  contains no local paths. A finding outside its package (in build-script output) has no
   location;
 - each result has `properties.dependency` (`name@version`) and
   `properties.dependencyKind`;

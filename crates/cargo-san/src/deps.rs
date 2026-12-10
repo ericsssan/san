@@ -291,8 +291,11 @@ fn metadata_args(cargo_args: &[String]) -> Vec<String> {
         if SWITCHES.contains(&a.as_str()) {
             out.push(a.clone());
         } else if WITH_VALUE.contains(&a.as_str()) {
-            out.push(a.clone());
-            out.extend(it.next().cloned());
+            // `--` is never a value: `-F -- -Zfoo` ends the options there.
+            match it.next() {
+                Some(v) if v != "--" => out.extend([a.clone(), v.clone()]),
+                _ => break,
+            }
         } else if WITH_VALUE
             .iter()
             .any(|f| f.starts_with("--") && a.starts_with(&format!("{f}=")))
@@ -319,8 +322,11 @@ fn clean_args(cargo_args: &[String]) -> Vec<String> {
         if a == "--release" || a == "-r" {
             out.push("--release".to_string());
         } else if WITH_VALUE.contains(&a.as_str()) {
-            out.push(a.clone());
-            out.extend(it.next().cloned());
+            // `--` is never a value: `-F -- -Zfoo` ends the options there.
+            match it.next() {
+                Some(v) if v != "--" => out.extend([a.clone(), v.clone()]),
+                _ => break,
+            }
         } else if WITH_VALUE.iter().any(|f| a.starts_with(&format!("{f}="))) {
             out.push(a.clone());
         }
@@ -705,11 +711,22 @@ fn source_description(p: &Package) -> String {
         Some(s) => {
             let (kind, rest) = s.split_once('+').unwrap_or(("", s));
             let (url, fragment) = rest.split_once('#').unwrap_or((rest, ""));
-            let url = public_url(url).unwrap_or_else(|| "(local)".to_string());
+            let url = public_url(url);
+            let local = || "(local)".to_string();
             match kind {
-                "registry" | "sparse" => format!("registry {url}"),
-                // The fragment of a git source is the locked commit.
-                "git" => format!("git {url} {fragment}").trim_end().to_string(),
+                // Registry index paths can carry tokens
+                // (`https://host/t/<token>/index/`): host only.
+                "registry" | "sparse" => {
+                    let host = url.map_or_else(local, |u| u.origin());
+                    format!("registry {host}")
+                }
+                // A git URL's path names the repository; credentials live in
+                // the userinfo, which is dropped. The fragment is the locked
+                // commit.
+                "git" => {
+                    let repo = url.map_or_else(local, |u| u.to_string());
+                    format!("git {repo} {fragment}").trim_end().to_string()
+                }
                 _ => "other source".to_string(),
             }
         }
@@ -719,7 +736,7 @@ fn source_description(p: &Package) -> String {
 /// `url` without credentials, query string or fragment, or `None` for a
 /// local (`file:`) or unparseable URL, so no local path or secret ends up in
 /// the report.
-fn public_url(url: &str) -> Option<String> {
+fn public_url(url: &str) -> Option<PublicUrl<'_>> {
     let url = url.split(['?', '#']).next().unwrap_or(url);
     let (scheme, rest) = url.split_once("://")?;
     if scheme.eq_ignore_ascii_case("file") || rest.is_empty() {
@@ -732,10 +749,31 @@ fn public_url(url: &str) -> Option<String> {
     if host.is_empty() {
         return None;
     }
-    Some(match path {
-        Some(path) => format!("{scheme}://{host}/{path}"),
-        None => format!("{scheme}://{host}"),
-    })
+    Some(PublicUrl { scheme, host, path })
+}
+
+/// A URL split by [`public_url`]: no credentials, query or fragment.
+#[derive(Debug, PartialEq, Eq)]
+struct PublicUrl<'a> {
+    scheme: &'a str,
+    host: &'a str,
+    path: Option<&'a str>,
+}
+
+impl PublicUrl<'_> {
+    /// `scheme://host`, without the path.
+    fn origin(&self) -> String {
+        format!("{}://{}", self.scheme, self.host)
+    }
+}
+
+impl std::fmt::Display for PublicUrl<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.path {
+            Some(path) => write!(f, "{}/{path}", self.origin()),
+            None => f.write_str(&self.origin()),
+        }
+    }
 }
 
 /// Render the dependency SARIF log (see the README for its layout).

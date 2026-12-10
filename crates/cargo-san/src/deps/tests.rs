@@ -218,6 +218,24 @@ fn attached_short_flags_reach_cargo_metadata() {
 }
 
 #[test]
+fn double_dash_is_never_a_flag_value() {
+    // `-F --` must not take `--` as the feature list and then pass the
+    // arguments after it (meant for rustc) on to cargo metadata.
+    assert_eq!(
+        metadata_args(&s(&["--locked", "-F", "--", "-Zfoo", "--features=x"])),
+        s(&["--locked"])
+    );
+    assert_eq!(
+        metadata_args(&s(&["--manifest-path", "--", "--offline"])),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        clean_args(&s(&["-r", "--target", "--", "--target-dir", "t"])),
+        s(&["--release"])
+    );
+}
+
+#[test]
 fn clean_targets_the_same_artifact_directories() {
     let args = s(&[
         "--manifest-path=x/Cargo.toml",
@@ -486,15 +504,9 @@ fn sources_are_described_without_credentials_or_local_paths() {
     p.source = Some("git+https://user:ghp_tok@github.com/o/r?branch=main#abc123".into());
     assert_eq!(source_description(&p), "git https://github.com/o/r abc123");
     p.source = Some("sparse+https://tok@reg.example.com/index/?token=secret".into());
-    assert_eq!(
-        source_description(&p),
-        "registry https://reg.example.com/index/"
-    );
+    assert_eq!(source_description(&p), "registry https://reg.example.com");
     p.source = Some("registry+https://reg.example.com/git-index?key=s#frag".into());
-    assert_eq!(
-        source_description(&p),
-        "registry https://reg.example.com/git-index"
-    );
+    assert_eq!(source_description(&p), "registry https://reg.example.com");
     // Local registries and git repositories: no path.
     p.source = Some("registry+file:///home/me/vendor-index".into());
     assert_eq!(source_description(&p), "registry (local)");
@@ -502,10 +514,27 @@ fn sources_are_described_without_credentials_or_local_paths() {
     assert_eq!(source_description(&p), "git (local) abc123");
     p.source = Some("directory+/home/me/vendor".into());
     assert_eq!(source_description(&p), "other source");
-    assert_eq!(public_url("https://a@h"), Some("https://h".into()));
+    // A token in a registry index path never shows.
+    p.source = Some("sparse+https://reg.example.com/t/s3cr3t-token/index/".into());
+    assert_eq!(source_description(&p), "registry https://reg.example.com");
+    p.source = Some("registry+https://u:pw@reg.example.com:8443/t/tok/index".into());
+    assert_eq!(
+        source_description(&p),
+        "registry https://reg.example.com:8443"
+    );
+    let url = |u| public_url(u).map(|u| u.to_string());
+    assert_eq!(url("https://a@h"), Some("https://h".into()));
+    assert_eq!(url("https://a@h/x/y?q#f"), Some("https://h/x/y".into()));
+    assert_eq!(public_url("https://h/x").unwrap().origin(), "https://h");
     assert_eq!(public_url("FILE:///x"), None);
     assert_eq!(public_url("/x/y"), None);
     assert_eq!(public_url("https://@/x"), None);
+
+    // The whole description (also used in the SARIF log) carries no token.
+    let mut hot = report("hot", 1, &[Level::Note]);
+    hot.package.source = Some("sparse+https://reg.example.com/t/s3cr3t-token/index/".into());
+    let log = render_sarif(&[hot], true, &[]);
+    assert!(!log.contains("s3cr3t"), "{log}");
 }
 
 #[test]
