@@ -39,6 +39,9 @@ jobs:
         with:
           cache-on-failure: true
 
+      - name: Run fixture tests
+        run: ./test.sh
+
       - name: Build
         run: cargo build --workspace --locked
 
@@ -49,6 +52,3 @@ jobs:
         run: cargo test --workspace --exclude san --locked
         env:
           SAN_E2E_REQUIRED: "1"
-
-      - name: Run fixture tests
-        run: ./test.sh
