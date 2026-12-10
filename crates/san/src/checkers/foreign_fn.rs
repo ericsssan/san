@@ -26,6 +26,7 @@
 use crate::analysis::state::FreedKind;
 use crate::checkers::uaf::uaf_finding;
 use crate::{Checker, Finding, Severity};
+use rustc_hir::Safety;
 use rustc_middle::mir::{Body, Operand, TerminatorKind};
 use rustc_middle::ty::{TyCtxt, TyKind};
 
@@ -74,6 +75,13 @@ impl Checker for ForeignFn {
                     }
                 }
                 if uaf_found { continue; }
+            }
+
+            // A foreign item declared `safe fn` (Rust 2024 `unsafe extern`
+            // block) carries its proof obligation at the declaration; calls to
+            // it need no `unsafe` and are not an audit site.
+            if tcx.fn_sig(def_id).skip_binder().safety() == Safety::Safe {
+                continue;
             }
 
             let path = tcx.def_path_str(def_id);

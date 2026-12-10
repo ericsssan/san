@@ -25,6 +25,18 @@ pub struct FlowResults {
 }
 
 impl FlowResults {
+    /// Flow results that prove nothing: every block reports no state, so a
+    /// checker that consults flow to suppress a finding cannot. Running a
+    /// checker against this shows which sites it *covers* regardless of what
+    /// the real analysis proved (see the `unsafe_fn_call` pass in `run_checks`).
+    pub fn without_facts(body: &Body<'_>, summaries: &Rc<SummaryMap>) -> Self {
+        FlowResults {
+            entry_states: vec![None; body.basic_blocks.len()],
+            summaries: Rc::clone(summaries),
+            precond_summaries: None,
+        }
+    }
+
     pub fn state_at(&self, bb: BasicBlock) -> Option<&BlockState> {
         self.entry_states.get(bb.index()).and_then(|s| s.as_ref())
     }
@@ -90,6 +102,11 @@ pub fn compute_flow_for_summary<'tcx>(
     FlowResults { entry_states, summaries: Rc::new(SummaryMap::new()), precond_summaries: None }
 }
 
+/// Extra changes a block's entry state may take, beyond one per predecessor,
+/// before its numeric bounds are widened. Acyclic merges change a block at most
+/// once per predecessor, so only loop heads go past the threshold.
+const WIDEN_AFTER: usize = 2;
+
 /// Internal worklist fixpoint engine, returning the per-block entry states.
 fn run_fixpoint<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -99,6 +116,9 @@ fn run_fixpoint<'tcx>(
 ) -> Vec<Option<BlockState>> {
     let num_blocks = body.basic_blocks.len();
     let mut entry_states: Vec<Option<BlockState>> = vec![None; num_blocks];
+    // How often each block's entry state has grown; past the threshold the
+    // numeric bounds are widened so loops converge (see widen_bounds_from).
+    let mut changes: Vec<usize> = vec![0; num_blocks];
 
     // Seed the entry block.
     entry_states[0] = Some(initial_state);
@@ -139,8 +159,13 @@ fn run_fixpoint<'tcx>(
                     true
                 }
                 Some(existing) => {
-                    let (merged, changed) = existing.join_with(&edge_state);
+                    let (mut merged, changed) = existing.join_with(&edge_state);
                     if changed {
+                        changes[succ.index()] += 1;
+                        let preds = body.basic_blocks.predecessors()[succ].len();
+                        if changes[succ.index()] > preds + WIDEN_AFTER {
+                            merged.widen_bounds_from(existing);
+                        }
                         entry_states[succ.index()] = Some(merged);
                     }
                     changed

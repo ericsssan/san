@@ -1,0 +1,328 @@
+//! Unit tests for the parts of the analysis that need no compiler session:
+//! the abstract domains in `BlockState`, their join/widen operators, and the
+//! small lattices (`HeapState`, `InitState`, `ProtocolState`). `Local`s are
+//! plain indices here; nothing touches a `TyCtxt` or a MIR body.
+
+use std::collections::BTreeSet;
+
+use rustc_middle::mir::Local;
+
+use super::object::{HeapState, InitState, ObjectId};
+use super::precond::PrecondSummary;
+use super::state::BlockState;
+use super::typestate::ProtocolState;
+
+fn l(i: u32) -> Local {
+    Local::from_u32(i)
+}
+
+// ── small lattices ─────────────────────────────────────────────────────────
+
+#[test]
+fn heap_state_join_is_commutative_idempotent_and_conservative() {
+    use HeapState::*;
+    let all = [RawOwned, Reconstituted, MaybeFreed, Escaped];
+    for a in all {
+        assert_eq!(a.join(&a), a, "idempotent: {a:?}");
+        for b in all {
+            assert_eq!(a.join(&b), b.join(&a), "commutative: {a:?} {b:?}");
+        }
+    }
+    // Owned on one path, freed on the other: may be freed.
+    assert_eq!(RawOwned.join(&Reconstituted), MaybeFreed);
+    // Escaped dominates: we no longer know who frees it.
+    assert_eq!(MaybeFreed.join(&Escaped), Escaped);
+    assert!(MaybeFreed.is_hazard());
+    assert!(!RawOwned.is_hazard() && !Escaped.is_hazard());
+}
+
+#[test]
+fn init_state_join_keeps_initialized_only_when_both_agree() {
+    use InitState::*;
+    assert_eq!(Initialized.join(&Initialized), Initialized);
+    assert_eq!(Initialized.join(&Unknown), Unknown);
+    assert_eq!(Unknown.join(&Initialized), Unknown);
+}
+
+#[test]
+fn protocol_state_join_and_hazards() {
+    use ProtocolState::*;
+    assert_eq!(Active.join(&Active), Active);
+    assert_eq!(Active.join(&Consumed), MaybeActive);
+    assert_eq!(Forgotten.join(&Active), MaybeActive);
+    assert!(Consumed.is_hazard() && MaybeActive.is_hazard());
+    assert!(!Active.is_hazard() && !Forgotten.is_hazard());
+}
+
+#[test]
+fn precond_summary_is_empty_only_without_requirements() {
+    let mut p = PrecondSummary::default();
+    assert!(p.is_empty());
+    p.bounded_for_args = BTreeSet::from([(1, 0)]);
+    assert!(!p.is_empty());
+}
+
+// ── BlockState join ────────────────────────────────────────────────────────
+
+#[test]
+fn join_with_self_reports_no_change() {
+    let mut s = BlockState::default();
+    s.nonzero.insert(l(1));
+    s.const_upper.insert(l(2), 10);
+    s.const_lower.insert(l(2), 3);
+    s.len_of.insert(l(3), l(4));
+    s.heap.insert(ObjectId(0), HeapState::RawOwned);
+    let (joined, changed) = s.join_with(&s.clone());
+    assert!(!changed);
+    assert_eq!(joined, s);
+}
+
+#[test]
+fn join_must_facts_intersect() {
+    // nonzero / has_spare / nonempty hold after a merge only if they held on
+    // every incoming path.
+    let mut a = BlockState::default();
+    a.nonzero.extend([l(1), l(2)]);
+    a.nonempty.insert(l(5));
+    a.has_spare.insert(l(6));
+    let mut b = BlockState::default();
+    b.nonzero.insert(l(2));
+    let (j, changed) = a.join_with(&b);
+    assert!(changed);
+    assert!(!j.nonzero.contains(&l(1)));
+    assert!(j.nonzero.contains(&l(2)));
+    assert!(j.nonempty.is_empty());
+    assert!(j.has_spare.is_empty());
+}
+
+#[test]
+fn join_conditional_facts_union() {
+    // cmp-result → subject maps are definitional (what a comparison means), so
+    // they survive a merge from either side.
+    let a = BlockState::default();
+    let mut b = BlockState::default();
+    b.nonzero_if_true.insert(l(7), l(1));
+    let (j, changed) = a.join_with(&b);
+    assert!(changed);
+    assert_eq!(j.nonzero_if_true.get(&l(7)), Some(&l(1)));
+}
+
+#[test]
+fn join_attributions_keep_only_agreeing_pairs() {
+    // `n` is `v.len()` on one path and `w.len()` (or unattributed) on the
+    // other: after the join it describes neither collection.
+    let mut a = BlockState::default();
+    a.len_of.insert(l(9), l(2));
+    a.len_of.insert(l(10), l(2));
+    a.len_of.insert(l(11), l(2));
+    a.nonempty_if_false.insert(l(8), l(2));
+    let mut b = BlockState::default();
+    b.len_of.insert(l(9), l(3));
+    b.len_of.insert(l(10), l(2));
+    b.nonempty_if_false.insert(l(8), l(4));
+    let (j, changed) = a.join_with(&b);
+    assert!(changed);
+    assert_eq!(j.len_of.get(&l(9)), None);
+    assert_eq!(j.len_of.get(&l(10)), Some(&l(2)));
+    assert_eq!(j.len_of.get(&l(11)), None);
+    assert_eq!(j.nonempty_if_false.get(&l(8)), None);
+}
+
+#[test]
+fn join_bounds_take_the_weaker_bound_on_shared_keys() {
+    let mut a = BlockState::default();
+    a.const_upper.insert(l(1), 5);
+    a.const_upper.insert(l(2), 9);
+    a.const_lower.insert(l(1), 3);
+    let mut b = BlockState::default();
+    b.const_upper.insert(l(1), 10);
+    b.const_lower.insert(l(1), 1);
+    let (j, _) = a.join_with(&b);
+    assert_eq!(j.const_upper.get(&l(1)), Some(&10), "max of the upper bounds");
+    assert_eq!(j.const_lower.get(&l(1)), Some(&1), "min of the lower bounds");
+    assert_eq!(j.const_upper.get(&l(2)), None, "bound known on one path only");
+}
+
+#[test]
+fn join_is_commutative_on_value_domains() {
+    let mut a = BlockState::default();
+    a.nonzero.extend([l(1), l(3)]);
+    a.const_upper.insert(l(1), 4);
+    a.const_lower.insert(l(1), 2);
+    let mut b = BlockState::default();
+    b.nonzero.extend([l(1), l(2)]);
+    b.const_upper.insert(l(1), 8);
+    b.const_lower.insert(l(1), 1);
+    let (ab, _) = a.join_with(&b);
+    let (ba, _) = b.join_with(&a);
+    assert_eq!(ab.nonzero, ba.nonzero);
+    assert_eq!(ab.const_upper, ba.const_upper);
+    assert_eq!(ab.const_lower, ba.const_lower);
+}
+
+// ── widening ───────────────────────────────────────────────────────────────
+
+#[test]
+fn widen_drops_only_bounds_that_moved() {
+    let mut prev = BlockState::default();
+    prev.const_upper.insert(l(1), 3);
+    prev.const_upper.insert(l(2), 100);
+    prev.const_lower.insert(l(1), 1);
+    let mut next = prev.clone();
+    next.const_upper.insert(l(1), 4); // loop counter crept up
+    next.nonzero.insert(l(5)); // non-numeric facts are untouched
+    next.widen_bounds_from(&prev);
+    assert_eq!(next.const_upper.get(&l(1)), None);
+    assert_eq!(next.const_upper.get(&l(2)), Some(&100));
+    assert_eq!(next.const_lower.get(&l(1)), Some(&1));
+    assert!(next.nonzero.contains(&l(5)));
+}
+
+#[test]
+fn widening_makes_a_counting_loop_converge() {
+    // Model a loop head for `i = 0; loop { i += 1 }`: the back edge brings
+    // `i ≤ k + 1` each time round. Without widening every join changes the
+    // state (k = 0, 1, 2, ...); after one widening step the head is stable.
+    let i = l(1);
+    let mut head = BlockState::default();
+    head.const_upper.insert(i, 0);
+    let back_edge = |h: &BlockState| {
+        let mut s = h.clone();
+        if let Some(ub) = s.const_upper.get(&i).copied() {
+            s.const_upper.insert(i, ub + 1);
+        }
+        s
+    };
+    let (mut joined, changed) = head.join_with(&back_edge(&head));
+    assert!(changed && joined.const_upper.get(&i) == Some(&1), "bound grows without widening");
+    joined.widen_bounds_from(&head);
+    head = joined;
+    let (again, changed) = head.join_with(&back_edge(&head));
+    assert!(!changed, "fixpoint reached after widening");
+    assert_eq!(again.const_upper.get(&i), None);
+}
+
+// ── value-range queries ────────────────────────────────────────────────────
+
+#[test]
+fn nonzero_from_guard_or_lower_bound() {
+    let mut s = BlockState::default();
+    assert!(!s.local_is_nonzero(l(1)));
+    s.nonzero.insert(l(1));
+    s.const_lower.insert(l(2), 1);
+    s.const_lower.insert(l(3), 0);
+    assert!(s.local_is_nonzero(l(1)));
+    assert!(s.local_is_nonzero(l(2)));
+    assert!(!s.local_is_nonzero(l(3)));
+}
+
+#[test]
+fn ascii_needs_upper_bound_at_most_127() {
+    let mut s = BlockState::default();
+    s.const_upper.insert(l(1), 127);
+    s.const_upper.insert(l(2), 128);
+    assert!(s.local_is_ascii(l(1)));
+    assert!(!s.local_is_ascii(l(2)));
+    assert!(!s.local_is_ascii(l(3)));
+}
+
+#[test]
+fn valid_scalar_excludes_the_surrogate_range() {
+    let mut s = BlockState::default();
+    // [0, 0xD7FF]: below the surrogates.
+    s.const_upper.insert(l(1), 0xD7FF);
+    // [0xE000, 0x10FFFF]: above the surrogates.
+    s.const_lower.insert(l(2), 0xE000);
+    s.const_upper.insert(l(2), 0x10FFFF);
+    // [0, 0xD800]: touches the first surrogate.
+    s.const_upper.insert(l(3), 0xD800);
+    // [0xE000, 0x110000]: past the last scalar value.
+    s.const_lower.insert(l(4), 0xE000);
+    s.const_upper.insert(l(4), 0x110000);
+    assert!(s.local_is_valid_scalar(l(1)));
+    assert!(s.local_is_valid_scalar(l(2)));
+    assert!(!s.local_is_valid_scalar(l(3)));
+    assert!(!s.local_is_valid_scalar(l(4)));
+    assert!(!s.local_is_valid_scalar(l(5)), "nothing known");
+}
+
+// ── collection facts ───────────────────────────────────────────────────────
+
+#[test]
+fn min_len_from_nonzero_len_lower_bound_or_is_empty() {
+    let (v, w, len_v, len_w) = (l(1), l(2), l(10), l(11));
+    let mut s = BlockState::default();
+    assert_eq!(s.collection_min_len(v), 0);
+    // `if v.len() != 0`
+    s.len_of.insert(len_v, v);
+    s.nonzero.insert(len_v);
+    assert_eq!(s.collection_min_len(v), 1);
+    // `if w.len() >= 3` (lower bound on a different collection's len)
+    s.len_of.insert(len_w, w);
+    s.const_lower.insert(len_w, 3);
+    assert_eq!(s.collection_min_len(w), 3);
+    assert_eq!(s.collection_min_len(v), 1, "w's bound does not leak to v");
+    // `if !x.is_empty()`
+    let x = l(3);
+    s.nonempty.insert(x);
+    assert_eq!(s.collection_min_len(x), 1);
+}
+
+#[test]
+fn const_index_in_bounds_is_strict() {
+    let (v, len_v) = (l(1), l(10));
+    let mut s = BlockState::default();
+    s.len_of.insert(len_v, v);
+    s.const_lower.insert(len_v, 2);
+    assert!(s.const_index_in_bounds(v, 0));
+    assert!(s.const_index_in_bounds(v, 1));
+    assert!(!s.const_index_in_bounds(v, 2), "index == min len may be out of bounds");
+    assert!(!s.const_index_in_bounds(l(2), 0), "unknown collection");
+}
+
+#[test]
+fn index_bounds_are_tied_to_their_collection() {
+    let (i, a, b) = (l(1), l(2), l(3));
+    let mut s = BlockState::default();
+    s.index_bounded_for.insert((i, a));
+    assert!(s.index_is_bounded_for(i, a));
+    assert!(!s.index_is_bounded_for(i, b), "`if i < a.len()` says nothing about b");
+}
+
+#[test]
+fn multi_dimensional_index_needs_every_component_bounded() {
+    let (idx, i, j) = (l(1), l(2), l(3));
+    let mut s = BlockState::default();
+    s.array_components.insert(idx, vec![i, j]);
+    s.bounded.insert(i);
+    assert!(!s.index_is_fully_bounded(idx));
+    s.bounded.insert(j);
+    assert!(s.index_is_fully_bounded(idx));
+    s.array_components.insert(l(4), vec![]);
+    assert!(!s.index_is_fully_bounded(l(4)), "empty aggregate proves nothing");
+}
+
+#[test]
+fn equality_and_disequality_are_symmetric() {
+    let (a, b, c, d) = (l(1), l(2), l(3), l(4));
+    let mut s = BlockState::default();
+    s.keys_are_ne.insert((a, b)); // canonical: lower index first
+    assert!(s.locals_are_ne(a, b) && s.locals_are_ne(b, a));
+    assert!(!s.locals_are_ne(a, c));
+    s.eq_locals.insert((c, d));
+    assert!(s.locals_are_eq(d, c));
+    assert!(s.locals_are_eq(a, a));
+    // `e = d as isize` is equal to c through the cast.
+    let e = l(5);
+    s.cast_origin.insert(e, d);
+    assert!(s.locals_are_eq(e, c));
+}
+
+#[test]
+fn deref_base_follows_one_reborrow() {
+    let (v, r) = (l(1), l(2));
+    let mut s = BlockState::default();
+    assert_eq!(s.deref_base(r), r);
+    s.ref_base.insert(r, v);
+    assert_eq!(s.deref_base(r), v);
+}

@@ -397,8 +397,19 @@ crates/
   san/           analysis engine + the 132 checkers
     src/analysis/   dataflow, typestate, transfer, summaries, preconditions
     src/checkers/   one module per rule
-fixtures/        183 crates exercising the checkers (the test corpus)
+fixtures/        305 crates exercising the checkers (the test corpus)
 ```
+
+## Tests
+
+- `cargo test --workspace` runs unit tests for the analysis domains (joins,
+  widening, value ranges, collection facts).
+- `./test.sh [fixture ...]` builds each fixture under `san-driver`. A positive
+  fixture must report its expected rule; a negative one must report nothing.
+  Every checker module has a negative twin, `fixtures/<module>_safe`, with safe
+  use of the same API. Where a checker still flags that code, the exact finding
+  is listed in `KNOWN_FP` in `test.sh` with the reason; fixing it turns the entry
+  into an XPASS, which fails the run until the entry is removed.
 
 ## Caveats
 

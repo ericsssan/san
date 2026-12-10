@@ -1,0 +1,9 @@
+[package]
+name = "bitvec_unchecked_safe"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]
+
+[dependencies]
+bitvec = "1"

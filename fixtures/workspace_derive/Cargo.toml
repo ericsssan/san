@@ -1,0 +1,10 @@
+[package]
+name = "workspace_derive"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+probe_derive = { path = "probe_derive" }
+
+[workspace]
+members = ["probe_derive"]

@@ -13,6 +13,9 @@ fn main() {
     // Bug: BitSel::new_unchecked — sel must have exactly one bit set.
     let _sel: BitSel<u8> = unsafe { BitSel::new_unchecked(0b00001001u8) };
 
+    // Bug: 200 is nonzero, but BitIdx<u8> needs an index < 8.
+    let _big: BitIdx<u8> = unsafe { BitIdx::<u8>::new_unchecked(200) };
+
     // Bug: BitSlice::set_unchecked — no bounds check on index.
     let mut bv: BitVec<u8, Msb0> = bitvec![u8, Msb0; 0; 8];
     unsafe { bv.set_unchecked(2, true); }

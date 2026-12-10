@@ -25,7 +25,7 @@
 ///
 /// Common bugs: integer computations that should never be zero but can be in
 /// edge cases (empty collections, overflows), values from FFI that may be zero.
-use crate::analysis::transfer::first_arg_local;
+use crate::analysis::transfer::{first_arg_local, operand_is_nonzero, ty_is_nonzero};
 use crate::{Checker, Finding, Severity};
 use rustc_middle::mir::{Body, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -38,7 +38,7 @@ impl Checker for NonZeroNewUnchecked {
 
         for (bb, block_data) in body.basic_blocks.iter_enumerated() {
             let terminator = &block_data.terminator;
-            let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
+            let TerminatorKind::Call { func, args, destination, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
             let path = crate::items::item(tcx, def_id);
@@ -98,11 +98,22 @@ impl Checker for NonZeroNewUnchecked {
                 || path.is("std::num::NonZero::from_mut_unchecked")
             {
                 if let Some(state) = flow.state_before_terminator(tcx, body, bb) {
-                    if let Some(arg) = first_arg_local(args) {
-                        // nonzero: `if n != 0` guards; finite: `if x.is_finite()` guards
-                        if state.local_is_nonzero(arg) || state.local_is_finite(arg) {
-                            continue;
-                        }
+                    // nonzero (a nonzero literal, `if n != 0`, `n.get()` on a
+                    // NonZero) discharges only a constructor whose *result* is
+                    // NonZero/NonNull: `BitIdx::new_unchecked(200)` is nonzero
+                    // and still out of range. finite (`if !x.is_nan()`) likewise
+                    // discharges only `NotNan`'s invariant, not some other float
+                    // wrapper's (`Positive::new_unchecked(-1.0)`).
+                    let dest_ty = destination.ty(body, tcx).ty;
+                    if ty_is_nonzero(tcx, dest_ty)
+                        && args.first().is_some_and(|a| operand_is_nonzero(&state, &a.node))
+                    {
+                        continue;
+                    }
+                    if crate::items::ty_is_any(tcx, dest_ty, &["ordered_float::NotNan"])
+                        && first_arg_local(args).is_some_and(|arg| state.local_is_finite(arg))
+                    {
+                        continue;
                     }
                 }
             }
@@ -116,5 +127,12 @@ impl Checker for NonZeroNewUnchecked {
         }
 
         findings
+    }
+
+    /// Every suppression proves the callee's only precondition: a nonzero
+    /// argument for a constructor of a NonZero/NonNull, a non-NaN one for
+    /// `NotNan`.
+    fn proves_whole_contract(&self) -> bool {
+        true
     }
 }

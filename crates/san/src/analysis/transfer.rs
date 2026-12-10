@@ -31,6 +31,18 @@ pub fn apply_statement<'tcx>(
     // flagged, while the buggy fall-through path (no such store) stays flagged.
     state.invalidate_owner(dst.local);
 
+    // A store through a deref or into a field (`*v = Vec::new()`,
+    // `s.len = 0`) may replace the collection behind `dst`, so its length
+    // facts no longer hold. Element writes (`s[i] = x`) keep the length.
+    if !dst.projection.is_empty()
+        && !dst.projection.iter().any(|e| {
+            matches!(e, ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. })
+        })
+    {
+        let base = state.deref_base(dst.local);
+        state.forget_length_facts(base);
+    }
+
     // Store into projection (field/deref) → handle tracked source locals carefully.
     // Exception: field writes to the return place (`_0.field = ...`, no Deref) are
     // common in optimized MIR for Clone-style bodies. Propagate the source's
@@ -118,6 +130,11 @@ pub fn apply_statement<'tcx>(
     state.full_if_true.remove(&dst_local);
     state.full_if_false.remove(&dst_local);
     state.is_full.remove(&dst_local);
+    state.nonempty_if_false.remove(&dst_local);
+    // A write to (a field of) `dst` may replace the collection it holds, so a
+    // `len()` result or `is_empty()` condition taken from the old value no
+    // longer describes it.
+    state.forget_length_facts(dst_local);
     // value-range clears
     state.nonzero.remove(&dst_local);
     state.nonzero_if_true.remove(&dst_local);
@@ -166,6 +183,41 @@ pub fn apply_statement<'tcx>(
         }
     }
 
+    // A mutable borrow of a FIELD of a collection (`reset(&mut s.len)`) can
+    // change its length behind the analysis' back: nothing ties the borrow
+    // back to `s` when it is later passed to a call, so forget `s`'s length
+    // facts here. Whole-collection `&mut v` borrows are handled where they are
+    // used (the call-argument loop and closure captures below), so that the
+    // receiver borrow of `v.get_unchecked_mut(0)` itself does not drop them.
+    let mut_field_borrow = match rvalue {
+        Rvalue::Ref(_, kind, place) if kind.mutability().is_mut() => Some(place),
+        Rvalue::RawPtr(kind, place) if kind.to_mutbl_lossy().is_mut() => Some(place),
+        _ => None,
+    };
+    if let Some(place) = mut_field_borrow
+        && place.projection.iter().any(|p| matches!(p, ProjectionElem::Field(..)))
+    {
+        let base = state.deref_base(place.local);
+        state.forget_length_facts(base);
+    }
+
+    // A closure capturing a collection by mutable reference (`|| v.clear()`)
+    // may mutate it whenever the closure is called, which the analysis cannot
+    // see; forget the collection's length facts when the closure is built.
+    if let Rvalue::Aggregate(kind, operands) = rvalue
+        && matches!(**kind, AggregateKind::Closure(..) | AggregateKind::Coroutine(..) | AggregateKind::CoroutineClosure(..))
+    {
+        for op in operands.iter() {
+            if let Operand::Copy(p) | Operand::Move(p) = op
+                && let TyKind::Ref(_, _, m) | TyKind::RawPtr(_, m) = p.ty(body, tcx).ty.kind()
+                && m.is_mut()
+            {
+                let base = state.deref_base(p.local);
+                state.forget_length_facts(base);
+            }
+        }
+    }
+
     // Propagate a spare/full-capacity proof through a plain move/copy of the
     // collection local (e.g. `_8 = move _1` before `_1.into_inner_unchecked()`).
     // For a move the source is consumed, so the proof transfers; for a copy both
@@ -191,6 +243,7 @@ pub fn apply_statement<'tcx>(
             }
             propagate_set!(has_spare);
             propagate_set!(is_full);
+            propagate_set!(nonempty);
             propagate_set!(nonzero);
             propagate_set!(finite);
             propagate_set!(fd_origin);
@@ -469,6 +522,14 @@ pub fn apply_statement<'tcx>(
             } else {
                 state.mul_overflow.remove(&dst_local);
             }
+            // Same pattern for the value bound: `MulWithOverflow`/`AddWithOverflow`
+            // record the result's const_upper on the tuple; field 0 is the value.
+            if let [ProjectionElem::Field(f, _)] = src.projection.as_ref()
+                && f.as_u32() == 0
+                && let Some(&ub) = state.const_upper.get(&src_base)
+            {
+                state.const_upper.insert(dst_local, ub);
+            }
         }
         // Reference / raw-pointer creation (`_ref = &_struct` or `_ptr = &raw const (*ref)`)
         // where the base local carries raw-pointer tracking. Propagate points_to so that
@@ -666,7 +727,11 @@ pub fn apply_statement<'tcx>(
                 }
                 // Tighter upper bound inherited from the source (e.g. source was
                 // proven < 100, result is still < 100 if the cast is widening).
-                if let Some(&src_ub) = state.const_upper.get(&src_local) {
+                // Only from an unsigned source: `x <= 2` on an `i32` allows
+                // `x == -1`, which `as u32` turns into `u32::MAX`.
+                if !body.local_decls[src_local].ty.is_signed()
+                    && let Some(&src_ub) = state.const_upper.get(&src_local)
+                {
                     let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                     *e = (*e).min(src_ub);
                 }
@@ -911,10 +976,15 @@ pub fn apply_statement<'tcx>(
                 // the product might exceed isize::MAX (the max valid allocation size).
                 // This catches `n * size_of::<T>()` patterns in unchecked allocators.
                 BinOp::Mul => {
+                    // An upper bound on a signed operand says nothing about its
+                    // magnitude (`-1 * -55296`), so only unsigned operands count.
+                    let unsigned = !op1.ty(body, tcx).is_signed();
                     let ua = const_u64(op1)
-                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     let ub = const_u64(op2)
-                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     match (ua, ub) {
                         (Some(a), Some(b)) => {
                             let product = (a as u128).saturating_mul(b as u128);
@@ -976,10 +1046,14 @@ pub fn apply_statement<'tcx>(
                 // in the next statement. Mirror the Mul/Add handling so that
                 // mul_overflow is set on the tuple; the field read arm propagates it.
                 BinOp::MulWithOverflow => {
+                    // As for `Mul`: signed operand bounds bound nothing.
+                    let unsigned = !op1.ty(body, tcx).is_signed();
                     let ua = const_u64(op1)
-                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     let ub = const_u64(op2)
-                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     match (ua, ub) {
                         (Some(a), Some(b)) => {
                             let product = (a as u128).saturating_mul(b as u128);
@@ -1235,11 +1309,14 @@ pub fn apply_terminator<'tcx>(
                     );
                     if mutates {
                         let base = state.deref_base(l);
-                        state.has_spare.remove(&base);
-                        state.is_full.remove(&base);
+                        state.forget_length_facts(base);
                     }
                 }
             }
+
+            // The call (re)defines its destination, or a field of it: the
+            // collection there is a new value.
+            state.forget_length_facts(destination.local);
 
             let Some(def_id) = callee else {
                 escape_raw_ptr_args(state, body, args);
@@ -1266,6 +1343,8 @@ pub fn apply_terminator<'tcx>(
             state.full_if_true.remove(&dest);
             state.full_if_false.remove(&dest);
             state.is_full.remove(&dest);
+            state.nonempty_if_false.remove(&dest);
+            state.nonempty.remove(&dest);
             // value-range clears for dest
             state.nonzero.remove(&dest);
             state.nonzero_if_true.remove(&dest);
@@ -1293,6 +1372,14 @@ pub fn apply_terminator<'tcx>(
             state.index_bounded_or_eq_for.retain(|&(i, c)| i != dest && c != dest);
             // Record `len()`/`capacity()` results so a following comparison can be
             // attributed to the receiver collection.
+            // `coll.is_empty()` on a std sequence: non-empty on the false edge.
+            // Matched by resolved item, so a user `is_empty` (which may mean
+            // anything) never feeds the fact.
+            if path.is_method_of_any(STD_SEQUENCES, "is_empty")
+                && let Some(recv) = first_arg_local(args)
+            {
+                state.nonempty_if_false.insert(dest, state.deref_base(recv));
+            }
             // By convention, not by item: any collection's `len`/`capacity`
             // method (std, heapless, arrayvec, smallvec, user types alike).
             if path.name_in(&["len", "capacity"]) {
@@ -1721,6 +1808,12 @@ pub fn apply_terminator<'tcx>(
             // Type-level invariants on the return value: e.g. a function returning
             // NonZeroUsize gives a free nonzero fact; a u8 return is always ≤ 255.
             enforce_type_facts(state, tcx, dest, body.local_decls[dest].ty);
+            // `NonZero::get(n)` returns the inner integer, which carries the
+            // receiver's invariant (`n.get() != 0`). Exact item: a user
+            // `NonZeroCounter::get` proves nothing.
+            if path.is("std::num::NonZero::get") {
+                state.nonzero.insert(dest);
+            }
             // as_ptr()/as_mut_ptr()/as_non_null_ptr() always return a non-null pointer
             // (containers use a dangling pointer for zero-capacity, but never null).
             // This lets NonNull::new_unchecked(vec.as_mut_ptr()) be suppressed.
@@ -2015,6 +2108,16 @@ pub fn const_u64(op: &Operand<'_>) -> Option<u64> {
     si.to_bits(si.size()).try_into().ok()
 }
 
+/// Returns `true` if `op` is proven ≠ 0 in `state`: a nonzero integer constant
+/// (`new_unchecked(5)`), or a plain local in the nonzero domain. Lets checkers
+/// treat a literal argument the same as a guarded local.
+pub fn operand_is_nonzero(state: &BlockState, op: &Operand<'_>) -> bool {
+    if let Some(k) = const_u64(op) {
+        return k != 0;
+    }
+    operand_local(op).is_some_and(|l| state.local_is_nonzero(l))
+}
+
 /// Refine `state` along the CFG edge from a `SwitchInt` terminator into `succ`,
 /// using any comparison fact recorded for the switched-on discriminant.
 ///
@@ -2115,6 +2218,9 @@ pub fn refine_switchint_edge<'tcx>(
         }
         if let Some(&coll) = state.spare_if_false.get(&discr_local) {
             state.has_spare.insert(coll);
+        }
+        if let Some(&coll) = state.nonempty_if_false.get(&discr_local) {
+            state.nonempty.insert(coll);
         }
         if let Some(&coll) = state.full_if_false.get(&discr_local) {
             state.is_full.insert(coll);
@@ -2349,6 +2455,9 @@ fn escape_raw_ptr_args<'tcx>(
 // ── predicate helpers ─────────────────────────────────────────────────────────
 
 /// Types whose `into_raw`-family methods hand ownership out as a raw pointer.
+/// Std sequence types whose `is_empty()` is `len() == 0` (feeds `nonempty`).
+const STD_SEQUENCES: &[&str] = &[items::SLICE, items::STR, VEC, STRING, "std::collections::VecDeque"];
+
 const RAW_OWNERS: &[&str] = &[BOX, ARC, RC, VEC, STRING, THREAD, RC_WEAK, ARC_WEAK, CSTRING];
 
 /// Pointer and `NonNull` methods named `cast*` (identity on the address).

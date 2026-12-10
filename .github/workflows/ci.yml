@@ -45,10 +45,11 @@ jobs:
       - name: Build
         run: cargo build --workspace --locked
 
-      # `san` is excluded: it has no tests, and its lib test harness cannot
-      # link the rustc_private crates. The SARIF end-to-end test needs the
-      # san-driver binary from the build step and must not skip here.
+      # Includes san's analysis unit tests: its test harness links
+      # rustc_driver itself, and rustup puts the toolchain's lib dir on the
+      # loader path. The SARIF end-to-end test needs the san-driver binary
+      # from the build step and must not skip here.
       - name: Run unit and SARIF tests
-        run: cargo test --workspace --exclude san --locked
+        run: cargo test --workspace --locked
         env:
           SAN_E2E_REQUIRED: "1"

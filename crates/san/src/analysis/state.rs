@@ -95,6 +95,15 @@ pub struct BlockState {
     /// safety condition is "completely full". Join is INTERSECTION.
     pub is_full: HashSet<Local>,
 
+    /// `is_empty()` result → collection local: the collection is non-empty when
+    /// the result is FALSE (`if !v.is_empty() { .. }`). Drained on the false
+    /// `SwitchInt` edge. Join = UNION.
+    pub nonempty_if_false: HashMap<Local, Local>,
+    /// Collections proven non-empty (`len ≥ 1`) on ALL reaching paths. Cleared,
+    /// like `has_spare`, when the collection is passed mutably to any call.
+    /// Join = INTERSECTION.
+    pub nonempty: HashSet<Local>,
+
     // ── value-range / scalar-property domain ───────────────────────────────
     // These fields power suppression for NonZero, NotNan, char-from-u32 etc.
 
@@ -447,7 +456,12 @@ impl BlockState {
             }
         }
 
-        // Join the spare/full-capacity fact maps: UNION (same as lt_facts).
+        // Join the attribution maps (borrow -> collection, len()/capacity()
+        // result -> collection, condition -> collection): keep a key only when
+        // both paths map it to the SAME collection. A union would let one
+        // path's attribution describe a value that, on the other path, came
+        // from a different collection (or none), e.g. `n` = `v.len()` on one
+        // arm and `w.len()` or a constant on the other.
         for (map_self, map_other) in [
             (&mut result.ref_base, &other.ref_base),
             (&mut result.len_of, &other.len_of),
@@ -456,12 +470,12 @@ impl BlockState {
             (&mut result.spare_if_false, &other.spare_if_false),
             (&mut result.full_if_true, &other.full_if_true),
             (&mut result.full_if_false, &other.full_if_false),
+            (&mut result.nonempty_if_false, &other.nonempty_if_false),
         ] {
-            for (local, base) in map_other {
-                map_self.entry(*local).or_insert_with(|| {
-                    changed = true;
-                    *base
-                });
+            let before = map_self.len();
+            map_self.retain(|local, base| map_other.get(local) == Some(base));
+            if map_self.len() != before {
+                changed = true;
             }
         }
 
@@ -469,6 +483,7 @@ impl BlockState {
         for (set_self, set_other) in [
             (&mut result.has_spare, &other.has_spare),
             (&mut result.is_full, &other.is_full),
+            (&mut result.nonempty, &other.nonempty),
             (&mut result.nonzero, &other.nonzero),
             (&mut result.finite, &other.finite),
         ] {
@@ -856,6 +871,55 @@ impl BlockState {
         self.index_bounded_or_eq_for.contains(&(idx, coll))
     }
 
+    /// Widening for the numeric bound domains, applied by the fixpoint once a
+    /// block's entry state has kept changing: every `const_upper` /
+    /// `const_lower` entry that differs from `prev` (the block's previous entry
+    /// state) is dropped, i.e. becomes unknown. Without this a loop counter's
+    /// bound creeps up by one per iteration (`i += 1` under `i ≤ k`) and the
+    /// fixpoint never terminates. The keys of both maps only shrink under join
+    /// (intersection), so once dropped a bound cannot come back and the
+    /// iteration terminates. The other domains are finite sets over locals.
+    pub fn widen_bounds_from(&mut self, prev: &BlockState) {
+        self.const_upper.retain(|l, v| prev.const_upper.get(l) == Some(v));
+        self.const_lower.retain(|l, v| prev.const_lower.get(l) == Some(v));
+    }
+
+    /// Proven lower bound on `coll.len()` on all reaching paths: 1 if `coll`
+    /// is in `nonempty` (`if !s.is_empty()`), or from any `len()` result
+    /// attributed to `coll` (via `len_of`) that is proven ≥ k (`const_lower`)
+    /// or ≠ 0 (`if s.len() != 0`). Returns 0 when nothing is known.
+    pub fn collection_min_len(&self, coll: Local) -> u64 {
+        let from_is_empty = u64::from(self.nonempty.contains(&coll));
+        let from_len = self.len_of
+            .iter()
+            .filter(|&(_, &c)| c == coll)
+            .map(|(&len_l, _)| {
+                let lb = self.const_lower.get(&len_l).copied().unwrap_or(0);
+                if self.nonzero.contains(&len_l) { lb.max(1) } else { lb }
+            })
+            .max()
+            .unwrap_or(0);
+        from_is_empty.max(from_len)
+    }
+
+    /// Forget every length/capacity fact about collection `coll`: something
+    /// may have mutated it (a call taking it by `&mut`, a mutable borrow of it
+    /// or one of its fields, a closure capturing it mutably). A `len()` result
+    /// read before the mutation keeps its value but no longer describes `coll`.
+    pub fn forget_length_facts(&mut self, coll: Local) {
+        self.has_spare.remove(&coll);
+        self.is_full.remove(&coll);
+        self.nonempty.remove(&coll);
+        self.len_of.retain(|_, c| *c != coll);
+        self.nonempty_if_false.retain(|_, c| *c != coll);
+    }
+
+    /// Returns `true` if the constant index `k` is proven `< coll.len()` on all
+    /// reaching paths — e.g. `get_unchecked(0)` under `if s.len() != 0`.
+    pub fn const_index_in_bounds(&self, coll: Local, k: u64) -> bool {
+        k < self.collection_min_len(coll)
+    }
+
     /// Proven constant upper bound for `local` (i.e. `local ≤ bound`), or `None`.
     pub fn local_upper_bound(&self, local: Local) -> Option<u64> {
         self.const_upper.get(&local).copied()
@@ -875,10 +939,19 @@ impl BlockState {
     }
 
     /// Resolve a (possibly reborrowed) local to the base collection local it
-    /// borrows, following one `ref_base` hop. Returns `local` itself if it is
+    /// borrows, following a short `ref_base` chain. Returns `local` itself if it is
     /// not a tracked reborrow.
     pub fn deref_base(&self, local: Local) -> Local {
-        self.ref_base.get(&local).copied().unwrap_or(local)
+        // Follow a short chain (`r = &mut v; t = &mut *r`) so a mutation
+        // through a reborrow of a named borrow is attributed to `v`.
+        let mut cur = local;
+        for _ in 0..4 {
+            match self.ref_base.get(&cur) {
+                Some(&next) if next != cur => cur = next,
+                _ => break,
+            }
+        }
+        cur
     }
 
     /// Returns `true` if `a` and `b` are proven == on ALL reaching paths — e.g.

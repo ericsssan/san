@@ -29,10 +29,20 @@ fn first_if_nonempty(s: &[u32]) -> Option<u32> {
     }
 }
 
+/// get_unchecked(0) guarded by !is_empty(): index 0 is always valid.
+fn first_if_not_empty(v: &Vec<u32>) -> Option<u32> {
+    if !v.is_empty() {
+        Some(unsafe { *v.get_unchecked(0) })
+    } else {
+        None
+    }
+}
+
 fn main() {
     let v = [1u32, 2, 3, 4, 5];
     println!("{}", get_safe(&v, 2));
     let (a, b) = split_safe(&v, 3);
     println!("{} {}", a.len(), b.len());
     println!("{:?}", first_if_nonempty(&v));
+    println!("{:?}", first_if_not_empty(&v.to_vec()));
 }
