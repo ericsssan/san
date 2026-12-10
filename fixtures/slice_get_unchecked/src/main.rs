@@ -7,6 +7,16 @@ fn second_if_nonempty(s: &[u32]) -> Option<u32> {
     }
 }
 
+/// Bug: the non-empty proof is stale once the vector was cleared.
+fn first_after_clear(v: &mut Vec<u32>) -> u32 {
+    if !v.is_empty() {
+        v.clear();
+        unsafe { *v.get_unchecked(0) }
+    } else {
+        0
+    }
+}
+
 fn main() {
     let v = [10u32, 20, 30, 40, 50];
 
@@ -19,4 +29,5 @@ fn main() {
     *slot = 0xFF;
 
     println!("{:?}", second_if_nonempty(&[7]));
+    println!("{}", first_after_clear(&mut vec![1]));
 }

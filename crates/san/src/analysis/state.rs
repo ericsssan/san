@@ -95,6 +95,15 @@ pub struct BlockState {
     /// safety condition is "completely full". Join is INTERSECTION.
     pub is_full: HashSet<Local>,
 
+    /// `is_empty()` result → collection local: the collection is non-empty when
+    /// the result is FALSE (`if !v.is_empty() { .. }`). Drained on the false
+    /// `SwitchInt` edge. Join = UNION.
+    pub nonempty_if_false: HashMap<Local, Local>,
+    /// Collections proven non-empty (`len ≥ 1`) on ALL reaching paths. Cleared,
+    /// like `has_spare`, when the collection is passed mutably to any call.
+    /// Join = INTERSECTION.
+    pub nonempty: HashSet<Local>,
+
     // ── value-range / scalar-property domain ───────────────────────────────
     // These fields power suppression for NonZero, NotNan, char-from-u32 etc.
 
@@ -456,6 +465,7 @@ impl BlockState {
             (&mut result.spare_if_false, &other.spare_if_false),
             (&mut result.full_if_true, &other.full_if_true),
             (&mut result.full_if_false, &other.full_if_false),
+            (&mut result.nonempty_if_false, &other.nonempty_if_false),
         ] {
             for (local, base) in map_other {
                 map_self.entry(*local).or_insert_with(|| {
@@ -469,6 +479,7 @@ impl BlockState {
         for (set_self, set_other) in [
             (&mut result.has_spare, &other.has_spare),
             (&mut result.is_full, &other.is_full),
+            (&mut result.nonempty, &other.nonempty),
             (&mut result.nonzero, &other.nonzero),
             (&mut result.finite, &other.finite),
         ] {
@@ -856,12 +867,26 @@ impl BlockState {
         self.index_bounded_or_eq_for.contains(&(idx, coll))
     }
 
-    /// Proven lower bound on `coll.len()` on all reaching paths, from any
-    /// `len()` result attributed to `coll` (via `len_of`) that is proven ≥ k
-    /// (`const_lower`) or ≠ 0 (`if !s.is_empty()`, `if s.len() != 0`).
-    /// Returns 0 when nothing is known.
+    /// Widening for the numeric bound domains, applied by the fixpoint once a
+    /// block's entry state has kept changing: every `const_upper` /
+    /// `const_lower` entry that differs from `prev` (the block's previous entry
+    /// state) is dropped, i.e. becomes unknown. Without this a loop counter's
+    /// bound creeps up by one per iteration (`i += 1` under `i ≤ k`) and the
+    /// fixpoint never terminates. The keys of both maps only shrink under join
+    /// (intersection), so once dropped a bound cannot come back and the
+    /// iteration terminates. The other domains are finite sets over locals.
+    pub fn widen_bounds_from(&mut self, prev: &BlockState) {
+        self.const_upper.retain(|l, v| prev.const_upper.get(l) == Some(v));
+        self.const_lower.retain(|l, v| prev.const_lower.get(l) == Some(v));
+    }
+
+    /// Proven lower bound on `coll.len()` on all reaching paths: 1 if `coll`
+    /// is in `nonempty` (`if !s.is_empty()`), or from any `len()` result
+    /// attributed to `coll` (via `len_of`) that is proven ≥ k (`const_lower`)
+    /// or ≠ 0 (`if s.len() != 0`). Returns 0 when nothing is known.
     pub fn collection_min_len(&self, coll: Local) -> u64 {
-        self.len_of
+        let from_is_empty = u64::from(self.nonempty.contains(&coll));
+        let from_len = self.len_of
             .iter()
             .filter(|&(_, &c)| c == coll)
             .map(|(&len_l, _)| {
@@ -869,7 +894,8 @@ impl BlockState {
                 if self.nonzero.contains(&len_l) { lb.max(1) } else { lb }
             })
             .max()
-            .unwrap_or(0)
+            .unwrap_or(0);
+        from_is_empty.max(from_len)
     }
 
     /// Returns `true` if the constant index `k` is proven `< coll.len()` on all

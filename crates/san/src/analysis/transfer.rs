@@ -118,6 +118,8 @@ pub fn apply_statement<'tcx>(
     state.full_if_true.remove(&dst_local);
     state.full_if_false.remove(&dst_local);
     state.is_full.remove(&dst_local);
+    state.nonempty_if_false.remove(&dst_local);
+    state.nonempty.remove(&dst_local);
     // value-range clears
     state.nonzero.remove(&dst_local);
     state.nonzero_if_true.remove(&dst_local);
@@ -191,6 +193,7 @@ pub fn apply_statement<'tcx>(
             }
             propagate_set!(has_spare);
             propagate_set!(is_full);
+            propagate_set!(nonempty);
             propagate_set!(nonzero);
             propagate_set!(finite);
             propagate_set!(fd_origin);
@@ -468,6 +471,14 @@ pub fn apply_statement<'tcx>(
                 state.mul_overflow.insert(dst_local);
             } else {
                 state.mul_overflow.remove(&dst_local);
+            }
+            // Same pattern for the value bound: `MulWithOverflow`/`AddWithOverflow`
+            // record the result's const_upper on the tuple; field 0 is the value.
+            if let [ProjectionElem::Field(f, _)] = src.projection.as_ref()
+                && f.as_u32() == 0
+                && let Some(&ub) = state.const_upper.get(&src_base)
+            {
+                state.const_upper.insert(dst_local, ub);
             }
         }
         // Reference / raw-pointer creation (`_ref = &_struct` or `_ptr = &raw const (*ref)`)
@@ -1237,6 +1248,7 @@ pub fn apply_terminator<'tcx>(
                         let base = state.deref_base(l);
                         state.has_spare.remove(&base);
                         state.is_full.remove(&base);
+                        state.nonempty.remove(&base);
                     }
                 }
             }
@@ -1266,6 +1278,8 @@ pub fn apply_terminator<'tcx>(
             state.full_if_true.remove(&dest);
             state.full_if_false.remove(&dest);
             state.is_full.remove(&dest);
+            state.nonempty_if_false.remove(&dest);
+            state.nonempty.remove(&dest);
             // value-range clears for dest
             state.nonzero.remove(&dest);
             state.nonzero_if_true.remove(&dest);
@@ -1293,6 +1307,14 @@ pub fn apply_terminator<'tcx>(
             state.index_bounded_or_eq_for.retain(|&(i, c)| i != dest && c != dest);
             // Record `len()`/`capacity()` results so a following comparison can be
             // attributed to the receiver collection.
+            // `coll.is_empty()` on a std sequence: non-empty on the false edge.
+            // Matched by resolved item, so a user `is_empty` (which may mean
+            // anything) never feeds the fact.
+            if path.is_method_of_any(STD_SEQUENCES, "is_empty")
+                && let Some(recv) = first_arg_local(args)
+            {
+                state.nonempty_if_false.insert(dest, state.deref_base(recv));
+            }
             // By convention, not by item: any collection's `len`/`capacity`
             // method (std, heapless, arrayvec, smallvec, user types alike).
             if path.name_in(&["len", "capacity"]) {
@@ -1721,14 +1743,10 @@ pub fn apply_terminator<'tcx>(
             // Type-level invariants on the return value: e.g. a function returning
             // NonZeroUsize gives a free nonzero fact; a u8 return is always ≤ 255.
             enforce_type_facts(state, tcx, dest, body.local_decls[dest].ty);
-            // Unwrapping accessor of a nonzero-niche type: `NonZero::get(n)`
-            // returns the inner integer, which carries the receiver's invariant
-            // (`n.get() != 0`). Matched on the receiver's type rather than the
-            // callee path, so any `NonZero*`/`NonNull`-style wrapper's `get` counts.
-            if tcx.opt_item_name(def_id).is_some_and(|n| n.as_str() == "get")
-                && args.len() == 1
-                && ty_is_nonzero(tcx, args[0].node.ty(body, tcx))
-            {
+            // `NonZero::get(n)` returns the inner integer, which carries the
+            // receiver's invariant (`n.get() != 0`). Exact item: a user
+            // `NonZeroCounter::get` proves nothing.
+            if path.is("std::num::NonZero::get") {
                 state.nonzero.insert(dest);
             }
             // as_ptr()/as_mut_ptr()/as_non_null_ptr() always return a non-null pointer
@@ -2136,6 +2154,9 @@ pub fn refine_switchint_edge<'tcx>(
         if let Some(&coll) = state.spare_if_false.get(&discr_local) {
             state.has_spare.insert(coll);
         }
+        if let Some(&coll) = state.nonempty_if_false.get(&discr_local) {
+            state.nonempty.insert(coll);
+        }
         if let Some(&coll) = state.full_if_false.get(&discr_local) {
             state.is_full.insert(coll);
         }
@@ -2369,6 +2390,9 @@ fn escape_raw_ptr_args<'tcx>(
 // ── predicate helpers ─────────────────────────────────────────────────────────
 
 /// Types whose `into_raw`-family methods hand ownership out as a raw pointer.
+/// Std sequence types whose `is_empty()` is `len() == 0` (feeds `nonempty`).
+const STD_SEQUENCES: &[&str] = &[items::SLICE, items::STR, VEC, STRING, "std::collections::VecDeque"];
+
 const RAW_OWNERS: &[&str] = &[BOX, ARC, RC, VEC, STRING, THREAD, RC_WEAK, ARC_WEAK, CSTRING];
 
 /// Pointer and `NonNull` methods named `cast*` (identity on the address).
