@@ -1,0 +1,432 @@
+//! Evaluating contract requirements at a call, and the checker that does it.
+//!
+//! A requirement evaluates to one of three outcomes against the dataflow
+//! state before the call:
+//!
+//! * **Proven**: the facts (or constant arguments) show it holds; silent.
+//! * **Violated**: they show it can't hold (a constant `0` for `x != 0`, a
+//!   value proven to lie outside a required range); reported as an error.
+//! * **Unknown**: neither; reported as a warning.
+//!
+//! The predicates map onto facts the dataflow already tracks:
+//!
+//! | predicate              | facts                                                   |
+//! |------------------------|---------------------------------------------------------|
+//! | `x != k`               | constant `x`; `nonzero` (k = 0); bounds that exclude `k` |
+//! | `x != y`               | constants; `locals_are_ne`                              |
+//! | `i < c.len()`          | `index_is_bounded_for(i, c)`, else `local_is_bounded(i)`; constant `i` below `collection_min_len(c)` |
+//! | `n <= c.len()` / `n <= c.capacity()` | `index_is_bounded_or_eq_for(n, c)`, `index_is_bounded_for(n, c)`, else `local_is_bounded_or_eq(n)`; constant `n` up to `collection_min_len(c)` |
+//! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` (unsigned locals only) |
+//!
+//! Without a state (the block is unreachable, or the backstop's no-facts
+//! pass) every requirement is Unknown.
+
+use std::collections::HashMap;
+
+use rustc_middle::mir::{Body, Local, Operand, TerminatorKind};
+use rustc_middle::ty::{self, GenericArgs, Ty, TyCtxt};
+use rustc_span::Spanned;
+
+use super::pred::{Bound, CmpOp, Pred, Term};
+use super::{Contract, ContractSet};
+use crate::analysis::transfer::operand_local;
+use crate::analysis::{BlockState, FlowResults};
+use crate::{Checker, Finding, Severity};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    Proven,
+    Violated,
+    Unknown,
+}
+
+impl Outcome {
+    fn and(self, other: Outcome) -> Outcome {
+        use Outcome::*;
+        match (self, other) {
+            (Violated, _) | (_, Violated) => Violated,
+            (Proven, Proven) => Proven,
+            _ => Unknown,
+        }
+    }
+
+    fn or(self, other: Outcome) -> Outcome {
+        use Outcome::*;
+        match (self, other) {
+            (Proven, _) | (_, Proven) => Proven,
+            (Violated, Violated) => Violated,
+            _ => Unknown,
+        }
+    }
+}
+
+/// The range of an integer type named in a contract (`u8`, `isize`, ...),
+/// clamped to `i128` (the evaluator's value type: `u128::MAX` is read as
+/// `i128::MAX`, which is conservative for every check made with it).
+pub fn int_range_of_name(name: &str) -> Option<(i128, i128)> {
+    let bits = |s: &str| -> Option<u32> {
+        match s {
+            "size" => Some(usize::BITS),
+            _ => s.parse().ok().filter(|b| matches!(b, 8 | 16 | 32 | 64 | 128)),
+        }
+    };
+    if let Some(b) = name.strip_prefix('u').and_then(bits) {
+        let max = if b >= 127 { i128::MAX } else { (1i128 << b) - 1 };
+        return Some((0, max));
+    }
+    if let Some(b) = name.strip_prefix('i').and_then(bits) {
+        return Some(if b == 128 { (i128::MIN, i128::MAX) } else { (-(1i128 << (b - 1)), (1i128 << (b - 1)) - 1) });
+    }
+    None
+}
+
+fn int_range_of_ty(ty: Ty<'_>) -> Option<(i128, i128)> {
+    match ty.kind() {
+        ty::Int(_) | ty::Uint(_) => int_range_of_name(&ty.to_string()),
+        _ => None,
+    }
+}
+
+/// One call being checked against one contract.
+struct Call<'a, 'tcx> {
+    tcx: TyCtxt<'tcx>,
+    body: &'a Body<'tcx>,
+    state: &'a BlockState,
+    args: &'a [Spanned<Operand<'tcx>>],
+    callee: rustc_hir::def_id::DefId,
+    generic_args: GenericArgs<'tcx>,
+    /// Parameter name → argument index.
+    params: HashMap<String, usize>,
+}
+
+/// A closed interval; `None` ends are unknown.
+#[derive(Clone, Copy)]
+struct Interval {
+    lo: Option<i128>,
+    hi: Option<i128>,
+}
+
+impl Interval {
+    const UNKNOWN: Interval = Interval { lo: None, hi: None };
+
+    fn point(v: i128) -> Interval {
+        Interval { lo: Some(v), hi: Some(v) }
+    }
+}
+
+impl<'a, 'tcx> Call<'a, 'tcx> {
+    fn arg(&self, name: &str) -> Option<&'a Operand<'tcx>> {
+        self.params.get(name).and_then(|&i| self.args.get(i)).map(|a| &a.node)
+    }
+
+    /// The value of a constant integer operand, sign-extended for signed
+    /// types. A `u128` above `i128::MAX` is not representable: `None`.
+    fn const_value(&self, op: &Operand<'tcx>) -> Option<i128> {
+        let Operand::Constant(c) = op else { return None };
+        let si = c.const_.try_to_scalar_int()?;
+        match op.ty(self.body, self.tcx).kind() {
+            ty::Int(_) => Some(si.to_int(si.size())),
+            ty::Uint(_) | ty::Char | ty::Bool => i128::try_from(si.to_uint(si.size())).ok(),
+            _ => None,
+        }
+    }
+
+    /// What the facts say about the value of parameter `name`.
+    fn param_interval(&self, name: &str) -> Interval {
+        let Some(op) = self.arg(name) else { return Interval::UNKNOWN };
+        if let Some(v) = self.const_value(op) {
+            return Interval::point(v);
+        }
+        let Some(l) = operand_local(op) else { return Interval::UNKNOWN };
+        // The value lies in its type's range (`u8` widened to `u32` always
+        // fits), narrowed by the bound facts. Those are only maintained for
+        // unsigned values.
+        let ty = self.body.local_decls[l].ty;
+        let Some((mut lo, mut hi)) = int_range_of_ty(ty) else { return Interval::UNKNOWN };
+        // `u128::MAX` is clamped to `i128::MAX`: as an upper bound on a
+        // value that would understate it.
+        let mut hi_known = !matches!(ty.kind(), ty::Uint(ty::UintTy::U128));
+        if matches!(ty.kind(), ty::Uint(_)) {
+            if let Some(&v) = self.state.const_lower.get(&l) {
+                lo = lo.max(i128::from(v));
+            }
+            if self.state.local_is_nonzero(l) {
+                lo = lo.max(1);
+            }
+            if let Some(&v) = self.state.const_upper.get(&l) {
+                hi = hi.min(i128::from(v));
+                hi_known = true;
+            }
+        }
+        Interval { lo: Some(lo), hi: hi_known.then_some(hi) }
+    }
+
+    fn bound(&self, b: &Bound) -> Option<i128> {
+        let range = |ty: &str| -> Option<(i128, i128)> {
+            if let Some(r) = int_range_of_name(ty) {
+                return Some(r);
+            }
+            if let Some(idx) = super::generic_index(self.tcx, self.callee, ty) {
+                return int_range_of_ty(self.generic_args.get(idx)?.as_type()?);
+            }
+            // `Self` of a method in an impl for a concrete type.
+            if ty == "Self" {
+                let parent = self.tcx.opt_parent(self.callee)?;
+                if matches!(self.tcx.def_kind(parent), rustc_hir::def::DefKind::Impl { .. }) {
+                    return int_range_of_ty(
+                        self.tcx.type_of(parent).instantiate_identity().skip_norm_wip(),
+                    );
+                }
+            }
+            None
+        };
+        match b {
+            Bound::Int(v) => Some(*v),
+            Bound::Min(t) => range(t).map(|r| r.0),
+            Bound::Max(t) => range(t).map(|r| r.1),
+            Bound::MaxMinusOne(t) => range(t).map(|r| r.1 - 1),
+        }
+    }
+
+    fn interval(&self, t: &Term) -> Interval {
+        match t {
+            Term::Param(p) => self.param_interval(p),
+            Term::Bound(b) => self.bound(b).map_or(Interval::UNKNOWN, Interval::point),
+            Term::Len(_) | Term::Capacity(_) => Interval::UNKNOWN,
+        }
+    }
+
+    /// The collection local behind parameter `name` (through references).
+    fn collection(&self, name: &str) -> Option<Local> {
+        match self.arg(name)? {
+            Operand::Move(p) | Operand::Copy(p) => Some(self.state.deref_base(p.local)),
+            _ => None,
+        }
+    }
+
+    fn eval(&self, pred: &Pred) -> Outcome {
+        match pred {
+            Pred::Audit => Outcome::Unknown,
+            Pred::And(a, b) => self.eval(a).and(self.eval(b)),
+            Pred::Or(a, b) => self.eval(a).or(self.eval(b)),
+            Pred::In(t, lo, hi) => {
+                let (Some(lo), Some(hi)) = (self.bound(lo), self.bound(hi)) else {
+                    return Outcome::Unknown;
+                };
+                let v = self.interval(t);
+                if v.lo.is_some_and(|a| a >= lo) && v.hi.is_some_and(|b| b <= hi) {
+                    Outcome::Proven
+                } else if v.hi.is_some_and(|b| b < lo) || v.lo.is_some_and(|a| a > hi) {
+                    Outcome::Violated
+                } else {
+                    Outcome::Unknown
+                }
+            }
+            Pred::Cmp(lhs, op, rhs @ (Term::Len(c) | Term::Capacity(c))) => self.eval_len(lhs, *op, rhs, c),
+            Pred::Cmp(lhs, op, rhs) => self.eval_cmp(lhs, *op, rhs),
+        }
+    }
+
+    /// `x < c.len()`, `x <= c.len()`, `x <= c.capacity()`, ... Since
+    /// `len() <= capacity()`, a bound on the length bounds the capacity too.
+    fn eval_len(&self, lhs: &Term, op: CmpOp, rhs: &Term, coll_param: &str) -> Outcome {
+        let Term::Param(x) = lhs else { return Outcome::Unknown };
+        let Some(coll) = self.collection(coll_param) else { return Outcome::Unknown };
+        let Some(arg) = self.arg(x) else { return Outcome::Unknown };
+        if let Some(k) = self.const_value(arg) {
+            let min_len = i128::from(self.state.collection_min_len(coll));
+            let ok = match op {
+                CmpOp::Lt => k < min_len,
+                CmpOp::Le => k <= min_len,
+                CmpOp::Ne => false,
+            };
+            return if ok { Outcome::Proven } else { Outcome::Unknown };
+        }
+        let Some(l) = operand_local(arg) else { return Outcome::Unknown };
+        let s = self.state;
+        let proven = match (op, rhs) {
+            (CmpOp::Lt, Term::Len(_)) => s.index_is_bounded_for(l, coll) || s.local_is_bounded(l),
+            (CmpOp::Le, _) => {
+                s.index_is_bounded_or_eq_for(l, coll)
+                    || s.index_is_bounded_for(l, coll)
+                    || s.local_is_bounded_or_eq(l)
+            }
+            _ => false,
+        };
+        if proven { Outcome::Proven } else { Outcome::Unknown }
+    }
+
+    fn eval_cmp(&self, lhs: &Term, op: CmpOp, rhs: &Term) -> Outcome {
+        let (a, b) = (self.interval(lhs), self.interval(rhs));
+        match op {
+            CmpOp::Ne => {
+                if let (Some(x), Some(y)) = (point(a), point(b)) {
+                    return if x != y { Outcome::Proven } else { Outcome::Violated };
+                }
+                let disjoint = a.hi.zip(b.lo).is_some_and(|(ah, bl)| ah < bl)
+                    || b.hi.zip(a.lo).is_some_and(|(bh, al)| bh < al);
+                if disjoint {
+                    return Outcome::Proven;
+                }
+                // `x != 0` for any integer local (signed ones too) and
+                // `x != y` for two locals.
+                let local = |t: &Term| match t {
+                    Term::Param(p) => self.arg(p).and_then(operand_local),
+                    _ => None,
+                };
+                let zero = |iv: Interval| point(iv) == Some(0);
+                let proven = match (local(lhs), local(rhs)) {
+                    (Some(x), None) if zero(b) => self.state.local_is_nonzero(x),
+                    (None, Some(y)) if zero(a) => self.state.local_is_nonzero(y),
+                    (Some(x), Some(y)) => self.state.locals_are_ne(x, y),
+                    _ => false,
+                };
+                if proven { Outcome::Proven } else { Outcome::Unknown }
+            }
+            CmpOp::Lt | CmpOp::Le => {
+                let strict = op == CmpOp::Lt;
+                let holds = |x: i128, y: i128| if strict { x < y } else { x <= y };
+                if a.hi.zip(b.lo).is_some_and(|(ah, bl)| holds(ah, bl)) {
+                    Outcome::Proven
+                } else if a.lo.zip(b.hi).is_some_and(|(al, bh)| !holds(al, bh)) {
+                    Outcome::Violated
+                } else {
+                    Outcome::Unknown
+                }
+            }
+        }
+    }
+}
+
+fn point(iv: Interval) -> Option<i128> {
+    match (iv.lo, iv.hi) {
+        (Some(a), Some(b)) if a == b => Some(a),
+        _ => None,
+    }
+}
+
+/// The finding for a call whose contract isn't proven, if any.
+fn check_call<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    state: Option<&BlockState>,
+    contract: &'static Contract,
+    callee: rustc_hir::def_id::DefId,
+    generic_args: GenericArgs<'tcx>,
+    args: &[Spanned<Operand<'tcx>>],
+    span: rustc_span::Span,
+) -> Option<Finding> {
+    let outcomes: Vec<Outcome> = match state {
+        None => vec![Outcome::Unknown; contract.requires.len()],
+        Some(state) => {
+            let params = super::param_names(tcx, callee, contract)
+                .into_iter()
+                .enumerate()
+                .map(|(i, n)| (n, i))
+                .collect();
+            let call = Call { tcx, body, state, args, callee, generic_args, params };
+            contract.requires.iter().map(|r| call.eval(&r.pred)).collect()
+        }
+    };
+    if outcomes.iter().all(|&o| o == Outcome::Proven) {
+        return None;
+    }
+    let mut parts: Vec<&str> = contract
+        .requires
+        .iter()
+        .zip(&outcomes)
+        .filter(|(_, o)| **o != Outcome::Proven)
+        .map(|(r, _)| r.msg.as_str())
+        .collect();
+    parts.extend(contract.unchecked.iter().map(String::as_str));
+    let mut message = format!("`{}` — {}", contract.name, parts.join("; "));
+    let violated: Vec<&str> = contract
+        .requires
+        .iter()
+        .zip(&outcomes)
+        .filter(|(_, o)| **o == Outcome::Violated)
+        .map(|(r, _)| r.id.as_str())
+        .collect();
+    if !violated.is_empty() {
+        message.push_str(&format!(" (this call's arguments violate `{}`)", violated.join("`, `")));
+    }
+    Some(Finding {
+        rule_id: contract.rule.as_str(),
+        severity: if violated.is_empty() { Severity::Warning } else { Severity::Error },
+        span,
+        message,
+    })
+}
+
+/// Checks every call against the built-in contracts. Registered twice: once
+/// for the complete contracts, which also silence the `unsafe_fn_call`
+/// backstop where they apply, and once for the rest.
+pub struct ContractChecker {
+    complete: bool,
+}
+
+impl ContractChecker {
+    pub const COMPLETE: ContractChecker = ContractChecker { complete: true };
+    pub const PARTIAL: ContractChecker = ContractChecker { complete: false };
+}
+
+impl Checker for ContractChecker {
+    fn check<'tcx>(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &FlowResults) -> Vec<Finding> {
+        let set = ContractSet::std();
+        set.debug_validate(tcx);
+        let mut findings = Vec::new();
+        for (bb, block) in body.basic_blocks.iter_enumerated() {
+            let terminator = &block.terminator;
+            let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
+            let Some((callee, generic_args)) = func.const_fn_def() else { continue };
+            let mut state = None;
+            for contract in set.lookup(tcx, callee) {
+                if contract.complete() != self.complete {
+                    continue;
+                }
+                let state = state.get_or_insert_with(|| flow.state_before_terminator(tcx, body, bb));
+                findings.extend(check_call(
+                    tcx,
+                    body,
+                    state.as_ref(),
+                    contract,
+                    callee,
+                    generic_args,
+                    args,
+                    terminator.source_info.span,
+                ));
+            }
+        }
+        findings
+    }
+
+    fn proves_whole_contract(&self) -> bool {
+        self.complete
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn int_ranges() {
+        assert_eq!(int_range_of_name("u8"), Some((0, 255)));
+        assert_eq!(int_range_of_name("i8"), Some((-128, 127)));
+        assert_eq!(int_range_of_name("u128"), Some((0, i128::MAX)));
+        assert_eq!(int_range_of_name("i128"), Some((i128::MIN, i128::MAX)));
+        assert_eq!(int_range_of_name("usize").map(|r| r.0), Some(0));
+        assert_eq!(int_range_of_name("u7"), None);
+        assert_eq!(int_range_of_name("T"), None);
+    }
+
+    #[test]
+    fn three_valued_connectives() {
+        use Outcome::*;
+        assert_eq!(Proven.and(Unknown), Unknown);
+        assert_eq!(Unknown.and(Violated), Violated);
+        assert_eq!(Proven.or(Violated), Proven);
+        assert_eq!(Violated.or(Unknown), Unknown);
+        assert_eq!(Violated.or(Violated), Violated);
+    }
+}

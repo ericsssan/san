@@ -86,7 +86,6 @@ cast_away_const ptr_write@src/main.rs:28
 cast_away_const raw_ptr_deref@src/main.rs:22
 cast_away_const_safe cast_away_const@src/main.rs:11
 cast_away_const_safe raw_ptr_deref@src/main.rs:11
-char_from_u32_unchecked char_from_u32_unchecked@src/main.rs:13
 char_from_u32_unchecked char_from_u32_unchecked@src/main.rs:16
 char_from_u32_unchecked char_from_u32_unchecked@src/main.rs:5
 clone_to_uninit_call assume_init@src/main.rs:14

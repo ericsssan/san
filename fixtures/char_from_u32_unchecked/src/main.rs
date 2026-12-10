@@ -9,8 +9,8 @@ fn from_signed_product(a: i32, b: i32) -> char {
 }
 
 fn main() {
-    // Bug: char::from_u32_unchecked — value must be a valid Unicode scalar.
-    let _c: char = unsafe { char::from_u32_unchecked(0x41) }; // 'A' — ok, but unsafe
+    // Fine: the constant 0x41 ('A') is a valid scalar; not reported.
+    let _c: char = unsafe { char::from_u32_unchecked(0x41) };
 
     // Bug: surrogate value — UB.
     let _bad: char = unsafe { char::from_u32_unchecked(0xD800) };

@@ -456,8 +456,8 @@ declare -A KNOWN_FP=(
 declare -A MUST_FIND=(
     # nonzero constants are not a proof for a non-NonZero constructor
     [bitvec_unchecked]="nonzero_new_unchecked@src/main.rs:8 nonzero_new_unchecked@src/main.rs:11 nonzero_new_unchecked@src/main.rs:14 nonzero_new_unchecked@src/main.rs:17"
-    # signed operand bounds do not bound a product
-    [char_from_u32_unchecked]="char_from_u32_unchecked@src/main.rs:5"
+    # signed operand bounds do not bound a product; a constant surrogate is a violation
+    [char_from_u32_unchecked]="char_from_u32_unchecked@src/main.rs:5 char_from_u32_unchecked@src/main.rs:16"
     # partial proofs (pinned guard, live Arc data pointer) leave the backstop on
     [arc_strong_count]="unsafe_fn_call@src/main.rs:15 unsafe_fn_call@src/main.rs:27"
     [crossbeam_epoch]="unsafe_fn_call@src/main.rs:13 unsafe_fn_call@src/main.rs:17"
