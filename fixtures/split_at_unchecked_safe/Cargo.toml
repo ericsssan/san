@@ -1,0 +1,6 @@
+[package]
+name = "split_at_unchecked_safe"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]

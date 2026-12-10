@@ -203,6 +203,130 @@ declare -A EXPECTED=(
     [no_findings_safe_code]=""
     # user items named like std APIs (Mailbox, fn from_raw, mod rc, ...)
     [lookalike_names]=""
+    # One negative twin per checker module (`<module>_safe`, enforced below):
+    # safe use of the same API, which must produce no finding at all.
+    [alloc_size_overflow_safe]=""
+    [allocator_impl_safe]=""
+    [allocator_methods_safe]=""
+    [arc_from_raw_safe]=""
+    [arc_get_mut_unchecked_safe]=""
+    [arc_strong_count_safe]=""
+    [arch_intrinsic_safe]=""
+    [ascii_unchecked_safe]=""
+    [assume_init_safe]=""
+    [atomic_from_ptr_safe]=""
+    [atomic_ptr_arith_safe]=""
+    [binary_heap_unsafe_safe]=""
+    [bitvec_unchecked_safe]=""
+    [borrowed_cursor_advance_safe]=""
+    [box_from_raw_safe]=""
+    [btree_cursor_unchecked_safe]=""
+    [bytemuck_unsafe_impl_safe]=""
+    [bytes_buf_safe]=""
+    [cast_away_const_safe]=""
+    [clone_to_uninit_call_safe]=""
+    [clone_to_uninit_impl_safe]=""
+    [crossbeam_epoch_safe]=""
+    [cstr_from_bytes_unchecked_safe]=""
+    [cstr_from_ptr_safe]=""
+    [cstring_as_ptr_safe]=""
+    [cstring_from_raw_safe]=""
+    [cstring_from_vec_unchecked_safe]=""
+    [ctlz_nonzero_safe]=""
+    [downcast_unchecked_safe]=""
+    [env_set_var_safe]=""
+    [epoch_guard_safe]=""
+    [fast_float_arith_safe]=""
+    [float_to_int_unchecked_safe]=""
+    [foreign_fn_safe]=""
+    [from_bytes_unchecked_safe]=""
+    [global_alloc_impl_safe]=""
+    [hint_assert_unchecked_safe]=""
+    [http_unchecked_safe]=""
+    [inline_asm_safe]=""
+    [into_raw_safe]=""
+    [layout_for_value_raw_safe]=""
+    [lock_api_unsafe_safe]=""
+    [lock_state_safe]=""
+    [log_racy_safe]=""
+    [manually_drop_safe]=""
+    [mem_forget_safe]=""
+    [mem_size_of_val_raw_safe]=""
+    [mem_transmute_copy_safe]=""
+    [mem_transmute_safe]=""
+    [mem_uninitialized_safe]=""
+    [mem_zeroed_generic_safe]=""
+    [memmap_unsafe_safe]=""
+    [missing_send_sync_bounds_safe]=""
+    [mutex_assume_poisoned_safe]=""
+    [naked_fn_safe]=""
+    [nalgebra_unchecked_safe]=""
+    [nix_fork_safe]=""
+    [nix_mman_safe]=""
+    [nonnull_deref_safe]=""
+    [nonnull_new_unchecked_safe]=""
+    [osstr_encoded_bytes_safe]=""
+    [ownership_safe]=""
+    [parking_lot_core_park_safe]=""
+    [pin_new_unchecked_safe]=""
+    [pre_exec_safe]=""
+    [precond_propagation_safe]=""
+    [psm_unsafe_safe]=""
+    [ptr_arith_safe]=""
+    [ptr_as_ref_safe]=""
+    [ptr_as_ref_unchecked_safe]=""
+    [ptr_copy_safe]=""
+    [ptr_drop_in_place_safe]=""
+    [ptr_from_raw_parts_safe]=""
+    [ptr_provenance_safe]=""
+    [ptr_read_safe]=""
+    [ptr_swap_safe]=""
+    [ptr_write_safe]=""
+    [raw_allocator_safe]=""
+    [raw_fd_safe]=""
+    [raw_ptr_deref_safe]=""
+    [refcell_unsafe_safe]=""
+    [rkyv_unchecked_safe]=""
+    [rustix_unsafe_safe]=""
+    [signal_hook_unsafe_safe]=""
+    [simd_unchecked_safe]=""
+    [slice_align_to_safe]=""
+    [slice_chunks_unchecked_safe]=""
+    [slice_from_raw_parts_safe]=""
+    [slice_get_unchecked_safe]=""
+    [slice_swap_unchecked_safe]=""
+    [socket2_unsafe_safe]=""
+    [split_at_unchecked_safe]=""
+    [static_mut_safe]=""
+    [step_unchecked_safe]=""
+    [str_from_utf8_unchecked_safe]=""
+    [str_mutation_safe]=""
+    [string_from_raw_parts_safe]=""
+    [target_feature_call_safe]=""
+    [thread_spawn_unchecked_safe]=""
+    [time_tz_unchecked_safe]=""
+    [transmute_lifetime_safe]=""
+    [triomphe_unchecked_safe]=""
+    [trusted_len_impl_safe]=""
+    [trusted_step_impl_safe]=""
+    [typed_arena_unchecked_safe]=""
+    [uaf_safe]=""
+    [unchecked_int_arith_safe]=""
+    [union_field_safe]=""
+    [unreachable_unchecked_safe]=""
+    [unsafe_fn_call_safe]=""
+    [unsafe_fn_ptr_safe]=""
+    [unsafe_pinned_safe]=""
+    [unsafecell_access_safe]=""
+    [unsafecell_get_safe]=""
+    [unwrap_unchecked_safe]=""
+    [va_list_safe]=""
+    [vec_from_raw_parts_safe]=""
+    [volatile_intrinsics_safe]=""
+    [waker_from_raw_safe]=""
+    [yoke_replace_cart_safe]=""
+    [zerocopy_unchecked_safe]=""
+    [zerovec_unchecked_safe]=""
 )
 
 # Negative fixtures that currently raise known false positives, mapped to the
@@ -214,6 +338,98 @@ declare -A EXPECTED=(
 # Keys must be negative fixtures (EXPECTED=""); anything else is a FAIL.
 # Give each entry a comment saying why the checker cannot yet stay quiet.
 declare -A KNOWN_FP=(
+    # is_*_feature_detected! for a non-baseline feature expands to std::arch's safe detection call, flagged as an intrinsic
+    [arch_intrinsic_safe]="arch_intrinsic@src/main.rs:11"
+    # from_u8_unchecked(b'A'): the checker reads bounds of locals only, not constant operands
+    [ascii_unchecked_safe]="ascii_unchecked@src/main.rs:14"
+    # *const from a &mut, cast back to *mut and written: provenance is mutable, but the cast is still flagged (and the write as a raw deref)
+    [cast_away_const_safe]="cast_away_const@src/main.rs:11 raw_ptr_deref@src/main.rs:11"
+    # downcast_unchecked under `if b.is::<u32>()`: the type check is not tracked
+    [downcast_unchecked_safe]="downcast_unchecked@src/main.rs:15"
+    # set_var at the start of a single-threaded main: flagged unconditionally
+    [env_set_var_safe]="env_set_var@src/main.rs:9"
+    # fadd_fast(1.0, 2.0): finite constant operands are not recognised
+    [fast_float_arith_safe]="fast_float_arith@src/main.rs:13"
+    # to_int_unchecked under an is_finite + range guard: no float range tracking
+    [float_to_int_unchecked_safe]="float_to_int_unchecked@src/main.rs:10"
+    # alloc with a paired, null-checked dealloc: raw_allocator flags every alloc
+    [ownership_safe]="raw_allocator@src/main.rs:14"
+    # from_bytes_unchecked on bytes just produced by to_bytes_native_endian: round trip not tracked
+    [from_bytes_unchecked_safe]="from_bytes_unchecked@src/main.rs:12"
+    # GlobalAlloc impl that only forwards to System: the impl and the forwarded System calls are flagged
+    [global_alloc_impl_safe]="global_alloc_impl@src/main.rs:11 raw_allocator@src/main.rs:14 raw_allocator@src/main.rs:17"
+    # assert_unchecked(x > 0) inside `if x > 0`: the restated condition is not matched to the guard
+    [hint_assert_unchecked_safe]="hint_assert_unchecked@src/main.rs:11"
+    # asm!("nop") with no operands: every asm! is flagged
+    [inline_asm_safe]="inline_asm@src/main.rs:11"
+    # for_value_raw on a pointer made from a live slice: flagged unconditionally
+    [layout_for_value_raw_safe]="layout_for_value_raw@src/main.rs:14"
+    # mem::forget of a guard right before the paired force_unlock: mem_forget flags every forget
+    [lock_api_unsafe_safe]="mem_forget@src/main.rs:18"
+    # mem::forget of the write guard before force_unlock_write: mem_forget flags every forget
+    [lock_state_safe]="mem_forget@src/main.rs:8"
+    # single ManuallyDrop::drop with no later use: flagged unconditionally
+    [manually_drop_safe]="manually_drop@src/main.rs:15"
+    # size_of_val_raw on a pointer from a live array: flagged, and by two rules for the same call
+    [mem_size_of_val_raw_safe]="layout_for_value_raw@src/main.rs:23 mem_size_of_val_raw@src/main.rs:23"
+    # transmute_copy::<u64, f64>: same-size plain types are not exempted
+    [mem_transmute_copy_safe]="mem_transmute_copy@src/main.rs:9"
+    # transmute::<u32, f32>: same-size plain types are not exempted
+    [mem_transmute_safe]="mem_transmute@src/main.rs:10"
+    # assume_init in a map closure after every element was written in a loop: not tracked through the loop and closure
+    [mem_uninitialized_safe]="assume_init@src/lib.rs:19"
+    # mem::zeroed for usize, a repr(C) integer struct and Option<&T>: the specific rule stays quiet, but the unsafe_fn_call backstop re-flags them (no coverage signal for type-based decisions)
+    [mem_zeroed_generic_safe]="unsafe_fn_call@src/lib.rs:17 unsafe_fn_call@src/lib.rs:27 unsafe_fn_call@src/lib.rs:31"
+    # as_mut/as_ref on a NonNull made from a live &mut: flagged unconditionally
+    [nonnull_deref_safe]="nonnull_deref@src/main.rs:9 nonnull_deref@src/main.rs:11"
+    # from_encoded_bytes_unchecked on as_encoded_bytes of an OsStr: round trip not tracked
+    [osstr_encoded_bytes_safe]="osstr_encoded_bytes@src/main.rs:10"
+    # private helpers with an unguarded unchecked call, only ever called with proven arguments: the call inside the helper is flagged (no interprocedural precondition reasoning)
+    [precond_propagation_safe]="nonzero_new_unchecked@src/main.rs:7 slice_get_unchecked@src/main.rs:11"
+    # wrapping_add/wrapping_sub (safe fns) are flagged by design; add(i) under i < len and the read after it are not proven
+    [ptr_arith_safe]="ptr_arith@src/main.rs:6 ptr_arith@src/main.rs:12 ptr_read@src/main.rs:13"
+    # as_ref/as_mut on pointers just created from live references: flagged unconditionally
+    [ptr_as_ref_safe]="ptr_as_ref@src/main.rs:8 ptr_as_ref@src/main.rs:11"
+    # as_ref / as_ref_unchecked on a pointer just created from a reference: flagged unconditionally
+    [ptr_as_ref_unchecked_safe]="ptr_as_ref@src/main.rs:7 ptr_as_ref_unchecked@src/main.rs:8"
+    # copy_nonoverlapping between two distinct arrays with the source length: not proven
+    [ptr_copy_safe]="ptr_copy@src/main.rs:14"
+    # ptr::from_raw_parts (a safe fn) re-joining a live fat pointer's own parts: flagged by design
+    [ptr_from_raw_parts_safe]="ptr_from_raw_parts@src/main.rs:24"
+    # ptr::read(&x) of a Copy local: flagged unconditionally
+    [ptr_read_safe]="ptr_read@src/main.rs:13"
+    # ptr::swap of two distinct live locals: flagged unconditionally
+    [ptr_swap_safe]="ptr_swap@src/main.rs:12"
+    # ptr::write into MaybeUninit::as_mut_ptr (nothing to leak): flagged unconditionally
+    [ptr_write_safe]="ptr_write@src/lib.rs:19"
+    # File::from_raw_fd on the fd from into_raw_fd: the transfer pattern is not recognised here
+    [raw_fd_safe]="raw_fd@src/main.rs:11"
+    # *p right after p = &x: flagged unconditionally
+    [raw_ptr_deref_safe]="raw_ptr_deref@src/main.rs:12"
+    # align_to::<u16> on &[u8] (every bit pattern valid): flagged unconditionally
+    [slice_align_to_safe]="slice_align_to@src/main.rs:10"
+    # as_chunks_unchecked::<2> on a 4-element array: constant length not used
+    [slice_chunks_unchecked_safe]="slice_chunks_unchecked@src/main.rs:9"
+    # from_raw_parts(buf.as_ptr(), buf.len()) of a live slice: flagged unconditionally
+    [slice_from_raw_parts_safe]="slice_from_raw_parts@src/lib.rs:10"
+    # forward_unchecked(x, 1) under x < i32::MAX: guard not used
+    [step_unchecked_safe]="step_unchecked@src/main.rs:9"
+    # from_utf8_unchecked after from_utf8(..).is_ok(), and on str::as_bytes: validation not tracked
+    [str_from_utf8_unchecked_safe]="str_from_utf8_unchecked@src/main.rs:10 str_from_utf8_unchecked@src/main.rs:17"
+    # a target_feature fn calling one with the same features needs no unsafe, but unsafe_fn_call flags it
+    [target_feature_call_safe]="unsafe_fn_call@src/main.rs:14"
+    # &*p with p from a reference of the same lifetime: raw_ptr_deref flags the reborrow
+    [transmute_lifetime_safe]="raw_ptr_deref@src/main.rs:10"
+    # read through a Vec pointer fetched after the last push: ptr_read flags every read
+    [uaf_safe]="ptr_read@src/main.rs:16"
+    # u32::unchecked_add on u8-widened operands is matched by name as NonZero::unchecked_add; unchecked_sub under a >= b is not proven
+    [unchecked_int_arith_safe]="nonzero_new_unchecked@src/main.rs:6 unchecked_int_arith@src/main.rs:10"
+    # writing a different Copy field of a union (a safe operation) is flagged
+    [union_field_safe]="union_field@src/main.rs:12"
+    # unwrap_unchecked under is_some(): guard not tracked
+    [unwrap_unchecked_safe]="unwrap_unchecked@src/main.rs:5"
+    # read_volatile/write_volatile on a pointer to a live array element: flagged as ptr_read/ptr_write
+    [volatile_intrinsics_safe]="ptr_write@src/main.rs:8 ptr_read@src/main.rs:9"
 )
 
 pass=0
@@ -337,6 +553,16 @@ cargo build --manifest-path "$REPO/Cargo.toml" -q
 
 echo ""
 echo "Running fixture tests..."
+
+# Every checker module needs a negative twin fixture named `<module>_safe`.
+for src in "$REPO"/crates/san/src/checkers/*.rs "$REPO"/crates/san/src/checkers/flow/*.rs; do
+    module="$(basename "$src" .rs)"
+    [[ $module == mod ]] && continue
+    if [[ ! -d "$FIXTURES_DIR/${module}_safe" ]]; then
+        echo "  FAIL  ${module}_safe  (checker \`$module\` has no negative fixture)"
+        inc fail
+    fi
+done
 
 # KNOWN_FP only makes sense for negative fixtures (EXPECTED=""). On a positive
 # fixture, or a name with no EXPECTED row, the entry would be silently ignored,
