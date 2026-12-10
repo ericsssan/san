@@ -455,6 +455,7 @@ spin_unsafe lock_api_unsafe@src/main.rs:13
 spin_unsafe lock_api_unsafe@src/main.rs:7
 spin_unsafe lock_force_unlock_unpaired@src/main.rs:7
 split_at_unchecked split_at_unchecked@src/main.rs:12
+split_at_unchecked split_at_unchecked@src/main.rs:20
 split_at_unchecked split_at_unchecked@src/main.rs:7
 static_mut raw_ptr_deref@src/main.rs:7
 static_mut raw_ptr_deref@src/main.rs:8

@@ -63,10 +63,12 @@ impl Outcome {
 /// The range of an integer type named in a contract (`u8`, `isize`, ...),
 /// clamped to `i128` (the evaluator's value type: `u128::MAX` is read as
 /// `i128::MAX`, which is conservative for every check made with it).
-pub fn int_range_of_name(name: &str) -> Option<(i128, i128)> {
+/// `usize`/`isize` have the target's pointer width, `pointer_bits`, not the
+/// host's: on a 32-bit target `usize::MAX` is `u32::MAX`.
+pub fn int_range_of_name(name: &str, pointer_bits: u32) -> Option<(i128, i128)> {
     let bits = |s: &str| -> Option<u32> {
         match s {
-            "size" => Some(usize::BITS),
+            "size" => Some(pointer_bits),
             _ => s.parse().ok().filter(|b| matches!(b, 8 | 16 | 32 | 64 | 128)),
         }
     };
@@ -80,11 +82,16 @@ pub fn int_range_of_name(name: &str) -> Option<(i128, i128)> {
     None
 }
 
-fn int_range_of_ty(ty: Ty<'_>) -> Option<(i128, i128)> {
+fn int_range_of_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<(i128, i128)> {
     match ty.kind() {
-        ty::Int(_) | ty::Uint(_) => int_range_of_name(&ty.to_string()),
+        ty::Int(_) | ty::Uint(_) => int_range_of_name(&ty.to_string(), pointer_bits(tcx)),
         _ => None,
     }
+}
+
+/// Pointer width of the target being compiled for.
+fn pointer_bits(tcx: TyCtxt<'_>) -> u32 {
+    tcx.data_layout.pointer_size().bits() as u32
 }
 
 /// One call being checked against one contract.
@@ -142,7 +149,7 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
         // fits), narrowed by the bound facts. Those are only maintained for
         // unsigned values.
         let ty = self.body.local_decls[l].ty;
-        let Some((mut lo, mut hi)) = int_range_of_ty(ty) else { return Interval::UNKNOWN };
+        let Some((mut lo, mut hi)) = int_range_of_ty(self.tcx, ty) else { return Interval::UNKNOWN };
         // `u128::MAX` is clamped to `i128::MAX`: as an upper bound on a
         // value that would understate it.
         let mut hi_known = !matches!(ty.kind(), ty::Uint(ty::UintTy::U128));
@@ -163,17 +170,18 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
 
     fn bound(&self, b: &Bound) -> Option<i128> {
         let range = |ty: &str| -> Option<(i128, i128)> {
-            if let Some(r) = int_range_of_name(ty) {
+            if let Some(r) = int_range_of_name(ty, pointer_bits(self.tcx)) {
                 return Some(r);
             }
             if let Some(idx) = super::generic_index(self.tcx, self.callee, ty) {
-                return int_range_of_ty(self.generic_args.get(idx)?.as_type()?);
+                return int_range_of_ty(self.tcx, self.generic_args.get(idx)?.as_type()?);
             }
             // `Self` of a method in an impl for a concrete type.
             if ty == "Self" {
                 let parent = self.tcx.opt_parent(self.callee)?;
                 if matches!(self.tcx.def_kind(parent), rustc_hir::def::DefKind::Impl { .. }) {
                     return int_range_of_ty(
+                        self.tcx,
                         self.tcx.type_of(parent).instantiate_identity().skip_norm_wip(),
                     );
                 }
@@ -229,6 +237,10 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
 
     /// `x < c.len()`, `x <= c.len()`, `x <= c.capacity()`, ... Since
     /// `len() <= capacity()`, a bound on the length bounds the capacity too.
+    /// A `.len()` requirement needs a fact tied to *this* collection: the
+    /// untied `bounded`/`bounded_or_eq` facts (`x` is below *some* length)
+    /// would let `if mid <= w.len() { v.split_at_unchecked(mid) }` pass. They
+    /// still discharge `.capacity()`, as the `vec_set_len` checker did.
     fn eval_len(&self, lhs: &Term, op: CmpOp, rhs: &Term, coll_param: &str) -> Outcome {
         let Term::Param(x) = lhs else { return Outcome::Unknown };
         let Some(coll) = self.collection(coll_param) else { return Outcome::Unknown };
@@ -245,11 +257,11 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
         let Some(l) = operand_local(arg) else { return Outcome::Unknown };
         let s = self.state;
         let proven = match (op, rhs) {
-            (CmpOp::Lt, Term::Len(_)) => s.index_is_bounded_for(l, coll) || s.local_is_bounded(l),
+            (CmpOp::Lt, Term::Len(_)) => s.index_is_bounded_for(l, coll),
             (CmpOp::Le, _) => {
                 s.index_is_bounded_or_eq_for(l, coll)
                     || s.index_is_bounded_for(l, coll)
-                    || s.local_is_bounded_or_eq(l)
+                    || (matches!(rhs, Term::Capacity(_)) && s.local_is_bounded_or_eq(l))
             }
             _ => false,
         };
@@ -411,13 +423,21 @@ mod tests {
 
     #[test]
     fn int_ranges() {
-        assert_eq!(int_range_of_name("u8"), Some((0, 255)));
-        assert_eq!(int_range_of_name("i8"), Some((-128, 127)));
-        assert_eq!(int_range_of_name("u128"), Some((0, i128::MAX)));
-        assert_eq!(int_range_of_name("i128"), Some((i128::MIN, i128::MAX)));
-        assert_eq!(int_range_of_name("usize").map(|r| r.0), Some(0));
-        assert_eq!(int_range_of_name("u7"), None);
-        assert_eq!(int_range_of_name("T"), None);
+        assert_eq!(int_range_of_name("u8", 64), Some((0, 255)));
+        assert_eq!(int_range_of_name("i8", 64), Some((-128, 127)));
+        assert_eq!(int_range_of_name("u128", 64), Some((0, i128::MAX)));
+        assert_eq!(int_range_of_name("i128", 64), Some((i128::MIN, i128::MAX)));
+        assert_eq!(int_range_of_name("u7", 64), None);
+        assert_eq!(int_range_of_name("T", 64), None);
+    }
+
+    #[test]
+    fn pointer_sized_ranges_follow_the_target() {
+        // 32-bit target: u64 -> usize can overflow, usize -> u32 can't.
+        assert_eq!(int_range_of_name("usize", 32), Some((0, i128::from(u32::MAX))));
+        assert_eq!(int_range_of_name("isize", 32), Some((i128::from(i32::MIN), i128::from(i32::MAX))));
+        assert_eq!(int_range_of_name("usize", 64), Some((0, i128::from(u64::MAX))));
+        assert_eq!(int_range_of_name("isize", 16), Some((i128::from(i16::MIN), i128::from(i16::MAX))));
     }
 
     #[test]

@@ -472,6 +472,8 @@ declare -A MUST_FIND=(
     [bitvec_unchecked]="nonzero_new_unchecked@src/main.rs:8 nonzero_new_unchecked@src/main.rs:11 nonzero_new_unchecked@src/main.rs:14 nonzero_new_unchecked@src/main.rs:17"
     # signed operand bounds do not bound a product; a constant surrogate is a violation
     [char_from_u32_unchecked]="char_from_u32_unchecked@src/main.rs:5 char_from_u32_unchecked@src/main.rs:16"
+    # a bound on another slice's len() proves nothing about this one
+    [split_at_unchecked]="split_at_unchecked@src/main.rs:20"
     # contract findings: unguarded, off-by-one and wrong-type guards, provably bad constants
     [unchecked_cast]="unchecked_cast@src/main.rs:7 unchecked_cast@src/main.rs:12 unchecked_cast@src/main.rs:17 unchecked_cast@src/main.rs:22"
     [unchecked_cast_signed]="unchecked_cast@src/main.rs:7 unchecked_cast@src/main.rs:12 unchecked_cast@src/main.rs:17"

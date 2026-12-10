@@ -12,3 +12,14 @@ fn main() {
     let (lm, rm) = unsafe { data2.split_at_mut_unchecked(mid) };
     println!("lm={}, rm={}", lm.len(), rm.len());
 }
+
+/// Bug: the guard bounds `mid` by the length of `w`, not of `v`; with
+/// v = [1] and w = [1, 2, 3], mid = 3 passes and splits `v` out of bounds.
+pub fn cross_slice(v: &[u8], w: &[u8], mid: usize) -> usize {
+    if mid <= w.len() {
+        let (a, b) = unsafe { v.split_at_unchecked(mid) };
+        a.len() + b.len()
+    } else {
+        0
+    }
+}

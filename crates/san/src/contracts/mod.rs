@@ -250,7 +250,7 @@ impl ContractSet {
                     }
                     for t in &types {
                         assert!(
-                            eval::int_range_of_name(t).is_some() || generic_index(tcx, def_id, t).is_some(),
+                            eval::int_range_of_name(t, 64).is_some() || generic_index(tcx, def_id, t).is_some(),
                             "san: contract `{}`: `{t}` is neither an integer type nor a generic parameter of `{path}`",
                             c.name
                         );
