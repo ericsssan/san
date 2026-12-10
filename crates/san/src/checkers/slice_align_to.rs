@@ -33,10 +33,9 @@ impl Checker for SliceAlignTo {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::align_to_mut")
-                && path.contains("slice")
+            let (fn_name, note) = if path.is("<[T]>::align_to_mut")
             {
                 (
                     "align_to_mut",
@@ -45,7 +44,7 @@ impl Checker for SliceAlignTo {
                      target type (bool/char/enum/NonNull have restricted bit patterns); \
                      no concurrent mutable aliases through prefix/suffix are permitted",
                 )
-            } else if path.ends_with("::align_to") && path.contains("slice") {
+            } else if path.is("<[T]>::align_to") {
                 (
                     "align_to",
                     "the middle slice is a transmutation of the source bytes to the target \

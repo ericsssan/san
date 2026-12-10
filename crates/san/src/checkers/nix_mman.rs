@@ -39,45 +39,45 @@ impl Checker for NixMman {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.contains("nix") || !path.contains("mman") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.owner_is("nix::sys::mman") {
                 continue;
             }
 
-            let (fn_name, note) = if path.ends_with("::mmap") {
+            let (fn_name, note) = if path.name_is("mmap") {
                 (
                     "nix::sys::mman::mmap",
                     "returned pointer must not alias any Rust reference; for file-backed \
                      mappings, fd must remain valid and compatible with prot for the \
                      mapping's lifetime; call munmap before the backing resource is freed",
                 )
-            } else if path.ends_with("::mprotect") {
+            } else if path.name_is("mprotect") {
                 (
                     "nix::sys::mman::mprotect",
                     "addr must be page-aligned and within a live mapping; stripping \
                      PROT_READ/PROT_WRITE while a live Rust reference covers the range \
                      is immediate UB (dangling reference on next access)",
                 )
-            } else if path.ends_with("::munmap") {
+            } else if path.name_is("munmap") {
                 (
                     "nix::sys::mman::munmap",
                     "all references and pointers into the unmapped range become dangling \
                      after this call; any subsequent access is use-after-free; ensure no \
                      live Rust borrows cover the range at the time of unmap",
                 )
-            } else if path.ends_with("::mlock") {
+            } else if path.name_is("mlock") {
                 (
                     "nix::sys::mman::mlock",
                     "addr and len must correspond to a valid live mapping; \
                      locking pages outside an active mapping is UB",
                 )
-            } else if path.ends_with("::munlock") {
+            } else if path.name_is("munlock") {
                 (
                     "nix::sys::mman::munlock",
                     "addr and len must correspond to a previously locked live mapping; \
                      unlocking pages that were not locked or are already freed is UB",
                 )
-            } else if path.ends_with("::madvise") {
+            } else if path.name_is("madvise") {
                 (
                     "nix::sys::mman::madvise",
                     "addr must be within a valid mapping; MADV_DONTNEED on a range \

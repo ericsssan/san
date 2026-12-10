@@ -31,8 +31,8 @@ impl Checker for HttpUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("::from_maybe_shared_unchecked") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("http::HeaderValue::from_maybe_shared_unchecked") {
                 continue;
             }
 

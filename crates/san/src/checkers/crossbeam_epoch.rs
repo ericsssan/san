@@ -59,34 +59,34 @@ impl Checker for CrossbeamEpoch {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.contains("crossbeam_epoch") {
+            if !path.crate_is("crossbeam_epoch") {
                 continue;
             }
 
-            let (fn_name, note) = if path.contains("Shared") && path.ends_with("::deref_mut") {
+            let (fn_name, note) = if path.is("crossbeam_epoch::Shared::deref_mut") {
                 (
                     "Shared::deref_mut",
                     "pointer must be non-null, point to a live object within the current epoch, \
                      and have no concurrent readers or writers; aliased &mut T is immediate UB; \
                      the returned reference must not outlive the Guard",
                 )
-            } else if path.contains("Shared") && path.ends_with("::deref") {
+            } else if path.is("crossbeam_epoch::Shared::deref") {
                 (
                     "Shared::deref",
                     "pointer must be non-null and point to a live object within the current epoch; \
                      after the Guard is dropped, the reference becomes dangling — use-after-free; \
                      use `as_ref()` if the pointer might be null",
                 )
-            } else if path.contains("Shared") && path.ends_with("::as_ref") {
+            } else if path.is("crossbeam_epoch::Shared::as_ref") {
                 (
                     "Shared::as_ref",
                     "returns None for null (safer than deref for null handling), but still \
                      requires the Guard to be active and the object to be live; the returned \
                      reference must not outlive the Guard's epoch",
                 )
-            } else if path.contains("Atomic") && path.ends_with("::into_owned") {
+            } else if path.is("crossbeam_epoch::Atomic::into_owned") {
                 (
                     "Atomic::into_owned",
                     "the Atomic must hold a valid non-null owned pointer; caller takes \
@@ -94,14 +94,14 @@ impl Checker for CrossbeamEpoch {
                      concurrently; null Atomic causes UB; the Owned must eventually be \
                      reclaimed (defer_destroy) or the allocation leaks",
                 )
-            } else if path.contains("Owned") && path.ends_with("::into_shared") {
+            } else if path.is("crossbeam_epoch::Owned::into_shared") {
                 (
                     "Owned::into_shared",
                     "the Owned is consumed (caller no longer owns it); the returned Shared \
                      must not outlive the Guard's epoch; caller is responsible for ensuring \
                      the object is later reclaimed via defer_destroy to avoid memory leaks",
                 )
-            } else if path.contains("Shared") && path.ends_with("::into_owned") {
+            } else if path.is("crossbeam_epoch::Shared::into_owned") {
                 (
                     "Shared::into_owned",
                     "converts a Shared pointer to an Owned, taking exclusive ownership; \
@@ -109,7 +109,7 @@ impl Checker for CrossbeamEpoch {
                      thread may hold a Shared or dereference the same pointer concurrently \
                      after this call — doing so is use-after-free",
                 )
-            } else if path.contains("Owned") && path.ends_with("::from_raw") {
+            } else if path.is("crossbeam_epoch::Owned::from_raw") {
                 (
                     "Owned::from_raw",
                     "constructs an Owned<T> from a raw pointer; the pointer must be non-null, \
@@ -117,7 +117,7 @@ impl Checker for CrossbeamEpoch {
                      any other Owned, Shared, or Atomic); Owned will drop the allocation when \
                      it goes out of scope — double-free if another owner exists",
                 )
-            } else if path.ends_with("::defer_unchecked") && path.contains("crossbeam") {
+            } else if path.is("crossbeam_epoch::Guard::defer_unchecked") {
                 (
                     "Guard::defer_unchecked",
                     "defers a closure to run at a future epoch without enforcing Send bounds; \
@@ -126,7 +126,7 @@ impl Checker for CrossbeamEpoch {
                      on the wrong thread — data race or use-after-free (UB); \
                      use defer() which requires F: Send",
                 )
-            } else if path.ends_with("::defer_destroy") && path.contains("crossbeam") {
+            } else if path.is("crossbeam_epoch::Guard::defer_destroy") {
                 (
                     "Guard::defer_destroy",
                     "schedules the object at `ptr` for drop once the current epoch ends; \
@@ -135,8 +135,7 @@ impl Checker for CrossbeamEpoch {
                      same pointer, the drop runs twice (double-free, UB); \
                      verify no other Shared or Owned references exist for this pointer",
                 )
-            } else if path == "crossbeam_epoch::unprotected"
-                || (path.ends_with("::unprotected") && path.contains("crossbeam"))
+            } else if path.is("crossbeam_epoch::unprotected")
             {
                 (
                     "crossbeam_epoch::unprotected",
@@ -154,7 +153,7 @@ impl Checker for CrossbeamEpoch {
             // guards in scope are still Active — EpochGuard handles the violation case.
             // Keep firing for non-deref operations (Shared::into_owned, unprotected, etc.)
             // and for deref when flow has no guard information (inter-procedural).
-            if is_shared_deref(&path) || path.ends_with("::defer_destroy") {
+            if is_shared_deref(&path) || path.is("crossbeam_epoch::Guard::defer_destroy") {
                 if let Some(state) = flow.state_before_terminator(tcx, body, bb) {
                     if !state.has_hazard_protocol() && !state.typestate.is_empty() {
                         // Flow sees active guards and none are in hazard state — safe.

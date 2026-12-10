@@ -36,12 +36,14 @@ impl Checker for AtomicFromPtr {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("::from_ptr") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.name_is("from_ptr") {
                 continue;
             }
-            let is_std_atomic = path.contains("sync::atomic");
-            let is_portable = path.contains("portable_atomic");
+            // `Atomic<T>` (behind the `AtomicU32`-style aliases) and the
+            // portable-atomic crate's `Atomic*` types.
+            let is_std_atomic = path.owner_is("std::sync::atomic::Atomic");
+            let is_portable = path.crate_is("portable_atomic");
             if !is_std_atomic && !is_portable {
                 continue;
             }

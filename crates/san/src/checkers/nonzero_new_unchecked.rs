@@ -41,16 +41,22 @@ impl Checker for NonZeroNewUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let (fn_name, msg) = if path.ends_with("::new_unchecked") {
+            let path = crate::items::item(tcx, def_id);
+            // `new_unchecked` is matched by exact name on purpose: the rule
+            // covers every type's invariant-bypassing constructor (NonZero,
+            // NonNull, NotNan, Pin, bitvec indices, ..). Only an `unsafe fn` of
+            // that name has a precondition, so a safe look-alike is skipped.
+            let (fn_name, msg) = if path.name_is("new_unchecked")
+                && tcx.fn_sig(def_id).skip_binder().safety().is_unsafe()
+            {
                 (
-                    path.rsplit("::").next().unwrap_or("new_unchecked"),
+                    "new_unchecked",
                     "the caller must satisfy the type's invariant; bypassing the checked \
                      constructor may produce an invalid value — immediate UB if the invariant \
                      is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); \
                      use the checked constructor (returns Option/Result) instead",
                 )
-            } else if path.ends_with("::from_mut_unchecked") {
+            } else if path.is("std::num::NonZero::from_mut_unchecked") {
                 (
                     "NonZero::from_mut_unchecked",
                     "caller must ensure the value is never set to zero through the returned \
@@ -58,7 +64,7 @@ impl Checker for NonZeroNewUnchecked {
                      and all subsequent uses that rely on the niche (e.g. Option<NonZero<T>>) \
                      are UB; use `NonZero::from_mut` for the checked version (nightly)",
                 )
-            } else if path.ends_with("::unchecked_add") {
+            } else if path.is_method("std::num::NonZero", &["unchecked_add"]) {
                 (
                     "NonZero::unchecked_add",
                     "self + rhs must not overflow T and must not produce zero; overflow or a \
@@ -66,16 +72,16 @@ impl Checker for NonZeroNewUnchecked {
                      Option<NonZero<T>> niche (UB); use checked_add or saturating_add instead \
                      (nightly `nonzero_ops`)",
                 )
-            } else if path.ends_with("::unchecked_mul") {
+            } else if path.is_method("std::num::NonZero", &["unchecked_mul"]) {
                 (
                     "NonZero::unchecked_mul",
                     "self * rhs must not overflow T; overflow that wraps to zero breaks the \
                      NonZero invariant and corrupts the Option<NonZero<T>> niche (UB); \
                      use checked_mul or saturating_mul instead (nightly `nonzero_ops`)",
                 )
-            } else if path.ends_with("::unchecked_new") {
+            } else if path.name_is("unchecked_new") {
                 (
-                    path.rsplit("::").next().unwrap_or("unchecked_new"),
+                    "unchecked_new",
                     "the caller must satisfy the type's invariant (e.g., not NaN for float \
                      wrappers); an invalid value produces immediate UB; use the checked \
                      constructor (returns Option/Result) instead",
@@ -88,9 +94,8 @@ impl Checker for NonZeroNewUnchecked {
             // (e.g. guarded by `if n != 0`, `if n > 0`, `assert!(n != 0)`).
             // Only applies to new_unchecked/from_mut_unchecked — unchecked_add/mul
             // have overflow as an additional condition we cannot prove here.
-            if path.ends_with("::new_unchecked")
-                || path.ends_with("::from_mut_unchecked")
-                || path.ends_with("::unchecked_new")
+            if path.name_in(&["new_unchecked", "unchecked_new"])
+                || path.is("std::num::NonZero::from_mut_unchecked")
             {
                 if let Some(state) = flow.state_before_terminator(tcx, body, bb) {
                     if let Some(arg) = first_arg_local(args) {

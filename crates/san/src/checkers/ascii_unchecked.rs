@@ -44,51 +44,50 @@ impl Checker for AsciiUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("Char::from_u8_unchecked") {
+            let (fn_name, note) = if path.is("std::ascii::Char::from_u8_unchecked") {
                 (
                     "ascii::Char::from_u8_unchecked",
                     "byte must be < 128; values >= 128 are not valid ASCII and produce \
                      an ascii::Char with an invalid bit pattern (UB); use from_u8() instead",
                 )
-            } else if path.ends_with("Char::digit_unchecked") {
+            } else if path.is("std::ascii::Char::digit_unchecked") {
                 (
                     "ascii::Char::digit_unchecked",
                     "argument must be in 0..=9; any other value produces an invalid \
                      ascii::Char (UB); use Char::from_u8 or explicit matching instead",
                 )
-            } else if path.ends_with("::as_ascii_unchecked") && path.contains("str") {
+            } else if path.is("<str>::as_ascii_unchecked") {
                 (
                     "str::as_ascii_unchecked",
                     "every byte in the string must be valid ASCII (< 128); a single \
                      non-ASCII byte is UB; use str::as_ascii() which returns Option",
                 )
-            } else if path.ends_with("::as_ascii_unchecked") && path.contains("char") {
+            } else if path.is("<char>::as_ascii_unchecked") {
                 (
                     "char::as_ascii_unchecked",
                     "char must have code point < 128 (ASCII); non-ASCII chars have no \
                      ascii::Char representation — this call is UB for them; \
                      use char::as_ascii() which returns Option",
                 )
-            } else if path.ends_with("::as_ascii_unchecked")
-                && (path.contains("slice") || path.contains("array"))
+            } else if path.is_method_of_any(&["<[T]>", "<[T; N]>"], "as_ascii_unchecked")
             {
                 (
                     "[u8]::as_ascii_unchecked / [u8; N]::as_ascii_unchecked",
                     "every byte in the slice or array must be valid ASCII (< 128); \
                      a single byte >= 128 is UB; use as_ascii() which returns Option",
                 )
-            } else if path.ends_with("::as_ascii_unchecked") && path.contains("num") {
+            } else if path.is("<u8>::as_ascii_unchecked") {
                 (
                     "u8::as_ascii_unchecked",
                     "byte must be < 128 (valid ASCII); a byte >= 128 has no ascii::Char \
                      representation — this call is UB for non-ASCII bytes; \
                      use u8::as_ascii() which returns Option",
                 )
-            } else if path.ends_with("::as_ascii_unchecked") {
+            } else if path.crate_is("std") && path.name_is("as_ascii_unchecked") {
                 (
-                    path.rsplit("::").next().unwrap_or("as_ascii_unchecked"),
+                    "as_ascii_unchecked",
                     "caller must guarantee every byte/code-point is valid ASCII (< 128); \
                      non-ASCII input produces an invalid ascii::Char bit pattern (UB); \
                      use the checked variant which returns Option",

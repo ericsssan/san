@@ -38,30 +38,19 @@ impl Checker for StrFromUtf8Unchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let fn_name = if path.ends_with("str::from_utf8_unchecked_mut")
-                || (path.ends_with("from_utf8_unchecked_mut") && path.contains("str"))
+            let path = crate::items::item(tcx, def_id);
+            let fn_name = if path.is_any(&["std::str::from_utf8_unchecked_mut", "<str>::from_utf8_unchecked_mut"])
             {
                 "str::from_utf8_unchecked_mut"
-            } else if path.ends_with("str::from_utf8_unchecked")
-                || (path.ends_with("from_utf8_unchecked") && path.contains("str")
-                    && !path.contains("String"))
-            {
+            } else if path.is_any(&["std::str::from_utf8_unchecked", "<str>::from_utf8_unchecked"]) {
                 "str::from_utf8_unchecked"
-            } else if path.ends_with("String::from_utf8_unchecked")
-                || (path.ends_with("::from_utf8_unchecked") && path.contains("String"))
-            {
+            } else if path.is("std::string::String::from_utf8_unchecked") {
                 "String::from_utf8_unchecked"
-            } else if path.ends_with("str::from_boxed_utf8_unchecked") {
+            } else if path.is("std::str::from_boxed_utf8_unchecked") {
                 "str::from_boxed_utf8_unchecked"
-            } else if path.ends_with("str::from_raw_parts_mut")
-                || (path.ends_with("from_raw_parts_mut") && path.contains("str::"))
-            {
+            } else if path.is_any(&["std::str::from_raw_parts_mut", "<str>::from_raw_parts_mut"]) {
                 "str::from_raw_parts_mut"
-            } else if path.ends_with("str::from_raw_parts")
-                || (path.ends_with("from_raw_parts") && path.contains("str::")
-                    && !path.contains("slice::"))
-            {
+            } else if path.is_any(&["std::str::from_raw_parts", "<str>::from_raw_parts"]) {
                 "str::from_raw_parts"
             } else {
                 continue;

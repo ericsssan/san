@@ -40,15 +40,14 @@ impl Checker for StringFromRawParts {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let is_from_raw_parts = path.ends_with("String::from_raw_parts")
-                || (path.ends_with("::from_raw_parts") && path.contains("String"))
-                || (path.ends_with("::from_raw_parts_in") && path.contains("String"));
+            let path = crate::items::item(tcx, def_id);
+            let is_from_raw_parts =
+                path.is_method(crate::items::STRING, &["from_raw_parts", "from_raw_parts_in"]);
             if !is_from_raw_parts {
                 continue;
             }
 
-            let fn_name = if path.ends_with("::from_raw_parts_in") {
+            let fn_name = if path.name_is("from_raw_parts_in") {
                 "String::from_raw_parts_in"
             } else {
                 "String::from_raw_parts"

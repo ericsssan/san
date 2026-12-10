@@ -12,6 +12,7 @@ use rustc_middle::ty::TyCtxt;
 
 pub mod analysis;
 pub mod checkers;
+pub mod items;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -193,6 +194,19 @@ static CHECKERS: &[&(dyn Checker + Sync)] = &[
 
 pub fn debug_print_all_paths(tcx: TyCtxt<'_>) {
     use rustc_middle::mir::TerminatorKind;
+    // `SAN_DEBUG_PATHS=std::sync::Arc::from_raw,<*mut T>::add` resolves the
+    // listed `items` patterns instead of listing callees.
+    if let Ok(list) = std::env::var("SAN_DEBUG_PATHS") {
+        if list.contains("::") {
+            for pat in list.split(',') {
+                let pat = pat.trim().trim_start_matches('?');
+                let found = items::resolve(tcx, &format!("?{pat}"));
+                let descs: Vec<_> = found.iter().map(|&d| tcx.def_path_str(d)).collect();
+                eprintln!("RESOLVE: {pat} => {descs:?}");
+            }
+            return;
+        }
+    }
     for &local_def_id in tcx.mir_keys(()).iter() {
         let def_id = local_def_id.to_def_id();
         match tcx.def_kind(def_id) {
@@ -205,7 +219,8 @@ pub fn debug_print_all_paths(tcx: TyCtxt<'_>) {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((callee_def_id, _)) = func.const_fn_def() else { continue };
             let path = tcx.def_path_str(callee_def_id);
-            eprintln!("CALL: {path}");
+            let desc = items::describe(tcx, callee_def_id);
+            eprintln!("CALL: {path}  =>  {desc}");
         }
     }
 }
@@ -217,48 +232,43 @@ pub fn debug_print_all_paths(tcx: TyCtxt<'_>) {
 ///     `NonNull` wrap/unwrap/cast, `slice::from_raw_parts*`.
 /// Used to seed a cross-crate alias-of-param effect that the bounded summary
 /// computation cannot derive, and to handle the fallback path (no summary available).
-pub fn is_owned_buffer_accessor(path: &str) -> bool {
-    let buffer_accessor = (path.ends_with("::as_mut_ptr") || path.ends_with("::as_ptr"))
-        && (path.contains("vec::Vec") || path.contains("[T]") || path.contains("string::String"));
-    // `ends_with` suffices for most methods, but `::cast` may appear as
-    // `::cast::<U>` when the generic argument is explicit in the MIR path.
-    // Use `contains("::cast")` so both forms match.
-    let nonnull_transform = path.contains("NonNull")
-        && (path.ends_with("::as_ptr")
-            || path.ends_with("::new_unchecked")
-            || path.ends_with("::new")
-            || path.contains("::cast")
-            || path.ends_with("::as_mut")
-            || path.ends_with("::as_ref"));
-    let raw_ptr_transform = (path.contains("const_ptr") || path.contains("mut_ptr"))
-        && (path.ends_with("::offset")
-            || path.ends_with("::add")
-            || path.ends_with("::sub")
-            || path.ends_with("::byte_offset")
-            || path.ends_with("::byte_add")
-            || path.ends_with("::byte_sub")
-            || path.ends_with("::wrapping_offset")
-            || path.ends_with("::wrapping_add")
-            || path.ends_with("::wrapping_sub")
-            || path.ends_with("::wrapping_byte_offset")
-            || path.ends_with("::wrapping_byte_add")
-            || path.ends_with("::wrapping_byte_sub")
-            || path.contains("::cast"));
-    let slice_build = path.ends_with("slice::from_raw_parts")
-        || path.ends_with("slice::from_raw_parts_mut");
+pub fn is_owned_buffer_accessor(item: &items::Item<'_>) -> bool {
+    use analysis::transfer::PTR_CASTS;
+    use items::{NON_NULL, SLICE, STRING, VEC};
+    let buffer_accessor =
+        item.name_in(&["as_mut_ptr", "as_ptr"]) && item.owner_in(&[VEC, SLICE, STRING]);
+    let nonnull_transform = item.owner_is(NON_NULL)
+        && (item.name_in(&["as_ptr", "new_unchecked", "new", "as_mut", "as_ref"])
+            || item.name_in(PTR_CASTS));
+    let raw_ptr_transform = item.on_raw_ptr()
+        && (item.name_in(&[
+            "offset",
+            "add",
+            "sub",
+            "byte_offset",
+            "byte_add",
+            "byte_sub",
+            "wrapping_offset",
+            "wrapping_add",
+            "wrapping_sub",
+            "wrapping_byte_offset",
+            "wrapping_byte_add",
+            "wrapping_byte_sub",
+        ]) || item.name_in(PTR_CASTS));
+    let slice_build =
+        item.is_any(&["std::slice::from_raw_parts", "std::slice::from_raw_parts_mut"]);
     // ptr::from_raw_parts / from_raw_parts_mut: assemble a fat (wide) pointer from a
     // thin data pointer + metadata. The data pointer's allocation identity is preserved
     // in the fat pointer — propagating points_to lets freed_kind fire on trait-object or
     // slice pointers built from stale thin pointers.
-    // ptr::with_metadata_of(ptr, meta): copies ptr's address + meta's metadata; identity
+    // ptr.with_metadata_of(meta): copies ptr's address + meta's metadata; identity
     // tracks ptr (arg0), not meta.
-    let fat_ptr_build = path.ends_with("ptr::from_raw_parts")
-        || path.ends_with("ptr::from_raw_parts_mut")
-        || path.ends_with("ptr::with_metadata_of");
+    let fat_ptr_build = item.is_any(&["std::ptr::from_raw_parts", "std::ptr::from_raw_parts_mut"])
+        || (item.name_is("with_metadata_of") && item.on_raw_ptr());
     // RawWaker::new(data, vtable) wraps a raw data pointer into an opaque struct;
     // propagating the data pointer's points_to through to the RawWaker enables
     // freed_kind detection when the waker is constructed from a freed pointer.
-    let raw_waker = path.ends_with("RawWaker::new");
+    let raw_waker = item.is("std::task::RawWaker::new");
     buffer_accessor || nonnull_transform || raw_ptr_transform || slice_build || fat_ptr_build || raw_waker
 }
 
@@ -354,7 +364,7 @@ pub fn run_checks(tcx: TyCtxt<'_>) -> Vec<Finding> {
             if !def_id.is_local() {
                 s.param_effects.clear();
                 s.returns_raw_owned = false;
-                let path = tcx.def_path_str(def_id);
+                let path = items::item(tcx, def_id);
                 // Curated knowledge for std's owned-buffer accessors, whose real
                 // provenance chain (Vec -> RawVec -> Unique -> NonNull) is deeper
                 // than the summary depth cap: they return a pointer into `self`'s
@@ -368,15 +378,12 @@ pub fn run_checks(tcx: TyCtxt<'_>) -> Vec<Finding> {
                 // summaries in unexpected ways — they keep wrapper functions' Reconstituted
                 // effects alive across chaotic-iteration rounds, causing false owner-aliased-
                 // free positives in correct code (e.g. bytes::rebuild_vec).
-                let is_ptr_cast = path.contains("::cast")
-                    && (path.contains("const_ptr")
-                        || path.contains("mut_ptr")
-                        || path.contains("NonNull"));
+                let is_ptr_cast =
+                    path.name_in(analysis::transfer::PTR_CASTS) && path.on_ptr_like();
                 // NonNull::new_unchecked / NonNull::new wrap a raw pointer in a NonNull;
                 // raw-ownership tracking must survive so returning the NonNull or a struct
                 // containing it is not falsely flagged as a memory leak.
-                let is_nonnull_wrap = path.contains("NonNull")
-                    && (path.ends_with("::new_unchecked") || path.ends_with("::new"));
+                let is_nonnull_wrap = path.is_method(items::NON_NULL, &["new_unchecked", "new"]);
                 if !is_ptr_cast && !is_nonnull_wrap {
                     s.returns_ptr_of_param = None;
                 }

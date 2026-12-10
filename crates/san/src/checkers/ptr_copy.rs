@@ -95,32 +95,32 @@ impl Checker for PtrCopy {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let is_mut_ptr = path.contains("mut_ptr");
-            let is_const_ptr = path.contains("const_ptr");
-            let is_nonnull = path.contains("NonNull");
+            let is_mut_ptr = path.owner_is(crate::items::RAW_MUT);
+            let is_const_ptr = path.owner_is(crate::items::RAW_CONST);
+            let is_nonnull = path.owner_is(crate::items::NON_NULL);
             let is_raw_ptr = is_nonnull || is_mut_ptr || is_const_ptr;
 
-            let is_nonoverlapping = path.ends_with("ptr::copy_nonoverlapping")
-                || path.ends_with("intrinsics::copy_nonoverlapping")
-                || (path.ends_with("::copy_to_nonoverlapping") && is_raw_ptr)
-                || (path.ends_with("::copy_from_nonoverlapping") && is_raw_ptr);
+            let is_nonoverlapping = path.is("std::ptr::copy_nonoverlapping")
+                || path.is("std::intrinsics::copy_nonoverlapping")
+                || (path.name_is("copy_to_nonoverlapping") && is_raw_ptr)
+                || (path.name_is("copy_from_nonoverlapping") && is_raw_ptr);
             let is_copy = is_nonoverlapping
-                || path.ends_with("ptr::copy")
-                || (path.contains("intrinsics") && path.ends_with("::copy"))
-                || (path.ends_with("::copy_to") && is_raw_ptr)
-                || (path.ends_with("::copy_from") && is_raw_ptr);
+                || path.is("std::ptr::copy")
+                || path.is("std::intrinsics::copy")
+                || (path.name_is("copy_to") && is_raw_ptr)
+                || (path.name_is("copy_from") && is_raw_ptr);
             if !is_copy {
                 continue;
             }
 
             let fn_name = if is_nonnull {
                 match () {
-                    _ if path.ends_with("::copy_to_nonoverlapping") => "NonNull::copy_to_nonoverlapping",
-                    _ if path.ends_with("::copy_from_nonoverlapping") => "NonNull::copy_from_nonoverlapping",
-                    _ if path.ends_with("::copy_to") => "NonNull::copy_to",
-                    _ if path.ends_with("::copy_from") => "NonNull::copy_from",
+                    _ if path.name_is("copy_to_nonoverlapping") => "NonNull::copy_to_nonoverlapping",
+                    _ if path.name_is("copy_from_nonoverlapping") => "NonNull::copy_from_nonoverlapping",
+                    _ if path.name_is("copy_to") => "NonNull::copy_to",
+                    _ if path.name_is("copy_from") => "NonNull::copy_from",
                     _ if is_nonoverlapping => "ptr::copy_nonoverlapping",
                     _ => "ptr::copy",
                 }

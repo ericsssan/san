@@ -35,8 +35,8 @@ impl Checker for ParkingLotCorePark {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.contains("parking_lot_core") || !path.ends_with("::park") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("parking_lot_core::park") {
                 continue;
             }
 

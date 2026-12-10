@@ -35,9 +35,7 @@ impl Checker for TypedArenaUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-
-            if !path.contains("typed_arena") || !path.ends_with("::alloc_uninitialized") {
+            if !crate::items::item(tcx, def_id).is("typed_arena::Arena::alloc_uninitialized") {
                 continue;
             }
 

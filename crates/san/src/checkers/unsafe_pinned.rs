@@ -58,38 +58,38 @@ impl Checker for UnsafePinned {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.contains("UnsafePinned") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.owner_is("std::pin::UnsafePinned") {
                 continue;
             }
 
-            let (fn_name, note) = if path.ends_with("::get_mut_unchecked") {
+            let (fn_name, note) = if path.name_is("get_mut_unchecked") {
                 (
                     "UnsafePinned::get_mut_unchecked",
                     "writing through the returned *mut T while any other live alias to this \
                      memory exists (including *const T from get()) is UB; prefer \
                      get_mut_pinned which requires Pin for self-referential types",
                 )
-            } else if path.ends_with("::get_mut_pinned") {
+            } else if path.name_is("get_mut_pinned") {
                 (
                     "UnsafePinned::get_mut_pinned",
                     "the Pin guarantee must hold for the entire lifetime of the returned \
                      *mut T; the value must not be moved or invalidated while the pointer \
                      is live",
                 )
-            } else if path.ends_with("::raw_get_mut") {
+            } else if path.name_is("raw_get_mut") {
                 (
                     "UnsafePinned::raw_get_mut",
                     "the raw pointer must be non-null, valid, and aligned; writing through \
                      the result while any other alias is active is UB",
                 )
-            } else if path.ends_with("::raw_get") {
+            } else if path.name_is("raw_get") {
                 (
                     "UnsafePinned::raw_get",
                     "the raw pointer must be non-null, valid, and aligned; writing through \
                      the result while any &T or *const T alias is live is UB",
                 )
-            } else if path.ends_with("::get") {
+            } else if path.name_is("get") {
                 (
                     "UnsafePinned::get",
                     "writing through the returned *mut T while any shared reference or \

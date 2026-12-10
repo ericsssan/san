@@ -37,16 +37,16 @@ impl Checker for StepUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("forward_unchecked") {
+            let (fn_name, note) = if path.is("std::iter::Step::forward_unchecked") {
                 (
                     "Step::forward_unchecked",
                     "start + count must not overflow the type's range; overflow is immediate UB \
                      and may cause out-of-bounds range iteration; use Step::forward_checked \
                      (returns Option) or verify the count before calling",
                 )
-            } else if path.ends_with("backward_unchecked") {
+            } else if path.is("std::iter::Step::backward_unchecked") {
                 (
                     "Step::backward_unchecked",
                     "start - count must not underflow the type's minimum value; underflow is \

@@ -36,9 +36,9 @@ impl Checker for RefCellUnsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.contains("RefCell") || !path.ends_with("try_borrow_unguarded") {
+            if !path.is("std::cell::RefCell::try_borrow_unguarded") {
                 continue;
             }
 

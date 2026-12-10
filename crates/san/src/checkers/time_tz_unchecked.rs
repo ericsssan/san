@@ -34,8 +34,7 @@ impl Checker for TimeTzUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("::refresh_tz_unchecked") {
+            if !crate::items::item(tcx, def_id).is("time::util::refresh_tz_unchecked") {
                 continue;
             }
 

@@ -35,8 +35,8 @@ impl Checker for CloneToUninitCall {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("::clone_to_uninit") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("std::clone::CloneToUninit::clone_to_uninit") {
                 continue;
             }
 

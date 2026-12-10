@@ -38,16 +38,12 @@ impl Checker for CStringAsPtr {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("CString::as_ptr") {
-                (
-                    "CString::as_ptr",
-                    "pointer is only valid while the CString is alive; if called on a \
-                     temporary (`CString::new(...).unwrap().as_ptr()`), the CString is \
-                     dropped at the semicolon and the pointer is immediately dangling",
-                )
-            } else if path.ends_with("CString::from_vec_unchecked") {
+            // `CString` has no inherent `as_ptr`: `c.as_ptr()` resolves through
+            // `Deref` to `CStr::as_ptr`, so there is no CString item to match
+            // (the old `ends_with("CString::as_ptr")` arm never fired).
+            let (fn_name, note) = if path.is("std::ffi::CString::from_vec_unchecked") {
                 (
                     "CString::from_vec_unchecked",
                     "bytes must not contain interior nul bytes; if they do, C functions \
@@ -55,7 +51,7 @@ impl Checker for CStringAsPtr {
                      or security-relevant null-byte injection (e.g. in path construction); \
                      use `CString::new` for the checked version",
                 )
-            } else if path.ends_with("CString::from_vec_with_nul_unchecked") {
+            } else if path.is("std::ffi::CString::from_vec_with_nul_unchecked") {
                 (
                     "CString::from_vec_with_nul_unchecked",
                     "bytes must end with exactly one nul byte and contain no interior nuls; \

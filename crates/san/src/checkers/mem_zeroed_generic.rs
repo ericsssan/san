@@ -34,8 +34,8 @@ impl Checker for MemZeroedGeneric {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, args)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("mem::zeroed") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("std::mem::zeroed") {
                 continue;
             }
 
@@ -56,13 +56,12 @@ impl Checker for MemZeroedGeneric {
                         .to_string(),
                 ),
                 ty::Adt(adt_def, _) => {
-                    let adt_path = tcx.def_path_str(adt_def.did());
-                    if adt_path.contains("NonZero") {
+                    if crate::items::def_is(tcx, adt_def.did(), "std::num::NonZero") {
                         Some(format!(
                             "`{ty}` requires a non-zero value by construction; \
                              zeroing it corrupts niche-filling optimizations"
                         ))
-                    } else if adt_path.contains("NonNull") {
+                    } else if crate::items::def_is(tcx, adt_def.did(), crate::items::NON_NULL) {
                         Some(format!(
                             "`{ty}` requires a non-null pointer by construction; \
                              zeroing it creates a null NonNull which corrupts \

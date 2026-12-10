@@ -35,8 +35,7 @@ impl Checker for TrustedStepImpl {
                 continue;
             }
             let Some(trait_def_id) = trait_impl.trait_ref.trait_def_id() else { continue };
-            let trait_path = tcx.def_path_str(trait_def_id);
-            if !trait_path.contains("TrustedStep") {
+            if !crate::items::def_is(tcx, trait_def_id, "std::iter::TrustedStep") {
                 continue;
             }
 

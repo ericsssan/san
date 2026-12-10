@@ -34,9 +34,9 @@ impl Checker for ZerocopyUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::deref_mut_unchecked") {
+            let (fn_name, note) = if path.is("zerocopy::Unalign::deref_mut_unchecked") {
                 (
                     "Unalign::deref_mut_unchecked",
                     "creates &mut T without checking alignment; if the address is not aligned \

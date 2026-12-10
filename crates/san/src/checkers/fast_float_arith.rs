@@ -41,30 +41,30 @@ impl Checker for FastFloatArith {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("fadd_fast") {
+            let (fn_name, note) = if path.is("std::intrinsics::fadd_fast") {
                 (
                     "fadd_fast",
                     "both operands must be finite and non-NaN; uses LLVM `fast` flags \
                      (nnan + ninf + nsz), allowing the optimizer to assume finite results; \
                      NaN or Inf inputs are UB (nightly `core_intrinsics`)",
                 )
-            } else if path.ends_with("fsub_fast") {
+            } else if path.is("std::intrinsics::fsub_fast") {
                 (
                     "fsub_fast",
                     "both operands must be finite and non-NaN; the optimizer may assume \
                      the result is never ±Inf or NaN; UB if either operand violates this \
                      (nightly `core_intrinsics`)",
                 )
-            } else if path.ends_with("fmul_fast") {
+            } else if path.is("std::intrinsics::fmul_fast") {
                 (
                     "fmul_fast",
                     "both operands must be finite and non-NaN; multiplicative overflow to ±Inf \
                      is UB because the optimizer assumes finite results \
                      (nightly `core_intrinsics`)",
                 )
-            } else if path.ends_with("fdiv_fast") {
+            } else if path.is("std::intrinsics::fdiv_fast") {
                 (
                     "fdiv_fast",
                     "both operands must be finite and non-NaN, divisor must be non-zero; \
@@ -72,7 +72,7 @@ impl Checker for FastFloatArith {
                      the optimizer may miscompile surrounding code on this assumption \
                      (nightly `core_intrinsics`)",
                 )
-            } else if path.ends_with("frem_fast") {
+            } else if path.is("std::intrinsics::frem_fast") {
                 (
                     "frem_fast",
                     "both operands must be finite and non-NaN, divisor must be non-zero; \

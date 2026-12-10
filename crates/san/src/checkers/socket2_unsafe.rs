@@ -41,20 +41,16 @@ impl Checker for Socket2Unsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            if !path.starts_with("socket2::") {
-                continue;
-            }
-
-            let (fn_name, note) = if path == "socket2::SockAddr::try_init" {
+            let (fn_name, note) = if path.is("socket2::SockAddr::try_init") {
                 (
                     "SockAddr::try_init",
                     "init closure must fully set ss_family, the appropriate address fields, \
                      and *len to the exact family struct size; partial initialization or wrong \
                      length causes connect/bind to misread address data or read beyond the buffer",
                 )
-            } else if path == "socket2::SockAddr::set_length" {
+            } else if path.is("socket2::SockAddr::set_length") {
                 (
                     "SockAddr::set_length",
                     "overwrites the stored address length without validating it matches the \

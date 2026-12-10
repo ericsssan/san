@@ -40,23 +40,28 @@ impl Checker for PushUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
+            // Fixed-capacity collection crates that provide these methods.
+            let collection_fn = |name: &str| {
+                path.name_is(name)
+                    && path.crate_in(&["arrayvec", "heapless", "smallvec", "tinyvec", "staticvec"])
+            };
 
-            let (fn_name, note) = if path.ends_with("::push_unchecked") {
+            let (fn_name, note) = if collection_fn("push_unchecked") {
                 (
                     "push_unchecked",
                     "collection must have remaining capacity (len < capacity) before this call; \
                      writing to a full collection is an out-of-bounds write (immediate UB); \
                      use the checked push() which panics or returns an error on overflow",
                 )
-            } else if path.ends_with("::try_push_unchecked") {
+            } else if collection_fn("try_push_unchecked") {
                 (
                     "try_push_unchecked",
                     "collection must have remaining capacity before this call; \
                      the _unchecked variant skips the capacity assertion entirely — \
                      out-of-bounds write if the collection is already at capacity (UB)",
                 )
-            } else if path.ends_with("::pop_unchecked") {
+            } else if collection_fn("pop_unchecked") {
                 (
                     "pop_unchecked",
                     "collection must be non-empty before this call; popping from an empty \

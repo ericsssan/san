@@ -44,79 +44,83 @@ impl Checker for LockApiUnsafe {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
+            // lock_api (parking_lot's types) and spin define these methods.
+            let lock_fn = |name: &str| path.name_is(name) && path.crate_in(&["lock_api", "spin"]);
 
 
-            let (fn_name, note) = if path.ends_with("::force_unlock_write_fair") {
+            let (fn_name, note) = if lock_fn("force_unlock_write_fair") {
                 (
                     "RwLock::force_unlock_write_fair",
                     "must only be called when an exclusive write lock is held by this thread \
                      (e.g., after mem::forget of a write guard); calling on an unlocked or \
                      read-locked RwLock opens a concurrent write+read race window → data race UB",
                 )
-            } else if path.ends_with("::force_unlock_write") {
+            } else if lock_fn("force_unlock_write") {
                 (
                     "RwLock::force_unlock_write",
                     "must only be called when an exclusive write lock is held by this thread \
                      (e.g., after mem::forget of a write guard); calling on an unlocked or \
                      read-locked RwLock allows concurrent writers → data race UB",
                 )
-            } else if path.ends_with("::force_unlock_read_fair") {
+            } else if lock_fn("force_unlock_read_fair") {
                 (
                     "RwLock::force_unlock_read_fair",
                     "must only be called when a shared read lock is held by this thread; \
                      underflowing the read-lock count corrupts the RwLock state → UB",
                 )
-            } else if path.ends_with("::force_unlock_read") {
+            } else if lock_fn("force_unlock_read") {
                 (
                     "RwLock::force_unlock_read",
                     "must only be called when a shared read lock is held by this thread; \
                      underflowing the read-lock count corrupts the RwLock state → UB",
                 )
-            } else if path.ends_with("::force_unlock_fair") {
+            } else if lock_fn("force_unlock_fair") {
                 (
                     "Mutex::force_unlock_fair",
                     "must only be called when the mutex is locked by this thread (e.g., after \
                      mem::forget of a MutexGuard); calling on an unlocked mutex corrupts \
                      internal atomic state → spurious wakeups, deadlock, or UB",
                 )
-            } else if path.ends_with("::force_unlock") {
+            } else if lock_fn("force_unlock") {
                 (
                     "Mutex::force_unlock",
                     "must only be called when the mutex is locked by this thread (e.g., after \
                      mem::forget of a MutexGuard); calling on an unlocked mutex corrupts \
                      internal atomic state → spurious wakeups, deadlock, or UB",
                 )
-            } else if path.ends_with("::make_write_guard_unchecked") {
+            } else if lock_fn("make_write_guard_unchecked") {
                 (
                     "RwLock::make_write_guard_unchecked",
                     "creates an exclusive write guard without acquiring the lock; the caller must \
                      guarantee an exclusive lock is already held — if not, two write guards alias \
                      the same T → immediate data race UB",
                 )
-            } else if path.ends_with("::make_read_guard_unchecked") {
+            } else if lock_fn("make_read_guard_unchecked") {
                 (
                     "RwLock::make_read_guard_unchecked",
                     "creates a read guard without acquiring the lock; the caller must guarantee \
                      a read lock is already held — if a write lock is concurrently held, \
                      the resulting &T aliases the writer's &mut T → data race UB",
                 )
-            } else if path.ends_with("::make_guard_unchecked")
-                && (path.contains("Mutex") || path.contains("ReentrantMutex"))
+            } else if path.is_method_of_any(
+                &["lock_api::Mutex", "lock_api::ReentrantMutex"],
+                "make_guard_unchecked",
+            )
             {
                 (
                     "Mutex::make_guard_unchecked",
                     "creates a mutex guard without acquiring the lock; if no lock is held, \
                      two guards for the same T exist simultaneously → aliased &mut T (UB)",
                 )
-            } else if path.ends_with("::force_read_decrement") {
+            } else if lock_fn("force_read_decrement") {
                 (
                     "RwLock::force_read_decrement",
                     "decrements the reader count without a read guard; underflowing the count \
                      or releasing a count that a writer is waiting on can unblock a writer while \
                      readers are still active — data race (UB)",
                 )
-            } else if path.ends_with("::force_write_unlock") {
+            } else if lock_fn("force_write_unlock") {
                 (
                     "RwLock::force_write_unlock",
                     "releases the write lock without a write guard; any live &mut T derived from \

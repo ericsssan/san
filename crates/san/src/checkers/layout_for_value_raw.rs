@@ -33,13 +33,13 @@ impl Checker for LayoutForValueRaw {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let fn_name = if path.ends_with("Layout::for_value_raw") {
+            let fn_name = if path.is("std::alloc::Layout::for_value_raw") {
                 "Layout::for_value_raw"
-            } else if path.ends_with("mem::size_of_val_raw") {
+            } else if path.is("std::mem::size_of_val_raw") {
                 "mem::size_of_val_raw"
-            } else if path.ends_with("mem::align_of_val_raw") {
+            } else if path.is("std::mem::align_of_val_raw") {
                 "mem::align_of_val_raw"
             } else {
                 continue;

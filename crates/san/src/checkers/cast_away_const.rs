@@ -75,14 +75,17 @@ impl Checker for CastAwayConst {
             let Some((callee_def_id, _)) = func.const_fn_def() else { continue };
 
             let path = tcx.def_path_str(callee_def_id);
+            let callee = crate::items::item(tcx, callee_def_id);
             // Detect both method-style writes (`p.write(val)` → first arg = self/dst)
             // and the free function (`ptr::write(dst, val)` → first arg = dst).
-            let is_write_through_first = crate::analysis::transfer::is_ptr_write_to_first_arg(&path)
-                || path.ends_with("ptr::write")
-                || path.ends_with("ptr::write_unaligned")
-                || path.ends_with("ptr::write_bytes")
-                || path.ends_with("ptr::copy_nonoverlapping")
-                || path.ends_with("ptr::copy");
+            let is_write_through_first = crate::analysis::transfer::is_ptr_write_to_first_arg(&callee)
+                || callee.is_any(&[
+                    "std::ptr::write",
+                    "std::ptr::write_unaligned",
+                    "std::ptr::write_bytes",
+                    "std::ptr::copy_nonoverlapping",
+                    "std::ptr::copy",
+                ]);
             if !is_write_through_first { continue; }
 
             let Some(ptr_arg) = args.first() else { continue };

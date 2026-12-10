@@ -40,40 +40,40 @@ impl Checker for ArchIntrinsic {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            // Match any call into std::arch:: or core::arch:: namespaces.
-            if !path.contains("arch::x86")
-                && !path.contains("arch::aarch64")
-                && !path.contains("arch::arm")
-                && !path.contains("arch::wasm")
-                && !path.contains("arch::riscv")
-                && !path.contains("arch::mips")
-                && !path.contains("arch::powerpc")
-                && !path.contains("arch::loongarch")
-            {
+            // Match any intrinsic defined in core's `core_arch` module tree
+            // (exposed as std::arch::<arch> / core::arch::<arch>).
+            if !path.crate_is("std") {
                 continue;
             }
-
-            // Extract the intrinsic name (last path segment).
-            let fn_name = path.rsplit("::").next().unwrap_or(&path);
-            let arch = if path.contains("x86_64") || path.contains("x86") {
+            let segs = path.def_path_segments();
+            if segs.first().map(String::as_str) != Some("core_arch") {
+                continue;
+            }
+            let Some(arch_mod) = segs.get(1).map(String::as_str) else { continue };
+            let arch = if arch_mod.starts_with("x86") {
                 "x86/x86_64"
-            } else if path.contains("aarch64") {
+            } else if arch_mod == "aarch64" || arch_mod == "arm_shared" {
                 "AArch64"
-            } else if path.contains("arm") {
+            } else if arch_mod == "arm" {
                 "ARM"
-            } else if path.contains("wasm") {
+            } else if arch_mod.starts_with("wasm") {
                 "Wasm"
-            } else if path.contains("riscv") {
+            } else if arch_mod.starts_with("riscv") {
                 "RISC-V"
-            } else if path.contains("powerpc") {
+            } else if arch_mod.starts_with("powerpc") {
                 "PowerPC"
-            } else if path.contains("loongarch") {
+            } else if arch_mod.starts_with("loongarch") {
                 "LoongArch"
-            } else {
+            } else if arch_mod.starts_with("mips") {
                 "MIPS"
+            } else {
+                continue;
             };
+
+            // The intrinsic name (last path segment).
+            let fn_name = path.name().map(|n| n.to_string()).unwrap_or_default();
 
             findings.push(Finding {
                 rule_id: "arch_intrinsic",

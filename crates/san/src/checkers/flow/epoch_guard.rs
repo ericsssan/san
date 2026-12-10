@@ -39,7 +39,7 @@ impl Checker for EpochGuard {
             let terminator = &block_data.terminator;
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
             if !is_shared_deref(&path) && !is_defer_destroy(&path) {
                 continue;
@@ -65,14 +65,14 @@ impl Checker for EpochGuard {
     }
 }
 
-fn is_defer_destroy(path: &str) -> bool {
-    path.ends_with("::defer_destroy") && path.contains("Guard")
+fn is_defer_destroy(item: &crate::items::Item<'_>) -> bool {
+    item.is("crossbeam_epoch::Guard::defer_destroy")
 }
 
-fn op_name(path: &str) -> &str {
-    if path.ends_with("::deref_mut") {
+fn op_name(item: &crate::items::Item<'_>) -> &'static str {
+    if item.name_is("deref_mut") {
         "Shared::deref_mut"
-    } else if path.ends_with("::defer_destroy") {
+    } else if item.name_is("defer_destroy") {
         "Guard::defer_destroy"
     } else {
         "Shared::deref"

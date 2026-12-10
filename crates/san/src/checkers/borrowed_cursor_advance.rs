@@ -38,18 +38,18 @@ impl Checker for BorrowedCursorAdvance {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.contains("BorrowedCursor") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.owner_is("std::io::BorrowedCursor") {
                 continue;
             }
 
-            let message = if path.ends_with("::advance") {
+            let message = if path.name_is("advance") {
                 "`BorrowedCursor::advance(n)` — the first `n` bytes of the cursor's \
                  unfilled region must be fully initialized before this call; advancing \
                  without writing exposes uninitialized bytes to the caller; \
                  `n` must also be <= self.capacity()"
                     .to_string()
-            } else if path.ends_with("::set_init") {
+            } else if path.name_is("set_init") {
                 "`BorrowedCursor::set_init()` — marks the entire unfilled region as \
                  initialized; every byte must have been written before calling; \
                  if any byte is still uninitialized, readers of the buffer observe \

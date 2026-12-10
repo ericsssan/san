@@ -41,21 +41,16 @@ impl Checker for WakerFromRaw {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("Waker::from_raw")
-                && !path.contains("LocalWaker")
-            {
+            let (fn_name, note) = if path.is("std::task::Waker::from_raw") {
                 (
                     "Waker::from_raw",
                     "vtable fn pointers must be valid and thread-safe (Waker is Send+Sync); \
                      data pointer must outlive all Waker clones; \
                      clone/drop must be correctly paired — missing drop leaks, double-drop is UB",
                 )
-            } else if path.ends_with("Waker::new")
-                && !path.contains("Local")
-                && !path.contains("Raw")
-            {
+            } else if path.is("std::task::Waker::new") {
                 (
                     "Waker::new",
                     "data pointer must be valid for the lifetime of all Waker clones; \
@@ -63,13 +58,13 @@ impl Checker for WakerFromRaw {
                      valid and thread-safe (Waker is Send+Sync); drop must free the data exactly \
                      once — stable since 1.83.0",
                 )
-            } else if path.ends_with("LocalWaker::from_raw") {
+            } else if path.is("std::task::LocalWaker::from_raw") {
                 (
                     "LocalWaker::from_raw",
                     "vtable fn pointers must be valid; data pointer must outlive the LocalWaker \
                      and all clones; clone/drop must be correctly paired",
                 )
-            } else if path.ends_with("LocalWaker::new") {
+            } else if path.is("std::task::LocalWaker::new") {
                 (
                     "LocalWaker::new",
                     "data pointer must be valid for the lifetime of all LocalWaker clones; \

@@ -40,9 +40,9 @@ impl Checker for CStringFromVecUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("CString::from_vec_unchecked") {
+            let (fn_name, note) = if path.is("std::ffi::CString::from_vec_unchecked") {
                 (
                     "CString::from_vec_unchecked",
                     "the byte vector must contain no interior nul bytes (0x00); any embedded \
@@ -50,7 +50,7 @@ impl Checker for CStringFromVecUnchecked {
                      logic errors or path-traversal vulnerabilities; use `CString::new` for \
                      the checked alternative",
                 )
-            } else if path.ends_with("CString::from_vec_with_nul_unchecked") {
+            } else if path.is("std::ffi::CString::from_vec_with_nul_unchecked") {
                 (
                     "CString::from_vec_with_nul_unchecked",
                     "the vector must end with exactly one 0x00 byte and have no interior nuls; \

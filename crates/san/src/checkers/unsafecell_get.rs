@@ -37,16 +37,15 @@ impl Checker for UnsafeCellGet {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let is_cell = path.contains("UnsafeCell") || path.contains("SyncUnsafeCell");
-            if !is_cell {
+            let path = crate::items::item(tcx, def_id);
+            let is_sync = path.owner_is("std::cell::SyncUnsafeCell");
+            if !is_sync && !path.owner_is("std::cell::UnsafeCell") {
                 continue;
             }
 
-            let is_sync = path.contains("SyncUnsafeCell");
             let cell_name = if is_sync { "SyncUnsafeCell" } else { "UnsafeCell" };
 
-            let (fn_name, note): (&str, String) = if path.ends_with("::raw_get") {
+            let (fn_name, note): (&str, String) = if path.name_is("raw_get") {
                 (
                     "raw_get",
                     format!(
@@ -56,7 +55,7 @@ impl Checker for UnsafeCellGet {
                          data races (UB) (nightly: #![feature(sync_unsafe_cell)])",
                     ),
                 )
-            } else if path.ends_with("::get_mut") && is_sync {
+            } else if path.name_is("get_mut") && is_sync {
                 (
                     "get_mut",
                     "returns &mut T from &mut SyncUnsafeCell<T>; the exclusive borrow prevents \
@@ -66,7 +65,7 @@ impl Checker for UnsafeCellGet {
                      (nightly: #![feature(sync_unsafe_cell)])"
                         .to_string(),
                 )
-            } else if path.ends_with("::get") {
+            } else if path.name_is("get") {
                 (
                     "get",
                     format!(

@@ -40,12 +40,13 @@ impl Checker for SliceGetUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
+            let is_pin = path.owner_is("std::pin::Pin");
+            // `[T]` / `str` (and `Pin::get_unchecked_mut`) — not any type's method.
+            let on_slice = path.owner_in(&["<[T]>", "<str>"]);
 
             // Suppress non-Pin get_unchecked* when the index is proven bounded.
-            if (path.ends_with("get_unchecked_mut") || path.ends_with("get_unchecked"))
-                && !path.contains("pin::Pin")
-            {
+            if path.name_in(&["get_unchecked_mut", "get_unchecked"]) && on_slice {
                 if let Some(state) = flow.state_before_terminator(tcx, body, bb) {
                     let recv_local = args.first().and_then(|a| match &a.node {
                         Operand::Move(p) | Operand::Copy(p) => Some(state.deref_base(p.local)),
@@ -95,25 +96,25 @@ impl Checker for SliceGetUnchecked {
                 }
             }
 
-            let message = if path.ends_with("get_unchecked_mut") && path.contains("pin::Pin") {
+            let message = if path.name_is("get_unchecked_mut") && is_pin {
                 "`Pin::get_unchecked_mut` — must not move out of or invalidate the \
                  returned &mut T; moving the value violates pinning (self-referential \
                  structs will corrupt their internal pointers)"
                     .to_string()
-            } else if path.ends_with("get_unchecked_mut") {
+            } else if path.name_is("get_unchecked_mut") && on_slice {
                 "`get_unchecked_mut` — index must be strictly in-bounds (< len); \
                  out-of-bounds access is UB (no panic, silent memory corruption)"
                     .to_string()
-            } else if path.ends_with("get_unchecked") {
+            } else if path.name_is("get_unchecked") && on_slice {
                 "`get_unchecked` — index must be strictly in-bounds (< len); \
                  out-of-bounds access is UB (no panic, silent memory corruption)"
                     .to_string()
-            } else if path.ends_with("::slice_mut_unchecked") {
+            } else if path.is("<str>::slice_mut_unchecked") {
                 "`str::slice_mut_unchecked` (deprecated since 1.29 — use `get_unchecked_mut`) \
                  — begin and end must be on valid UTF-8 boundaries within the string; \
                  out-of-bounds or misaligned offsets are UB"
                     .to_string()
-            } else if path.ends_with("::slice_unchecked") {
+            } else if path.is("<str>::slice_unchecked") {
                 "`str::slice_unchecked` (deprecated since 1.29 — use `get_unchecked`) \
                  — begin and end must be on valid UTF-8 boundaries within the string; \
                  out-of-bounds or misaligned offsets are UB"

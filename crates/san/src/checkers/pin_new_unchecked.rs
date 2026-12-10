@@ -61,32 +61,32 @@ impl Checker for PinNewUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.contains("Pin") {
+            let path = crate::items::item(tcx, def_id);
+            if !path.owner_is("std::pin::Pin") {
                 continue;
             }
 
-            let message = if path.ends_with("::new_unchecked") && path.contains("pin::Pin") {
+            let message = if path.name_is("new_unchecked") {
                 "`Pin::new_unchecked` — pointee must not be moved or invalidated \
                  for the Pin's lifetime; use `std::pin::pin!` for stack pinning \
                  or `Box::pin` for heap pinning instead"
                     .to_string()
-            } else if path.ends_with("::map_unchecked_mut") && path.contains("Pin") {
+            } else if path.name_is("map_unchecked_mut") {
                 "`Pin::map_unchecked_mut` — the closure must only project to a \
                  structurally-pinned field; if the field is not structurally pinned, \
                  using the returned Pin<&mut Field> to move the value violates pinning"
                     .to_string()
-            } else if path.ends_with("::map_unchecked") && path.contains("Pin") {
+            } else if path.name_is("map_unchecked") {
                 "`Pin::map_unchecked` — the closure must only project to a \
                  structurally-pinned field; the returned Pin<&Field> must not outlive \
                  the original pin"
                     .to_string()
-            } else if path.ends_with("::get_unchecked_mut") && path.contains("Pin") {
+            } else if path.name_is("get_unchecked_mut") {
                 "`Pin::get_unchecked_mut` — caller must not move out of the returned \
                  `&mut T` if T does not implement Unpin; moving a previously-pinned \
                  value breaks the pinning guarantee (async futures, self-referential structs)"
                     .to_string()
-            } else if path.ends_with("::into_inner_unchecked") && path.contains("Pin") {
+            } else if path.name_is("into_inner_unchecked") {
                 "`Pin::into_inner_unchecked` — if `Ptr::Target` does not implement Unpin, \
                  the extracted value must remain pinned; moving it after extraction violates \
                  the pinning invariant and may cause UB in code that relied on address stability"

@@ -51,50 +51,50 @@ impl Checker for VolatileIntrinsics {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("volatile_load") {
+            let (fn_name, note) = if path.is("std::intrinsics::volatile_load") {
                 (
                     "volatile_load",
                     "src must be valid for reads and properly aligned; does NOT provide \
                      synchronization — concurrent access from another thread is still a data race; \
                      use atomics for inter-thread communication",
                 )
-            } else if path.ends_with("volatile_store") {
+            } else if path.is("std::intrinsics::volatile_store") {
                 (
                     "volatile_store",
                     "dst must be valid for writes and properly aligned; NOT atomic — do not use \
                      for inter-thread signaling without additional synchronization; \
                      use atomics or a mutex instead",
                 )
-            } else if path.ends_with("volatile_set_memory") {
+            } else if path.is("std::intrinsics::volatile_set_memory") {
                 (
                     "volatile_set_memory",
                     "dst must be valid for count * size_of::<T>() bytes; does NOT reliably \
                      clear sensitive memory — the compiler may elide subsequent non-volatile reads; \
                      for zeroing secrets use write_bytes + black_box or a platform explicit_bzero",
                 )
-            } else if path.ends_with("volatile_copy_nonoverlapping_memory") {
+            } else if path.is("std::intrinsics::volatile_copy_nonoverlapping_memory") {
                 (
                     "volatile_copy_nonoverlapping_memory",
                     "both pointers must be valid for count elements and must NOT overlap; \
                      not atomic — concurrent access to either range is a data race",
                 )
-            } else if path.ends_with("volatile_copy_memory") {
+            } else if path.is("std::intrinsics::volatile_copy_memory") {
                 (
                     "volatile_copy_memory",
                     "both pointers must be valid for count elements (overlap is allowed unlike \
                      the nonoverlapping variant); not atomic — concurrent access to either range \
                      is a data race",
                 )
-            } else if path.ends_with("nontemporal_store") {
+            } else if path.is("std::intrinsics::nontemporal_store") {
                 (
                     "nontemporal_store",
                     "dst must be valid for writes and properly aligned; streaming stores bypass \
                      the CPU cache — other threads may see stale data without an explicit memory \
                      fence (e.g. SFENCE on x86) after the store sequence; NOT atomic",
                 )
-            } else if path.ends_with("unaligned_volatile_load") {
+            } else if path.is("std::intrinsics::unaligned_volatile_load") {
                 (
                     "unaligned_volatile_load",
                     "src must be valid for reads of size_of::<T>() bytes; alignment is NOT \
@@ -102,7 +102,7 @@ impl Checker for VolatileIntrinsics {
                      the value must still be initialized; does NOT provide synchronization — \
                      concurrent writes from another thread are still a data race",
                 )
-            } else if path.ends_with("unaligned_volatile_store") {
+            } else if path.is("std::intrinsics::unaligned_volatile_store") {
                 (
                     "unaligned_volatile_store",
                     "dst must be valid for writes of size_of::<T>() bytes; alignment is NOT \
@@ -115,9 +115,9 @@ impl Checker for VolatileIntrinsics {
 
             // For volatile ops, args[0] is the primary pointer (src or dst).
             // Copy variants also have a second pointer at args[1].
-            let is_copy = path.ends_with("volatile_copy_nonoverlapping_memory")
-                || path.ends_with("volatile_copy_memory");
-            let is_load = path.ends_with("volatile_load") || path.ends_with("unaligned_volatile_load");
+            let is_copy = path.is("std::intrinsics::volatile_copy_nonoverlapping_memory")
+                || path.is("std::intrinsics::volatile_copy_memory");
+            let is_load = path.is("std::intrinsics::volatile_load") || path.is("std::intrinsics::unaligned_volatile_load");
             let access = if is_load { "read" } else { "write" };
 
             if let Some(state) = flow.state_before_terminator(tcx, body, bb) {

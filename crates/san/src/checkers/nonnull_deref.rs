@@ -40,36 +40,34 @@ impl Checker for NonNullDeref {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, extra) = if path.ends_with("NonNull::<T>::as_ref")
-                || path.ends_with("NonNull::as_ref")
+            let (fn_name, extra) = if path.is("std::ptr::NonNull::as_ref")
             {
                 (
                     "NonNull::as_ref",
                     "no mutable reference to the same memory must exist simultaneously",
                 )
-            } else if path.ends_with("NonNull::<T>::as_mut")
-                || path.ends_with("NonNull::as_mut")
+            } else if path.is("std::ptr::NonNull::as_mut")
             {
                 (
                     "NonNull::as_mut",
                     "no other reference (mutable or shared) to the same memory must exist for \
                      the lifetime of the returned &mut T",
                 )
-            } else if path.ends_with("::as_uninit_ref") && path.contains("NonNull") {
+            } else if path.is("std::ptr::NonNull::as_uninit_ref") {
                 (
                     "NonNull::as_uninit_ref",
                     "pointer must be valid and aligned for T even though the value may be uninit; \
                      no mutable reference to the same memory must exist simultaneously",
                 )
-            } else if path.ends_with("::as_uninit_mut") && path.contains("NonNull") {
+            } else if path.is("std::ptr::NonNull::as_uninit_mut") {
                 (
                     "NonNull::as_uninit_mut",
                     "pointer must be valid and aligned for T; no other reference to the same \
                      memory must exist for the lifetime of the returned &mut MaybeUninit<T>",
                 )
-            } else if path.ends_with("::as_uninit_slice") && path.contains("NonNull") {
+            } else if path.is("std::ptr::NonNull::as_uninit_slice") {
                 (
                     "NonNull::as_uninit_slice",
                     "pointer must be valid for len elements and properly aligned for T; \

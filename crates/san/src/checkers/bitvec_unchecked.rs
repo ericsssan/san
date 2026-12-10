@@ -32,11 +32,9 @@ impl Checker for BitvecUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            // copy_within_unchecked and set_aliased_unchecked: names are specific enough
-            // to fire on any crate without requiring the bitvec crate filter.
-            if path.ends_with("::copy_within_unchecked") {
+            if path.is("bitvec::slice::BitSlice::copy_within_unchecked") {
                 findings.push(Finding {
                     rule_id: "bitvec_unchecked",
                     severity: Severity::Warning,
@@ -48,7 +46,7 @@ impl Checker for BitvecUnchecked {
                 });
                 continue;
             }
-            if path.ends_with("::set_aliased_unchecked") {
+            if path.is("bitvec::slice::BitSlice::set_aliased_unchecked") {
                 findings.push(Finding {
                     rule_id: "bitvec_unchecked",
                     severity: Severity::Warning,
@@ -61,18 +59,13 @@ impl Checker for BitvecUnchecked {
                 continue;
             }
 
-            // set_unchecked / replace_unchecked: too generic without the BitSlice type guard.
-            if !path.contains("bitvec") {
-                continue;
-            }
-
-            let (fn_name, note) = if path.ends_with("::set_unchecked") && path.contains("BitSlice") {
+            let (fn_name, note) = if path.is("bitvec::slice::BitSlice::set_unchecked") {
                 (
                     "BitSlice::set_unchecked",
                     "sets a bit without checking that index < self.len(); out-of-bounds access \
                      writes into adjacent storage words (UB); use index-checked bit assignment instead",
                 )
-            } else if path.ends_with("::replace_unchecked") && path.contains("BitSlice") {
+            } else if path.is("bitvec::slice::BitSlice::replace_unchecked") {
                 (
                     "BitSlice::replace_unchecked",
                     "replaces a bit without checking that index < self.len(); out-of-bounds access \

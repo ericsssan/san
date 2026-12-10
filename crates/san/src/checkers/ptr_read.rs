@@ -35,49 +35,49 @@ impl Checker for PtrRead {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let message = if path.ends_with("ptr::read_unaligned") {
+            let path = crate::items::item(tcx, def_id);
+            let message = if path.is("std::ptr::read_unaligned") {
                 "`ptr::read_unaligned` — verify src is non-null, valid for size_of::<T>() \
                  bytes, and fully initialized; the copy is a semantic move — dropping both \
                  the original and the copy is a double-drop"
                     .to_string()
-            } else if path.ends_with("::read_volatile")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("read_volatile")
+                && path.on_raw_ptr()
             {
                 "`ptr::read_volatile` — src must be non-null, aligned, and valid for the \
                  hardware address; does NOT provide atomic ordering — not safe for \
                  concurrent access without additional synchronization"
                     .to_string()
-            } else if path.ends_with("ptr::read") {
+            } else if path.is("std::ptr::read") {
                 "`ptr::read` — verify src is non-null, properly aligned for T, valid for \
                  size_of::<T>() bytes, and fully initialized; the copy is a semantic move \
                  — dropping both the original and the copy is a double-drop"
                     .to_string()
-            } else if path.ends_with("::read") && path.contains("NonNull") {
+            } else if path.name_is("read") && path.owner_is(crate::items::NON_NULL) {
                 "`NonNull::read` — NonNull guarantees non-null but NOT validity or alignment; \
                  the pointer must be properly aligned for T, valid for size_of::<T>() bytes, \
                  and point to initialized memory; copy semantics apply — double-drop if both \
                  the original and copy are dropped"
                     .to_string()
-            } else if path.ends_with("::read_volatile") && path.contains("NonNull") {
+            } else if path.name_is("read_volatile") && path.owner_is(crate::items::NON_NULL) {
                 "`NonNull::read_volatile` — pointer must be non-null (guaranteed), properly \
                  aligned, and a valid hardware address; does NOT provide atomic ordering; \
                  copy semantics apply"
                     .to_string()
-            } else if path.ends_with("::read_unaligned") && path.contains("NonNull") {
+            } else if path.name_is("read_unaligned") && path.owner_is(crate::items::NON_NULL) {
                 "`NonNull::read_unaligned` — pointer must be non-null (guaranteed) and valid \
                  for size_of::<T>() bytes; copy semantics — dropping both the original and \
                  the copy is a double-drop"
                     .to_string()
-            } else if path.ends_with("::read_unaligned")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("read_unaligned")
+                && path.on_raw_ptr()
             {
                 "`ptr::read_unaligned` — verify src is non-null, valid for size_of::<T>() \
                  bytes, and fully initialized; the copy is a semantic move — dropping both \
                  the original and the copy is a double-drop"
                     .to_string()
-            } else if path.ends_with("::read")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("read")
+                && path.on_raw_ptr()
             {
                 "`ptr::read` — verify src is non-null, properly aligned for T, valid for \
                  size_of::<T>() bytes, and fully initialized; the copy is a semantic move \

@@ -37,23 +37,20 @@ impl Checker for BoxFromRaw {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let (fn_name, extra) = if path.ends_with("Box::<T>::from_raw")
-                || path.ends_with("Box::from_raw")
-                || (path.ends_with("::from_raw") && path.contains("Box"))
-            {
+            let path = crate::items::item(tcx, def_id);
+            let (fn_name, extra) = if path.is("std::boxed::Box::from_raw") {
                 ("Box::from_raw", "")
-            } else if path.ends_with("Box::<T, A>::from_raw_in") || path.ends_with("Box::from_raw_in") {
+            } else if path.is("std::boxed::Box::from_raw_in") {
                 (
                     "Box::from_raw_in",
                     " and the allocator `A` must match the one that produced the pointer",
                 )
-            } else if path.ends_with("::from_non_null") && path.contains("Box") {
+            } else if path.is("std::boxed::Box::from_non_null") {
                 (
                     "Box::from_non_null",
                     "; NonNull must have been produced by `Box::into_non_null` for the same T",
                 )
-            } else if path.ends_with("::from_non_null_in") && path.contains("Box") {
+            } else if path.is("std::boxed::Box::from_non_null_in") {
                 (
                     "Box::from_non_null_in",
                     "; NonNull must have been produced by `Box::into_non_null_with_allocator` \

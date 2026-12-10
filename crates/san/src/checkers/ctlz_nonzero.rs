@@ -40,9 +40,9 @@ impl Checker for CtlzNonzero {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("ctlz_nonzero") {
+            let (fn_name, note) = if path.is("std::intrinsics::ctlz_nonzero") {
                 (
                     "ctlz_nonzero",
                     "input must be non-zero; passing 0 produces LLVM poison that propagates \
@@ -50,7 +50,7 @@ impl Checker for CtlzNonzero {
                      `u32::leading_zeros()` or `NonZeroU32::leading_zeros()` \
                      (nightly `core_intrinsics`)",
                 )
-            } else if path.ends_with("cttz_nonzero") {
+            } else if path.is("std::intrinsics::cttz_nonzero") {
                 (
                     "cttz_nonzero",
                     "input must be non-zero; passing 0 produces LLVM poison; \

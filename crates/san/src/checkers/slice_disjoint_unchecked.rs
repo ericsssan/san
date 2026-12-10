@@ -41,12 +41,25 @@ impl Checker for SliceDisjointUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let is_disjoint_mut = path.ends_with("get_disjoint_unchecked_mut");
-            let is_key_disjoint = path.ends_with("::get2_unchecked_mut")
-                || path.ends_with("::get_many_unchecked_mut")
-                || path.ends_with("::get_many_key_value_unchecked_mut");
+            let is_disjoint_mut = path.is_method_of_any(
+                &[
+                    "<[T]>",
+                    "std::collections::HashMap",
+                    "hashbrown::HashMap",
+                    "slotmap::SlotMap",
+                    "slotmap::HopSlotMap",
+                    "slotmap::DenseSlotMap",
+                ],
+                "get_disjoint_unchecked_mut",
+            );
+            let is_key_disjoint = path.is("slab::Slab::get2_unchecked_mut")
+                || path.is_method_of_any(
+                    &["hashbrown::HashMap", "std::collections::HashMap"],
+                    "get_many_unchecked_mut",
+                )
+                || path.is("hashbrown::HashMap::get_many_key_value_unchecked_mut");
 
             if !is_disjoint_mut && !is_key_disjoint {
                 continue;
@@ -108,7 +121,7 @@ impl Checker for SliceDisjointUnchecked {
                 rule_id: "disjoint_unchecked_mut",
                 severity: Severity::Warning,
                 span: terminator.source_info.span,
-                message: format!("`{}` — {message}", path.rsplit("::").next().unwrap_or(&path)),
+                message: format!("`{}` — {message}", path.name().map(|n| n.to_string()).unwrap_or_default()),
             });
         }
 

@@ -81,14 +81,16 @@ pub fn extract_precond_summary<'tcx>(
         let Some((def_id, _)) = func.const_fn_def() else { continue };
         let Some(state) = flow.state_before_terminator(tcx, body, bb) else { continue };
 
-        let path = tcx.def_path_str(def_id);
+        let path = crate::items::item(tcx, def_id);
 
         // ── nonzero precondition ────────────────────────────────────────────
-        let is_nonzero_precond = path.ends_with("::new_unchecked")
-            || path.ends_with("::unchecked_new")
-            || path.ends_with("::from_mut_unchecked")
-            || path.ends_with("ctlz_nonzero")
-            || path.ends_with("cttz_nonzero");
+        // `new_unchecked`-style constructors are matched by name across all
+        // types (NonZero, NonNull, ...), but only when the callee is an
+        // `unsafe fn`: a safe fn of that name carries no precondition.
+        let is_nonzero_precond = (path
+            .name_in(&["new_unchecked", "unchecked_new", "from_mut_unchecked"])
+            && tcx.fn_sig(def_id).skip_binder().safety().is_unsafe())
+            || path.is_any(&["std::intrinsics::ctlz_nonzero", "std::intrinsics::cttz_nonzero"]);
 
         if is_nonzero_precond {
             if let Some(a) = first_arg_local(args) {
@@ -101,8 +103,8 @@ pub fn extract_precond_summary<'tcx>(
         }
 
         // ── ASCII precondition ──────────────────────────────────────────────
-        let is_ascii_precond = path.ends_with("::as_ascii_unchecked")
-            || path.ends_with("Char::from_u8_unchecked");
+        let is_ascii_precond = path.is("std::ascii::Char::from_u8_unchecked")
+            || (path.crate_is("std") && path.name_is("as_ascii_unchecked"));
 
         if is_ascii_precond {
             if let Some(a) = first_arg_local(args) {
@@ -115,9 +117,8 @@ pub fn extract_precond_summary<'tcx>(
         }
 
         // ── bounds precondition (index < collection.len()) ──────────────────
-        let is_index_precond = (path.ends_with("get_unchecked_mut")
-            || path.ends_with("get_unchecked"))
-            && !path.contains("pin::Pin");
+        let is_index_precond = path.name_in(&["get_unchecked_mut", "get_unchecked"])
+            && path.owner_in(&[crate::items::SLICE, crate::items::STR]);
 
         if is_index_precond {
             let recv_local = arg_local(args, 0).map(|l| state.deref_base(l));

@@ -33,48 +33,49 @@ impl Checker for HeaplessUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
+            let heapless = |name: &str| path.crate_is("heapless") && path.name_is(name);
 
             // push_unchecked and pop_unchecked are covered by the general push_unchecked checker.
-            let (fn_name, note) = if path.ends_with("::swap_remove_unchecked") {
+            let (fn_name, note) = if heapless("swap_remove_unchecked") {
                 (
                     "swap_remove_unchecked",
                     "no bounds check on index — if index >= len, this reads/writes past the \
                      end of the inline array (OOB, immediate UB); use swap_remove() which \
                      panics on out-of-bounds",
                 )
-            } else if path.ends_with("::push_front_unchecked") {
+            } else if heapless("push_front_unchecked") {
                 (
                     "push_front_unchecked",
                     "no capacity check — if len == N, pushes past the end of the ring buffer \
                      (OOB write, immediate UB); use push_front() → Result",
                 )
-            } else if path.ends_with("::push_back_unchecked") {
+            } else if heapless("push_back_unchecked") {
                 (
                     "push_back_unchecked",
                     "no capacity check — if len == N, pushes past the end of the ring buffer \
                      (OOB write, immediate UB); use push_back() → Result",
                 )
-            } else if path.ends_with("::pop_front_unchecked") {
+            } else if heapless("pop_front_unchecked") {
                 (
                     "pop_front_unchecked",
                     "no empty check — if the deque is empty this reads uninitialized memory \
                      (immediate UB); use pop_front() → Option<T>",
                 )
-            } else if path.ends_with("::pop_back_unchecked") {
+            } else if heapless("pop_back_unchecked") {
                 (
                     "pop_back_unchecked",
                     "no empty check — if the deque is empty this reads uninitialized memory \
                      (immediate UB); use pop_back() → Option<T>",
                 )
-            } else if path.ends_with("::enqueue_unchecked") {
+            } else if heapless("enqueue_unchecked") {
                 (
                     "enqueue_unchecked",
                     "no capacity check — if the SPSC queue is full this writes past the end \
                      of the ring buffer (OOB write, immediate UB); \
                      use enqueue() → Result",
                 )
-            } else if path.ends_with("::dequeue_unchecked") {
+            } else if heapless("dequeue_unchecked") {
                 (
                     "dequeue_unchecked",
                     "no empty check — if the SPSC queue is empty this reads uninitialized \
@@ -91,16 +92,16 @@ impl Checker for HeaplessUnchecked {
             // The pop/dequeue family requires "non-empty" (len > 0), which no
             // current flow fact proves, so those always fire.
             if let Some(state) = flow.state_before_terminator(tcx, body, bb) {
-                let spare_api = path.ends_with("::push_front_unchecked")
-                    || path.ends_with("::push_back_unchecked")
-                    || path.ends_with("::enqueue_unchecked");
+                let spare_api = heapless("push_front_unchecked")
+                    || heapless("push_back_unchecked")
+                    || heapless("enqueue_unchecked");
                 if spare_api {
                     if let Some(recv) = first_arg_local(args) {
                         if state.collection_has_spare(recv) {
                             continue;
                         }
                     }
-                } else if path.ends_with("::swap_remove_unchecked") {
+                } else if heapless("swap_remove_unchecked") {
                     if let Some(idx) = args.get(1).and_then(|a| operand_local(&a.node)) {
                         if state.local_is_bounded(idx) {
                             continue;

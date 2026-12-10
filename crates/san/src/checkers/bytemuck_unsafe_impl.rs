@@ -58,44 +58,44 @@ impl Checker for BytemuckUnsafeImpl {
                 continue;
             }
             let Some(trait_def_id) = trait_impl.trait_ref.trait_def_id() else { continue };
-            let trait_path = tcx.def_path_str(trait_def_id);
+            let trait_is = |path: &str| crate::items::def_is(tcx, trait_def_id, path);
 
-            let (trait_name, note) = if trait_path.ends_with("::Pod") {
+            let (trait_name, note) = if trait_is("bytemuck::Pod") {
                 (
                     "Pod",
                     "T must have no padding bytes and every possible bit sequence must be a \
                      valid T; pointer/reference fields and enums with limited discriminants \
                      cannot implement Pod; use bytemuck::derive(Pod) for struct verification",
                 )
-            } else if trait_path.ends_with("::Zeroable") {
+            } else if trait_is("bytemuck::Zeroable") {
                 (
                     "Zeroable",
                     "the all-zeros bit pattern must be a valid T; references, NonNull, Box, \
                      and types with invalid-zero-value invariants (NonZero*) cannot be Zeroable; \
                      derive with #[derive(Zeroable)] to let bytemuck verify the layout",
                 )
-            } else if trait_path.ends_with("::AnyBitPattern") {
+            } else if trait_is("bytemuck::AnyBitPattern") {
                 (
                     "AnyBitPattern",
                     "every possible bit sequence must be a valid T; enums (limited discriminants), \
                      bool (only 0/1), char (not all u32 values are valid), and pointer types \
                      cannot implement AnyBitPattern without violating the invariant",
                 )
-            } else if trait_path.ends_with("::NoUninit") {
+            } else if trait_is("bytemuck::NoUninit") {
                 (
                     "NoUninit",
                     "T must have no uninitialized or padding bytes; all byte positions must be \
                      initialized by every value of T; add #[repr(C)] or #[repr(packed)] and \
                      verify there are no padding fields between struct members",
                 )
-            } else if trait_path.ends_with("::TransparentWrapper") {
+            } else if trait_is("bytemuck::TransparentWrapper") {
                 (
                     "TransparentWrapper",
                     "T must be #[repr(transparent)] over Inner with identical memory layout; \
                      any layout difference allows bytemuck to produce references to invalid memory; \
                      wrap fields with #[repr(transparent)] and verify size_of::<T>() == size_of::<Inner>()",
                 )
-            } else if trait_path.ends_with("::CheckedBitPattern") {
+            } else if trait_is("bytemuck::CheckedBitPattern") {
                 (
                     "CheckedBitPattern",
                     "is_valid_bit_pattern must return true exactly when the bit pattern is a valid T; \

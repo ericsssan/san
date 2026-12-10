@@ -31,14 +31,14 @@ impl Checker for PtrDropInPlace {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let fn_name = if path.ends_with("ptr::drop_in_place") {
+            let fn_name = if path.is("std::ptr::drop_in_place") {
                 "ptr::drop_in_place"
-            } else if path.ends_with("::drop_in_place") && path.contains("NonNull") {
+            } else if path.name_is("drop_in_place") && path.owner_is(crate::items::NON_NULL) {
                 "NonNull::drop_in_place"
-            } else if path.ends_with("::drop_in_place")
-                && (path.contains("const_ptr") || path.contains("mut_ptr"))
+            } else if path.name_is("drop_in_place")
+                && path.on_raw_ptr()
             {
                 "ptr::drop_in_place"
             } else {

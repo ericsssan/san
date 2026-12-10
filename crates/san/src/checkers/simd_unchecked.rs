@@ -37,10 +37,9 @@ impl Checker for SimdUnchecked {
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
-            let (fn_name, note) = if path.ends_with("::gather_select_unchecked")
-                && path.contains("simd")
+            let (fn_name, note) = if path.is("std::simd::Simd::gather_select_unchecked")
             {
                 (
                     "Simd::gather_select_unchecked",
@@ -48,8 +47,7 @@ impl Checker for SimdUnchecked {
                      out-of-bounds active index reads arbitrary memory (UB); \
                      use Simd::gather_or for the bounds-checked version",
                 )
-            } else if path.ends_with("::scatter_select_unchecked")
-                && path.contains("simd")
+            } else if path.is("std::simd::Simd::scatter_select_unchecked")
             {
                 (
                     "Simd::scatter_select_unchecked",
@@ -57,70 +55,70 @@ impl Checker for SimdUnchecked {
                      and all active indices must be unique (aliased writes are UB); \
                      use Simd::scatter for the bounds-checked version",
                 )
-            } else if path.ends_with("::load_select_unchecked") && path.contains("simd") {
+            } else if path.is("std::simd::Simd::load_select_unchecked") {
                 (
                     "Simd::load_select_unchecked",
                     "for every enabled lane i, lane i is read from slice[i]; i must be < \
                      slice.len() for all active lanes — out-of-bounds reads arbitrary memory (UB); \
                      use Simd::load_select for the bounds-checked version",
                 )
-            } else if path.ends_with("::store_select_unchecked") && path.contains("simd") {
+            } else if path.is("std::simd::Simd::store_select_unchecked") {
                 (
                     "Simd::store_select_unchecked",
                     "for every enabled lane i, lane i is written to slice[i]; i must be < \
                      slice.len() for all active lanes — out-of-bounds writes arbitrary memory (UB); \
                      use Simd::store_select for the bounds-checked version",
                 )
-            } else if path.ends_with("::gather_ptr") && path.contains("simd") {
+            } else if path.is("std::simd::Simd::gather_ptr") {
                 (
                     "Simd::gather_ptr",
                     "every pointer lane must be non-null, properly aligned for T, and valid \
                      for a read of size_of::<T>() bytes; a dangling or unaligned pointer in any \
                      lane is immediate UB",
                 )
-            } else if path.ends_with("::gather_select_ptr") && path.contains("simd") {
+            } else if path.is("std::simd::Simd::gather_select_ptr") {
                 (
                     "Simd::gather_select_ptr",
                     "every active (mask=true) pointer lane must be non-null, properly aligned for T, \
                      and valid for a read; inactive lanes read from the fallback — only the active \
                      pointers need validity",
                 )
-            } else if path.ends_with("::load_select_ptr") && path.contains("simd") {
+            } else if path.is("std::simd::Simd::load_select_ptr") {
                 (
                     "Simd::load_select_ptr",
                     "the base pointer must be non-null, properly aligned for T, and valid for \
                      lane_count reads; for inactive lanes the fallback is used — only the active \
                      lane positions within the array need to be valid",
                 )
-            } else if path.ends_with("::scatter_ptr") && path.contains("simd") {
+            } else if path.is("std::simd::Simd::scatter_ptr") {
                 (
                     "Simd::scatter_ptr",
                     "every pointer lane must be non-null, properly aligned for T, valid for \
                      writes, and all destination pointers must be distinct (aliased mutable \
                      writes to the same address are UB)",
                 )
-            } else if path.ends_with("::scatter_select_ptr") && path.contains("simd") {
+            } else if path.is("std::simd::Simd::scatter_select_ptr") {
                 (
                     "Simd::scatter_select_ptr",
                     "every active (mask=true) pointer lane must be non-null, properly aligned for T, \
                      valid for writes, and all active destination pointers must be distinct; \
                      inactive lanes are ignored",
                 )
-            } else if path.ends_with("::set_unchecked") && path.contains("Mask") {
+            } else if path.is("std::simd::Mask::set_unchecked") {
                 (
                     "Mask::set_unchecked",
                     "index must be < mask.len() (the number of lanes); an out-of-bounds \
                      index writes past the end of the mask's internal storage — immediate UB; \
                      use Mask::set (bounds-checked, panics on OOB) instead",
                 )
-            } else if path.ends_with("::test_unchecked") && path.contains("Mask") {
+            } else if path.is("std::simd::Mask::test_unchecked") {
                 (
                     "Mask::test_unchecked",
                     "index must be < mask.len() (the number of lanes); an out-of-bounds \
                      index reads past the end of the mask's internal storage — immediate UB; \
                      use Mask::test (bounds-checked, panics on OOB) instead",
                 )
-            } else if path.ends_with("::from_simd_unchecked") && path.contains("Mask") {
+            } else if path.is("std::simd::Mask::from_simd_unchecked") {
                 (
                     "Mask::from_simd_unchecked",
                     "every lane in the source Simd must be exactly 0 (false) or -1/all-bits-set \

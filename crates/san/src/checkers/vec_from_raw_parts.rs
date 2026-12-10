@@ -39,30 +39,22 @@ impl Checker for VecFromRawParts {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            let (fn_name, extra) = if path.ends_with("Vec::<T>::from_raw_parts")
-                || path.ends_with("Vec::from_raw_parts")
-            {
+            let path = crate::items::item(tcx, def_id);
+            let (fn_name, extra) = if path.is("std::vec::Vec::from_raw_parts") {
                 ("Vec::from_raw_parts", "")
-            } else if path.ends_with("Vec::<T, A>::from_raw_parts_in")
-                || path.ends_with("Vec::from_raw_parts_in")
-            {
+            } else if path.is("std::vec::Vec::from_raw_parts_in") {
                 (
                     "Vec::from_raw_parts_in",
                     " and the allocator A must match the one that produced the pointer",
                 )
-            } else if path.contains("Vec") && path.ends_with("::from_parts")
-                && !path.contains("raw")
-            {
+            } else if path.is("std::vec::Vec::from_parts") {
                 (
                     "Vec::from_parts",
                     "; takes NonNull<T> instead of *mut T but has identical \
                      safety requirements to `Vec::from_raw_parts` — the NonNull \
                      wrapper does not relax any invariant (nightly `box_vec_non_null`)",
                 )
-            } else if path.contains("Vec") && path.ends_with("::from_parts_in")
-                && !path.contains("raw")
-            {
+            } else if path.is("std::vec::Vec::from_parts_in") {
                 (
                     "Vec::from_parts_in",
                     "; allocator-aware NonNull variant — allocator A must match \

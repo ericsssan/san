@@ -31,25 +31,25 @@ impl Checker for SliceFromRawParts {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
+            let path = crate::items::item(tcx, def_id);
 
             let message: String;
 
             // NonNull::slice_from_raw_parts — stable 1.70
-            if path.ends_with("::slice_from_raw_parts") && path.contains("NonNull") {
+            if path.is("std::ptr::NonNull::slice_from_raw_parts") {
                 message = "`NonNull::slice_from_raw_parts` — data pointer must be non-null \
                            (guaranteed), properly aligned for T, and valid for `len` \
                            consecutive initialized elements; len must not exceed the \
                            backing allocation"
                     .to_string();
-            } else if path.ends_with("from_ptr_range") || path.ends_with("from_mut_ptr_range") {
+            } else if path.is_any(&["std::slice::from_ptr_range", "std::slice::from_mut_ptr_range"]) {
                 // from_ptr_range / from_mut_ptr_range (nightly `slice_from_ptr_range`)
-                let fn_name = if path.ends_with("from_mut_ptr_range") {
+                let fn_name = if path.name_is("from_mut_ptr_range") {
                     "slice::from_mut_ptr_range"
                 } else {
                     "slice::from_ptr_range"
                 };
-                let extra = if path.ends_with("from_mut_ptr_range") {
+                let extra = if path.name_is("from_mut_ptr_range") {
                     " with exclusive mutable access"
                 } else {
                     ""
@@ -60,12 +60,9 @@ impl Checker for SliceFromRawParts {
                      the returned lifetime{extra}; stable since Rust 1.73"
                 );
             } else {
-                let is_mut = path.ends_with("from_raw_parts_mut");
-                if !is_mut && !path.ends_with("from_raw_parts") {
-                    continue;
-                }
-                // str::from_raw_parts is handled by str_from_utf8_unchecked checker
-                if !path.contains("slice::") {
+                // (str::from_raw_parts is handled by the str_from_utf8_unchecked checker.)
+                let is_mut = path.is("std::slice::from_raw_parts_mut");
+                if !is_mut && !path.is("std::slice::from_raw_parts") {
                     continue;
                 }
                 let fn_name = if is_mut { "from_raw_parts_mut" } else { "from_raw_parts" };

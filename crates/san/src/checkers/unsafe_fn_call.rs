@@ -55,6 +55,7 @@ impl Checker for UnsafeFnCall {
             }
 
             let path = tcx.def_path_str(def_id);
+            let callee = crate::items::item(tcx, def_id);
 
             // If any raw-pointer argument was already freed, this is UAF — escalate
             // rather than emitting the generic unsafe-fn audit finding.
@@ -110,7 +111,7 @@ impl Checker for UnsafeFnCall {
                 if any_bounded { continue; }
                 // assume_init on a proven-initialized MaybeUninit: the specific
                 // checker already suppressed; don't re-flag as unsafe_fn_call.
-                if crate::analysis::transfer::is_maybe_uninit_assume_init(&path) {
+                if crate::analysis::transfer::is_maybe_uninit_assume_init(&callee) {
                     let recv_init = args.first()
                         .and_then(|a| match &a.node {
                             Operand::Move(p) | Operand::Copy(p)
@@ -141,7 +142,7 @@ impl Checker for UnsafeFnCall {
                 });
                 if any_ne_pair { continue; }
                 // matrixmultiply xgemm: suppress when row-major stride coherence proven.
-                if path.contains("matrixmultiply")
+                if callee.crate_is("matrixmultiply")
                     && crate::checkers::matrixmultiply_unchecked::gemm_stride_coherent(
                         args, flow, tcx, body, bb)
                 {
@@ -150,11 +151,11 @@ impl Checker for UnsafeFnCall {
                 // For calls on tracked pointers where a specific checker handles the
                 // lifecycle, suppress the generic backstop to avoid redundant audit noise.
                 if any_tracked
-                    && (crate::analysis::transfer::is_from_raw(&path)
-                        || crate::analysis::transfer::is_ptr_read(&path)
-                        || crate::analysis::transfer::is_raw_realloc(&path)
-                        || crate::analysis::transfer::is_ptr_write_to_first_arg(&path)
-                        || crate::is_owned_buffer_accessor(&path))
+                    && (crate::analysis::transfer::is_from_raw(&callee)
+                        || crate::analysis::transfer::is_ptr_read(&callee)
+                        || crate::analysis::transfer::is_raw_realloc(&callee)
+                        || crate::analysis::transfer::is_ptr_write_to_first_arg(&callee)
+                        || crate::is_owned_buffer_accessor(&callee))
                 {
                     continue;
                 }

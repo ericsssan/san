@@ -33,9 +33,8 @@ impl Checker for NonNullNewUnchecked {
             let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
-            let path = tcx.def_path_str(def_id);
-            if !path.ends_with("NonNull::<T>::new_unchecked")
-                && !path.ends_with("NonNull::new_unchecked")
+            let path = crate::items::item(tcx, def_id);
+            if !path.is("std::ptr::NonNull::new_unchecked")
             {
                 continue;
             }
