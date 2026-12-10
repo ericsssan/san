@@ -1,5 +1,5 @@
 rule,findings,crates,sampled,real_bug,true_harmless,false_alarm,false_alarm_rate
-unsafe_fn_call,1297,39,12,0,11,1,8%
+unsafe_fn_call,1297,39,12,1,10,1,8%
 ptr_arith,445,23,12,0,11,1,8%
 arch_intrinsic,372,5,12,0,0,12,100%
 raw_ptr_deref,349,42,12,0,10,2,17%
@@ -21,7 +21,7 @@ missing_send_sync_bounds,34,15,4,0,0,4,100%
 ptr_as_ref_unchecked,30,2,4,0,4,0,0%
 nonnull_deref,29,5,4,0,4,0,0%
 mem_transmute,29,10,4,0,4,0,0%
-assume_init,26,14,4,0,3,1,25%
+assume_init,26,14,4,0,4,0,0%
 unreachable_unchecked,26,8,4,0,4,0,0%
 nonnull_new_unchecked,23,5,4,0,4,0,0%
 union_field,23,2,4,0,2,2,50%

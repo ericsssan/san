@@ -24,7 +24,7 @@ id,crate,version,rule,file,line,verdict,reason
 458,base64,0.23.1,arch_intrinsic,src/engine/simd.rs,345,false_alarm,base64 vdupq_n_u8: NEON is baseline on aarch64
 3517,hyper,1.13.1,arrayvec_unchecked,src/rt/timer.rs,129,false_alarm,"hyper calls Pin::into_inner_unchecked, misidentified as ArrayVec::into_inner_unchecked"
 3445,slab,0.4.12,assume_init,src/lib.rs,855,true_harmless,slab get_disjoint_mut: loop initializes all N elements before assume_init (SAFETY comment)
-1349,smallvec,1.16.6,assume_init,src/lib.rs,797,false_alarm,smallvec MaybeUninit::<MaybeUninit<A>>::uninit().assume_init() is always sound; no bytes need to be initialized
+1349,smallvec,1.16.6,assume_init,src/lib.rs,797,true_harmless,"assume_init on MaybeUninit<MaybeUninit<A>>: the result type has no validity requirement, so the precondition holds trivially (SAFETY comment says so); the message's 'all bytes initialized' is stricter than needed"
 3208,zerocopy,0.8.66,assume_init,src/lib.rs,3700,true_harmless,zerocopy: assume_init after T::is_safe validated the bytes
 549,itertools,0.15.0,assume_init,src/next_array.rs,83,true_harmless,itertools next_array: assume_init only when len == N (all initialized)
 1160,once_cell,1.21.4,box_from_raw,src/race.rs,420,true_harmless,"once_cell race: ptr from Box::into_raw 8 lines above, CAS failed so still uniquely owned (locally evident)"
@@ -245,7 +245,7 @@ id,crate,version,rule,file,line,verdict,reason
 2263,sha2,0.11.3,unsafe_fn_call,src/sha256/aarch64_sha2.rs,83,false_alarm,sha2 store_state is a safe #[target_feature] fn called from another target_feature fn with no unsafe block; not an unsafe call
 1276,socket2,0.6.5,unsafe_fn_call,src/socket.rs,1083,true_harmless,socket2 setsockopt with a c_int option value of the right size
 3469,futures-task,0.3.34,unsafe_fn_call,src/future_obj.rs,47,true_harmless,futures-task LocalFutureObj::new: lifetime erasure tied to the 'a marker (documented)
-3546,crossbeam-utils,0.8.23,unsafe_fn_call,src/atomic/atomic_cell.rs,1101,true_harmless,"crossbeam AtomicCell seqlock optimistic read: read_volatile preconditions hold; the racy-read caveat is known and documented upstream, not new"
+3546,crossbeam-utils,0.8.23,unsafe_fn_call,src/atomic/atomic_cell.rs,1101,real_bug,"known upstream, not new: AtomicCell seqlock fallback does an optimistic read_volatile that races with locked writers; a data race is UB even if the value is discarded (code comment says so; unsafe-code-guidelines deliberate-UB list; fix pending in crossbeam PR #1219)"
 3985,time,0.3.55,unsafe_fn_call,src/utc_offset.rs,606,true_harmless,time UtcOffset Display: all len bytes written as ASCII (documented)
 4000,tracing-core,0.1.36,unsafe_fn_call,src/subscriber.rs,551,true_harmless,"tracing-core downcast_ref: downcast_raw contract upheld, null checked"
 2674,tokio,1.54.1,unsafe_fn_call,src/io/read_buf.rs,77,true_harmless,tokio ReadBuf::filled_mut: filled prefix is initialized (documented)

@@ -7,12 +7,15 @@
   san_eval.py sample [K]         # stratified sample of top-N findings -> results/triage.csv template
   san_eval.py summarize          # per-rule tables from results/*.csv (+ triage verdicts)
   san_eval.py breakdown          # whole-population checks behind the noisiest rules
+  san_eval.py pack-locks         # bundle the Cargo.lock of every analyzed crate -> results/lockfiles.tar.gz
 
 Environment:
   SAN_REPO             san checkout (default: three levels up from this file)
   SAN_SCRATCH          download/build area, kept OUT of the repo (default: ~/san-eval-scratch)
   SAN_JOBS             crates analyzed in parallel for `top` (default 3, as in the published run)
   SAN_ADVISORY_DB_REV  advisory-db commit to check out (default 94bf588e60c2, the published run's)
+  SAN_LOCKED=1         reuse the dependency versions of the published run: each crate gets its
+                       Cargo.lock from results/lockfiles.tar.gz and cargo runs with --locked
 
 Each crate is analyzed exactly as a user would: `cargo san --message-format=json` (the
 cargo-san shim -> `cargo check` with RUSTC_WORKSPACE_WRAPPER=san-driver) inside the
@@ -23,8 +26,14 @@ SECURITY: this runs the build scripts and proc macros of a few hundred downloade
 Run it only in a throwaway VM, container or separate user account that holds no
 credentials (no SSH keys or agent, no GitHub/cloud tokens, no cargo registry token).
 cargo is started with an allowlisted environment (see `base_env`), but that does not stop
-a build script from reading files the account can read. Each .crate is checked against
-the sha256 `cksum` in the crates.io index before it is extracted.
+a build script from reading files the account can read. Each .crate is kept next to its
+extracted sources and checked against the sha256 `cksum` in the crates.io index, both when
+it is downloaded and again whenever the cached copy is reused.
+
+Dependency versions float unless SAN_LOCKED=1: a crate published without a Cargo.lock
+(e.g. smallvec 0.6.9) resolves its dependencies on the day of the run. Every run copies
+the Cargo.lock that cargo actually used to $SAN_SCRATCH/locks/, and `pack-locks` bundles
+them into results/lockfiles.tar.gz.
 
 Paths in the results are written relative to the crate root; anything outside it is
 shown as $SAN_SCRATCH/..., $CARGO_HOME/... or ~/..., so no local paths are recorded.
@@ -43,6 +52,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import threading
 import time
 import tomllib
@@ -59,7 +69,12 @@ ADVISORY_DB_REV = os.environ.get("SAN_ADVISORY_DB_REV", "94bf588e60c2b4779286058
 TOOLCHAIN = tomllib.loads((REPO / "rust-toolchain.toml").read_text())["toolchain"]["channel"]
 BIN = REPO / "target" / "release"
 TIMEOUT = 1800
-TIMING_LOCK = threading.Lock()  # timing reruns are serialized so they are not measured under load
+# Only one timing rerun runs at a time, but the other worker threads keep building, so timings
+# are still taken on a loaded machine; treat them as rough.
+TIMING_LOCK = threading.Lock()
+LOCKS = SCRATCH / "locks"
+LOCKFILES = RESULTS / "lockfiles.tar.gz"
+LOCKED = os.environ.get("SAN_LOCKED") == "1"
 
 
 # ---------------------------------------------------------------- environment / crate fetch
@@ -94,16 +109,21 @@ def fetch(crate, version):
     """Download, verify and extract a published crate into its own directory; return the source dir."""
     root = SCRATCH / "src" / f"{crate}-{version}"
     src = root / f"{crate}-{version}"
-    if (src / "Cargo.toml").exists():
-        return src
+    blob = root / f"{crate}-{version}.crate"
     want = next((x["cksum"] for x in index_entries(crate) if x["vers"] == version), None)
     if not want:
         raise RuntimeError(f"{crate} {version} not in the crates.io index")
+    if (src / "Cargo.toml").exists():
+        # Reuse the cached copy only if its .crate still matches the index.
+        if blob.exists() and hashlib.sha256(blob.read_bytes()).hexdigest() == want:
+            return src
+        shutil.rmtree(root)
     data = http(f"https://static.crates.io/crates/{crate}/{crate}-{version}.crate")
     got = hashlib.sha256(data).hexdigest()
     if got != want:
         raise RuntimeError(f"checksum mismatch for {crate} {version}: {got} != index {want}")
     root.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(data)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as t:
         t.extractall(root, filter="data")
     return src
@@ -127,9 +147,11 @@ def scrub(s, src=None):
     otherwise $SAN_SCRATCH / $CARGO_HOME / ~ prefixes."""
     if src is not None:
         s = s.replace(str(src) + os.sep, "")
-    for real, shown in ((SCRATCH, "$SAN_SCRATCH"), (CARGO_HOME, "$CARGO_HOME"), (Path.home(), "~")):
+    for real, shown in ((SCRATCH, "$SAN_SCRATCH"), (CARGO_HOME, "$CARGO_HOME"),
+                        (Path(tempfile.gettempdir()), "$TMPDIR"), (Path.home(), "~")):
         s = s.replace(str(real), shown)
-    return s
+    # Any other absolute path in a home, temp or system-private directory: keep only the file name.
+    return re.sub(r"(?<![\w.$~])/(?:Users|home|root|tmp|private|var/folders)/[^\s:'\"`,)]*/", "…/", s)
 
 
 # ---------------------------------------------------------------- running cargo san
@@ -185,7 +207,11 @@ def parse_findings(stdout, src=None):
 # Only these variables of the caller's environment reach cargo and the crates' build scripts;
 # tokens, GH_CONFIG_DIR, SSH_AUTH_SOCK, RUSTFLAGS and the like are not passed on.
 ENV_ALLOW = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR",
-             "CARGO_HOME", "RUSTUP_HOME")
+             "CARGO_HOME", "RUSTUP_HOME",
+             # network setup needed to reach crates.io from behind a proxy / custom CA
+             "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+             "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+             "SSL_CERT_FILE", "SSL_CERT_DIR", "CARGO_HTTP_CAINFO", "CARGO_HTTP_PROXY")
 
 
 def base_env(tag):
@@ -225,18 +251,51 @@ def first_error(stdout, stderr):
 def _first_error(stdout, stderr):
     if stderr == "TIMEOUT":
         return f"timeout after {TIMEOUT}s"
-    for kw in ("panicked at", "unexpectedly panicked", "error: could not compile",
-               "failed to run custom build command", "error: failed to", "error:"):
+    for kw in ("panicked at", "unexpectedly panicked"):
         for l in stderr.splitlines():
             if kw in l:
                 return l.strip()[:200]
+    # The first compiler error, with its code and location, says more than "could not compile".
     for line in stdout.splitlines():
         if line.startswith("{") and '"level":"error"' in line:
             try:
-                return json.loads(line)["message"]["message"].split("\n")[0][:200]
+                m = json.loads(line)["message"]
+                span = next((s for s in m.get("spans", []) if s.get("is_primary")), None)
+                code = (m.get("code") or {}).get("code")
+                loc = f" at {span['file_name']}:{span['line_start']}" if span else ""
+                return (f"error[{code}]: " if code else "error: ") + m["message"].split("\n")[0][:150] + loc
             except Exception:
                 pass
+    for kw in ("error: could not compile", "failed to run custom build command", "error: failed to", "error:"):
+        for l in stderr.splitlines():
+            if kw in l:
+                return l.strip()[:200]
     return "nonzero exit (see log)"
+
+
+def published_lock(crate, version):
+    if not LOCKFILES.exists():
+        return None
+    with tarfile.open(LOCKFILES) as t:
+        try:
+            return t.extractfile(f"{crate}-{version}.Cargo.lock").read()
+        except KeyError:
+            return None
+
+
+def cmd_pack_locks():
+    """Bundle $SAN_SCRATCH/locks/*.Cargo.lock into results/lockfiles.tar.gz (deterministic)."""
+    files = sorted(LOCKS.glob("*.Cargo.lock"))
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for p in files:
+            data = p.read_bytes()
+            info = tarfile.TarInfo(p.name)
+            info.size, info.mtime, info.mode = len(data), 0, 0o644
+            t.addfile(info, io.BytesIO(data))
+    import gzip
+    LOCKFILES.write_bytes(gzip.compress(buf.getvalue(), mtime=0))
+    print(f"wrote {LOCKFILES} ({len(files)} lockfiles)")
 
 
 def analyze(crate, version, args=(), tag=None, timings=False):
@@ -252,8 +311,18 @@ def analyze(crate, version, args=(), tag=None, timings=False):
         res.update(status="fetch_failed", reason=scrub(f"{type(e).__name__}: {e}")[:200])
         return res
     shutil.rmtree(SCRATCH / "target" / tag, ignore_errors=True)
+    if LOCKED:
+        lock = published_lock(crate, version)
+        if lock is None:
+            res.update(status="no_lockfile", reason="SAN_LOCKED=1 but results/lockfiles.tar.gz has no lock for it")
+            return res
+        (src / "Cargo.lock").write_bytes(lock)
+        args = (*args, "--locked")
     rc, so, se, dt = cargo(src, list(args), tag)
     (logdir / f"{tag}.stderr").write_text(se)
+    if (src / "Cargo.lock").exists():  # the dependency versions this run actually used
+        LOCKS.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src / "Cargo.lock", LOCKS / f"{crate}-{version}.Cargo.lock")
     res["total_s"] = dt
     ran = "san: analyzing crate" in se
     if rc != 0:
@@ -358,7 +427,7 @@ def pick_pair(adv):
 def write_rustsec_findings(dump):
     """All findings (every rule) on each analyzed advisory crate version, without messages."""
     with (RESULTS / "rustsec_findings.csv").open("w", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["advisory", "crate_version", "features", "rule", "file", "line"])
         for key, fs in dump.items():
             parts = key.split(" ")
@@ -451,7 +520,7 @@ def cmd_rustsec(only=()):
               f"allfeat={row.get('allfeat_vuln_hits', '-')}/{row.get('allfeat_fixed_hits', '-')} "
               f"{row.get('vuln_status', '')[:60]} | {row.get('fixed_status', '')[:60]}", flush=True)
         with out.open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=cols)
+            w = csv.DictWriter(f, fieldnames=cols, lineterminator="\n")
             w.writeheader()
             w.writerows(rows)
         write_rustsec_findings(findings_dump)
@@ -508,7 +577,7 @@ def cmd_top(n=100):
 def write_top(crates, done):
     rules = sorted({f["rule"] for r in done.values() for f in r["findings"]})
     with (RESULTS / "top100_crates.csv").open("w", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["rank", "crate", "version", "downloads", "status", "reason", "findings",
                     "total_s", "analysis_s", "plain_check_s", "findings_by_rule"])
         for i, c in enumerate(crates, 1):
@@ -518,7 +587,7 @@ def write_top(crates, done):
                         r["total_s"], r["analysis_s"], r["baseline_s"],
                         " ".join(f"{k}={v}" for k, v in by.most_common())])
     with (RESULTS / "top100_findings.csv").open("w", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["id", "crate", "version", "rule", "file", "line", "col", "target", "message"])
         i = 0
         for c in crates:
@@ -551,7 +620,7 @@ def cmd_top_allfeatures(n=100):
     with cf.ThreadPoolExecutor(jobs) as ex:
         res = list(ex.map(one, crates))
     with (RESULTS / "top100_allfeatures.csv").open("w", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["rank", "crate", "version", "status", "reason", "findings", "total_s", "findings_by_rule"])
         for i, (c, r) in enumerate(zip(crates, res), 1):
             by = collections.Counter(x["rule"] for x in r["findings"])
@@ -599,7 +668,7 @@ def cmd_sample(per_rule=4, big=12, big_threshold=100, seed=20261210):
         with triage.open() as f:
             prior = {r["id"]: r for r in csv.DictReader(f)}
     with triage.open("w", newline="") as f:
-        w = csv.writer(f)
+        w = csv.writer(f, lineterminator="\n")
         w.writerow(["id", "crate", "version", "rule", "file", "line", "verdict", "reason"])
         for x in picked:
             p = prior.get(x["id"], {})
@@ -644,7 +713,7 @@ def cmd_summarize():
                      "false_alarm": v["false_alarm"],
                      "false_alarm_rate": f"{v['false_alarm'] / s:.0%}" if s else ""})
     with (RESULTS / "per_rule.csv").open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         w.writeheader()
         w.writerows(rows)
     tot = collections.Counter()
@@ -662,6 +731,17 @@ def cmd_summarize():
 
 
 # ---------------------------------------------------------------- population-level breakdowns
+
+def source_lines(x, before):
+    """The finding's line and up to `before` lines above it."""
+    path = unscrub(x["file"], x["crate"], x["version"])
+    try:
+        lines = path.read_text(errors="replace").splitlines()
+        i = int(x["line"]) - 1
+        return lines[max(0, i - before):i + 1]
+    except (OSError, ValueError):
+        return []
+
 
 def source_line(x):
     path = unscrub(x["file"], x["crate"], x["version"])
@@ -695,6 +775,8 @@ def cmd_breakdown():
         else:
             k = "no new_unchecked on the line (macro/desugaring)"
         c[k] += 1
+        if k == "other type's new_unchecked" and not any("unsafe" in l for l in source_lines(x, 6)):
+            c["  of which: no `unsafe` on the line or the 6 lines before (callee likely a safe fn)"] += 1
     out["nonzero_new_unchecked_targets"] = dict(c.most_common())
     # 2. arch_intrinsic / target_feature_call on aarch64: baseline NEON vs crypto extension vs not an intrinsic
     c = collections.Counter()
@@ -729,7 +811,9 @@ def cmd_breakdown():
     multi = {k: v for k, v in sites.items() if len(v) > 1}
     pairs = collections.Counter(" + ".join(sorted(v)) for v in multi.values())
     out["multi_rule_sites"] = {"sites": len(sites), "sites_with_2plus_rules": len(multi),
-                               "findings_at_those_sites": sum(len(v) for v in multi.values()),
+                               "findings_at_those_sites": sum(1 for x in findings
+                                                              if (x["crate"], x["file"], x["line"]) in multi),
+                               "site_rule_pairs_at_those_sites": sum(len(v) for v in multi.values()),
                                "top_rule_combinations": dict(pairs.most_common(12))}
     # 5. Findings inside dependency code (macro expansions attributed to another crate's source).
     out["findings_in_dependency_sources"] = sum(1 for x in findings if outside_crate(x["file"]))
@@ -765,5 +849,7 @@ if __name__ == "__main__":
         cmd_summarize()
     elif cmd == "breakdown":
         cmd_breakdown()
+    elif cmd == "pack-locks":
+        cmd_pack_locks()
     else:
         print(__doc__)

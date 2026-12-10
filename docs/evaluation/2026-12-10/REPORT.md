@@ -14,23 +14,24 @@ This evaluation runs `cargo san` on real published crates to answer two question
 | | |
 |---|---|
 | Tool | san `90245ce` (main), `nightly-2026-12-09` (rustc 1.102.0-nightly 3839a756d), 137 rule ids |
-| Top-100 crates analyzed | **100 / 100** with default features, with no san crashes or ICEs. With `--all-features`, 95 / 100; the 5 failures are the crates themselves failing to compile on this nightly or on macOS. |
+| Top-100 crates analyzed | **100 / 100** with default features, with no san crashes or ICEs. With `--all-features`, 95 / 100; the 5 failures also fail under plain `cargo check --all-features` (mutually exclusive or unstable features, and one file missing from a package). |
 | Findings (default features) | **4,091** in 68 crates (32 crates have none), from 67 of the 137 rules |
 | Cost | median **0.5 s** to re-analyze one crate, vs 0.2 s for plain `cargo check`. Summed over the 100 crates: 83.5 s vs 28.7 s, about **2.9×** |
 | Triaged sample | 284 findings across all 67 firing rules (stratified: 1–12 per rule) |
-| Real bugs in sample | **0 of 284** sampled findings. The sample is stratified, so this gives no tight bound on the real-bug rate across all 4,091 |
-| True but harmless / false alarm | **≈77% / ≈23% of all 4,091 findings** (~940 false alarms), each rule's sampled rate weighted by its finding count. The raw sample is 227 / 57 (80% / 20%) |
+| Real bugs in sample | **1 known, 0 new** of 284 sampled findings: crossbeam-utils `AtomicCell`'s racy seqlock read (a data race, so UB), already documented upstream with a fix pending (§4). The sample is stratified, so this gives no tight bound on the real-bug rate across all 4,091 |
+| False alarms | **≈23% of all 4,091 findings** (~930), each rule's sampled rate weighted by its finding count. The other ≈77% are true findings, all harmless apart from the one known bug. The raw sample is 227 true but harmless / 56 false alarm / 1 real bug |
 | RustSec advisories cited by checkers | 54; the vulnerable release builds for 43. These are the advisories the checkers were written for, so this is an in-sample test |
 | A finding lands on the advisory's code | **17** of the 43 that build (11 from the citing rule, 6 from a different rule). It is usually one finding among many from a rule that flags every use of an unsafe primitive |
-| … and disappears in the fixed release | **11** of those 17. In the other 6, the fixed code is flagged too (2), there is no fix (3), or the fixed release doesn't build (1) |
-| Unreported real bugs found | **None** |
+| … and disappears from the advisory's site in the fixed release | **11** of those 17 (in 4 of them the same rule still fires elsewhere in the fixed release). In the other 6, the fixed code is flagged too (2), there is no fix (3), or the fixed release doesn't build (1) |
+| New (unreported) real bugs found | **None** |
 
 **In one sentence:** san is fast and robust on real code, and on the advisories its checkers
 were written for it puts a finding on the buggy code in 17 of 43 that build, though usually
 as one finding among many. On mainstream crates almost everything it reports is either a
 correct `unsafe` operation (≈77%) or a misfire (≈23%).
-About a quarter of the misfires come from one rule (`arch_intrinsic` on AArch64), and most
-of the rest come from matching APIs by name instead of by resolved definition.
+About 40% of the misfires come from one rule (`arch_intrinsic` on AArch64), nearly half
+together with `target_feature_call`; most of the rest come from matching APIs by name
+instead of by resolved definition.
 
 ## Method
 
@@ -44,7 +45,9 @@ cargo san --message-format=json        # cargo-san shim → cargo check with RUS
 
 Setup details:
 - Each run used the pinned nightly, default features, and a fresh target directory.
-- Only the crate itself is analyzed; dependencies are built by plain rustc.
+- Only the crate itself is analyzed; dependencies are built by plain rustc. The exception is
+  macro expansions: 8 findings sit in code that pin-project-lite's macros expand into the
+  analyzed crate, and their spans point into pin-project-lite's source.
 - Findings are the `[san::<rule>]` diagnostics in cargo's JSON output, keyed by their primary span.
 - Platform: macOS on aarch64 (Apple silicon), 12 cores.
 - Snapshots taken on 2026-12-10:
@@ -54,14 +57,20 @@ Setup details:
 - Version choices depend on crates.io as well: new releases and yanks can change which
   versions a rerun picks, even with advisory-db pinned.
 - Each `.crate` is checked against the sha256 `cksum` in the crates.io index before it is
-  extracted.
+  extracted. After the run, all 195 cached crates used here were downloaded again, checked
+  against the index and compared file by file with the analyzed sources: all identical.
+- Dependency versions were not pinned at run time: a crate without a `Cargo.lock` (e.g.
+  smallvec 0.6.9) resolved its dependencies on 2026-12-10. The `Cargo.lock` cargo actually
+  used for each of the 195 crate versions is saved in
+  [`results/lockfiles.tar.gz`](results/lockfiles.tar.gz); `SAN_LOCKED=1` replays them with
+  `--locked`.
 
 When a build failed, the same crate was rebuilt with plain `cargo check`. That separates
 "the crate doesn't build on this nightly" from "san broke the build"; every failure was the
 former.
 
 1. **RustSec.** The script collected every `RUSTSEC-YYYY-NNNN` id in a checker source file
-   and mapped it to that file's rule ids: 54 advisories and 62 rule/advisory pairs.
+   and mapped it to that file's rule ids: 54 advisories and 61 rule/advisory pairs.
    - Versions compared: the last vulnerable release (yanked releases included) against the
      first patched release, both chosen from the advisory's `patched` / `unaffected` ranges.
    - Features: default features first. If the citing rule stayed silent, `--all-features`
@@ -70,8 +79,9 @@ former.
      advisory's code" apart from "fires somewhere in the crate".
 2. **Top 100 crates.** Each crate's latest stable version was analyzed (3 crates in
    parallel). For timing, the crate was cleaned and re-checked twice, once with san and once
-   with plain rustc; these reruns ran one at a time. The RustSec scan was running on the same
-   machine, so treat the timings as rough; e.g. one empty crate shows 4.9 s.
+   with plain rustc. Only one timing rerun ran at a time, but other crates kept building in
+   parallel and the RustSec scan was running on the same machine, so treat the timings as
+   rough; e.g. one empty crate shows 4.9 s.
 3. **Triage.** The sample was stratified by rule and spread across crates by round-robin
    (seed `20261210`):
    - rules with ≤4 findings: all of them;
@@ -80,10 +90,11 @@ former.
 
    One reader (an AI coding agent, Claude) read each finding in its source context, with the
    surrounding function opened when needed, and classified it as:
-   - **real bug**: the code can actually exhibit UB or unsoundness.
+   - **real bug**: the code can actually exhibit UB or unsoundness, whether or not the
+     problem is already known.
    - **true but harmless**: the flagged `unsafe` operation is really there and the message
-     describes it correctly, but the code upholds the precondition. Most of these are correct
-     unsafe code with a `SAFETY` comment.
+     describes it correctly, but the code upholds the precondition (whether or not a
+     `SAFETY` comment says so; that was not recorded).
    - **false alarm**: the message is wrong about the code. Typical causes:
      - wrong API (name collision);
      - a hazard that cannot occur (e.g. NEON on AArch64, a `Vec` that is `Unpin`, a union of
@@ -105,7 +116,7 @@ the raw run is in [`results/rustsec.csv`](results/rustsec.csv) and
 | … fires on the advisory's code; that site is gone in the fixed release, but the rule still fires elsewhere | 2 (fast-able 2025-0063; fruity 2021-0123, `--all-features` only) |
 | … fires on the advisory's code and *also* on the fixed code | 2 (orx-pinned-vec 2025-0106, thin-vec 2026-0103) |
 | … fires on the advisory's code; fixed release doesn't build / no fix exists | 1 / 3 (iced-x86 2021-0068; abomonation 2021-0120, shaman 2025-0113, auto_vec 2026-0133) |
-| Citing rule silent or unrelated, but **another rule** flags the advisory's code and goes quiet on the fix | 6 |
+| Citing rule silent or unrelated, but **another rule** flags the advisory's code, and that site is gone in the fixed release | 6 (futures-task and lock_api still have findings of that rule elsewhere in the fixed release) |
 | Citing rule fires, but not on the bug (no difference between vulnerable and fixed) | 2 (generic-array 2020-0146, secp256k1 2022-0070) |
 | Miss: nothing points at the bug | 24 |
 | Vulnerable release does not build on nightly-2026-12-09 | 11 |
@@ -134,14 +145,13 @@ What this says:
   among many: 1 of 69 `slice_get_unchecked` findings in iced-x86, and 1 of 3 in fast-able.
   In orx-pinned-vec and thin-vec the fixed code is flagged exactly like the buggy code. A
   user would see these bugs only by reviewing every finding of that rule.
-- **24 citations look unrelated to the advisory.** Examples:
+- **Some citations do not match the advisory's bug class.** This was not judged
+  systematically (there is no column for it), but examples from `rustsec.csv` are:
   - `inline_asm` → a smallvec `grow()` double free;
   - `target_feature_call` → two `set_len` bugs;
   - `cstr_from_bytes_unchecked` → an axum request-size DoS;
   - `vec_from_raw_parts` → an OpenSSL C buffer overflow;
   - `global_alloc_impl` → a JSON stack overflow.
-
-  This matches the 2026-11-20 citation audit on the earlier toolchain.
 
 ## 2. Top 100 crates on crates.io
 
@@ -153,7 +163,12 @@ findings per rule, timings) and every finding is in
 - Default features: all 100 build and are analyzed, with no driver panics.
 - `--all-features` ([`results/top100_allfeatures.csv`](results/top100_allfeatures.csv)):
   95 / 100. log, parking_lot, miniz_oxide, hyper and url fail under plain `cargo check` as
-  well (nightly-only or platform-specific features).
+  well. The first compiler error, recorded in the CSV:
+  - log and parking_lot have mutually exclusive features (`max_level_*`;
+    `send_guard` + `deadlock_detection`);
+  - miniz_oxide's feature combination does not compile (unresolved import);
+  - hyper's `tracing` feature needs `--cfg hyper_unstable_tracing`;
+  - url's `debugger_visualizer` feature needs a `.natvis` file that is not in the package.
 
 **Run time.** Per crate, from a clean target directory:
 
@@ -181,7 +196,8 @@ findings per rule, timings) and every finding is in
 - With `--all-features` the count grows to 15,060. 8,731 of those are `unsafe_fn_call` in
   windows-sys, one per generated `impl Default { unsafe { mem::zeroed() } }` on a
   plain-data struct. tokio goes from 45 to 1,126 findings.
-- 401 source locations are reported by two or more rules, for 819 findings in total (20%).
+- 401 source locations are reported by two or more rules. Those locations carry 874
+  findings (21%; 819 distinct location/rule pairs).
   The most common pairs:
   - `raw_ptr_deref` + `unsafecell_get` (72 locations)
   - `arch_intrinsic` + `target_feature_call` (47)
@@ -198,17 +214,18 @@ findings per rule, timings) and every finding is in
 
 | | Sampled | Real bug | True but harmless | False alarm |
 |---|---:|---:|---:|---:|
-| All rules | 284 | 0 | 227 (80%) | 57 (20%) |
-| Weighted to all 4,091 findings | | 0 | ≈77% | **≈23% (~940)** |
+| All rules | 284 | 1 (known upstream) | 227 (80%) | 56 (20%) |
+| Weighted to all 4,091 findings | | not extrapolated | ≈77% | **≈23% (~930)** |
 
-The sample is stratified by rule, so the raw 80/20 split over-represents small rules. The
-weighted row applies each rule's sampled rate to its finding count. Per-rule rates rest on
+The sample is stratified by rule, so the raw split over-represents small rules. The weighted
+row applies each rule's sampled false-alarm rate to its finding count; the one real bug is a
+single known site and is not extrapolated. Per-rule rates rest on
 1–12 samples each, so they are coarse; treat any rule with 4 samples as ±25 points. For the
-same reason, 0 real bugs in 284 sampled findings gives no tight bound on the real-bug rate
+same reason, 1 real bug in 284 sampled findings gives no tight bound on the real-bug rate
 across all 4,091.
 
-The 227 "true but harmless" findings are not a precision win. They are almost all correct
-`unsafe` code that already documents why it is sound:
+The 227 "true but harmless" findings are not a precision win: they flag correct `unsafe`
+code. The recorded reasons include:
 - **42** sit inside an `unsafe fn` that forwards the same contract to its caller (the
   finding re-states the function's own `# Safety` section).
 - **31** have the precondition discharged within a few lines in the same function: a null
@@ -217,79 +234,80 @@ The 227 "true but harmless" findings are not a precision win. They are almost al
   `slice_get_unchecked`, `Pin::new_unchecked` / `NonNull::new_unchecked` as
   `nonzero_new_unchecked`, `Pin::into_inner_unchecked` as `into_raw`).
 
-For a reviewer, the share of findings that needs any action is 0 of 284.
+For a reviewer, 1 of 284 sampled findings points at a real problem, and that one is
+already known upstream with a fix pending.
 
 ### Per-rule results
 
-| Rule | Findings | Crates | Sampled | True but harmless | False alarm | False-alarm rate |
-|---|---:|---:|---:|---:|---:|---:|
-| `unsafe_fn_call` | 1297 | 39 | 12 | 11 | 1 | 8% |
-| `ptr_arith` | 445 | 23 | 12 | 11 | 1 | 8% |
-| `arch_intrinsic` | 372 | 5 | 12 | 0 | 12 | 100% |
-| `raw_ptr_deref` | 349 | 42 | 12 | 10 | 2 | 17% |
-| `nonzero_new_unchecked` | 219 | 22 | 12 | 8 | 4 | 33% |
-| `unsafecell_get` | 134 | 12 | 12 | 12 | 0 | 0% |
-| `ptr_read` | 132 | 24 | 12 | 12 | 0 | 0% |
-| `slice_get_unchecked` | 104 | 19 | 12 | 10 | 2 | 17% |
-| `ptr_copy` | 76 | 14 | 4 | 4 | 0 | 0% |
-| `target_feature_call` | 68 | 5 | 4 | 0 | 4 | 100% |
-| `precond_violation` | 67 | 4 | 4 | 0 | 4 | 100% |
-| `slice_from_raw_parts` | 61 | 17 | 4 | 4 | 0 | 0% |
-| `str_from_utf8_unchecked` | 60 | 14 | 4 | 4 | 0 | 0% |
-| `mem_forget` | 58 | 13 | 4 | 1 | 3 | 75% |
-| `ptr_write` | 57 | 19 | 4 | 4 | 0 | 0% |
-| `pin_new_unchecked` | 39 | 8 | 4 | 3 | 1 | 25% |
-| `unwrap_unchecked` | 36 | 9 | 4 | 4 | 0 | 0% |
-| `manually_drop` | 36 | 4 | 4 | 4 | 0 | 0% |
-| `missing_send_sync_bounds` | 34 | 15 | 4 | 0 | 4 | 100% |
-| `ptr_as_ref_unchecked` | 30 | 2 | 4 | 4 | 0 | 0% |
-| `nonnull_deref` | 29 | 5 | 4 | 4 | 0 | 0% |
-| `mem_transmute` | 29 | 10 | 4 | 4 | 0 | 0% |
-| `assume_init` | 26 | 14 | 4 | 3 | 1 | 25% |
-| `unreachable_unchecked` | 26 | 8 | 4 | 4 | 0 | 0% |
-| `nonnull_new_unchecked` | 23 | 5 | 4 | 4 | 0 | 0% |
-| `union_field` | 23 | 2 | 4 | 2 | 2 | 50% |
-| `unsafe_fn_ptr` | 21 | 6 | 4 | 4 | 0 | 0% |
-| `vec_set_len` | 21 | 8 | 4 | 3 | 1 | 25% |
-| `box_from_raw` | 18 | 7 | 4 | 4 | 0 | 0% |
-| `ptr_drop_in_place` | 17 | 6 | 4 | 4 | 0 | 0% |
-| `lock_api_unsafe` | 16 | 1 | 4 | 4 | 0 | 0% |
-| `arc_from_raw` | 15 | 4 | 4 | 4 | 0 | 0% |
-| `triomphe_unchecked` | 14 | 4 | 4 | 0 | 4 | 100% |
-| `mem_transmute_copy` | 12 | 3 | 4 | 4 | 0 | 0% |
-| `into_raw` | 11 | 8 | 4 | 4 | 0 | 0% |
-| `from_bytes_unchecked` | 9 | 1 | 4 | 3 | 1 | 25% |
-| `waker_from_raw` | 9 | 5 | 4 | 2 | 2 | 50% |
-| `unchecked_int_arith` | 9 | 1 | 4 | 4 | 0 | 0% |
-| `hint_assert_unchecked` | 9 | 1 | 4 | 4 | 0 | 0% |
-| `raw_fd` | 8 | 2 | 4 | 4 | 0 | 0% |
-| `raw_allocator` | 8 | 3 | 4 | 4 | 0 | 0% |
-| `vec_from_raw_parts` | 7 | 2 | 4 | 4 | 0 | 0% |
-| `parking_lot_core_park` | 6 | 1 | 4 | 4 | 0 | 0% |
-| `alloc_size_overflow` | 5 | 1 | 4 | 4 | 0 | 0% |
-| `split_at_unchecked` | 5 | 1 | 4 | 4 | 0 | 0% |
-| `osstr_encoded_bytes` | 5 | 1 | 4 | 4 | 0 | 0% |
-| `layout_unchecked` | 4 | 2 | 4 | 4 | 0 | 0% |
-| `disjoint_unchecked_mut` | 4 | 1 | 4 | 4 | 0 | 0% |
-| `hashbrown_map_unchecked` | 3 | 1 | 3 | 3 | 0 | 0% |
-| `ptr_as_ref` | 3 | 3 | 3 | 3 | 0 | 0% |
-| `allocator_methods` | 2 | 1 | 2 | 2 | 0 | 0% |
-| `str_mutation` | 2 | 1 | 2 | 2 | 0 | 0% |
-| `static_mut` | 2 | 2 | 2 | 0 | 2 | 100% |
-| `union_wrong_field` | 2 | 2 | 2 | 0 | 2 | 100% |
-| `foreign_fn` | 2 | 1 | 2 | 2 | 0 | 0% |
-| `ptr_swap` | 1 | 1 | 1 | 1 | 0 | 0% |
-| `char_from_u32_unchecked` | 1 | 1 | 1 | 1 | 0 | 0% |
-| `bytes_buf` | 1 | 1 | 1 | 1 | 0 | 0% |
-| `float_to_int_unchecked` | 1 | 1 | 1 | 1 | 0 | 0% |
-| `arc_strong_count` | 1 | 1 | 1 | 1 | 0 | 0% |
-| `transmute_lifetime` | 1 | 1 | 1 | 1 | 0 | 0% |
-| `mem_size_of_val_raw` | 1 | 1 | 1 | 0 | 1 | 100% |
-| `zerocopy_unchecked` | 1 | 1 | 1 | 1 | 0 | 0% |
-| `mem_zeroed_generic` | 1 | 1 | 1 | 0 | 1 | 100% |
-| `arrayvec_unchecked` | 1 | 1 | 1 | 0 | 1 | 100% |
-| `use_after_free` | 1 | 1 | 1 | 0 | 1 | 100% |
-| `ownership_leak` | 1 | 1 | 1 | 1 | 0 | 0% |
+| Rule | Findings | Crates | Sampled | Real bug | True but harmless | False alarm | False-alarm rate |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `unsafe_fn_call` | 1297 | 39 | 12 | 1 | 10 | 1 | 8% |
+| `ptr_arith` | 445 | 23 | 12 | 0 | 11 | 1 | 8% |
+| `arch_intrinsic` | 372 | 5 | 12 | 0 | 0 | 12 | 100% |
+| `raw_ptr_deref` | 349 | 42 | 12 | 0 | 10 | 2 | 17% |
+| `nonzero_new_unchecked` | 219 | 22 | 12 | 0 | 8 | 4 | 33% |
+| `unsafecell_get` | 134 | 12 | 12 | 0 | 12 | 0 | 0% |
+| `ptr_read` | 132 | 24 | 12 | 0 | 12 | 0 | 0% |
+| `slice_get_unchecked` | 104 | 19 | 12 | 0 | 10 | 2 | 17% |
+| `ptr_copy` | 76 | 14 | 4 | 0 | 4 | 0 | 0% |
+| `target_feature_call` | 68 | 5 | 4 | 0 | 0 | 4 | 100% |
+| `precond_violation` | 67 | 4 | 4 | 0 | 0 | 4 | 100% |
+| `slice_from_raw_parts` | 61 | 17 | 4 | 0 | 4 | 0 | 0% |
+| `str_from_utf8_unchecked` | 60 | 14 | 4 | 0 | 4 | 0 | 0% |
+| `mem_forget` | 58 | 13 | 4 | 0 | 1 | 3 | 75% |
+| `ptr_write` | 57 | 19 | 4 | 0 | 4 | 0 | 0% |
+| `pin_new_unchecked` | 39 | 8 | 4 | 0 | 3 | 1 | 25% |
+| `unwrap_unchecked` | 36 | 9 | 4 | 0 | 4 | 0 | 0% |
+| `manually_drop` | 36 | 4 | 4 | 0 | 4 | 0 | 0% |
+| `missing_send_sync_bounds` | 34 | 15 | 4 | 0 | 0 | 4 | 100% |
+| `ptr_as_ref_unchecked` | 30 | 2 | 4 | 0 | 4 | 0 | 0% |
+| `nonnull_deref` | 29 | 5 | 4 | 0 | 4 | 0 | 0% |
+| `mem_transmute` | 29 | 10 | 4 | 0 | 4 | 0 | 0% |
+| `assume_init` | 26 | 14 | 4 | 0 | 4 | 0 | 0% |
+| `unreachable_unchecked` | 26 | 8 | 4 | 0 | 4 | 0 | 0% |
+| `nonnull_new_unchecked` | 23 | 5 | 4 | 0 | 4 | 0 | 0% |
+| `union_field` | 23 | 2 | 4 | 0 | 2 | 2 | 50% |
+| `unsafe_fn_ptr` | 21 | 6 | 4 | 0 | 4 | 0 | 0% |
+| `vec_set_len` | 21 | 8 | 4 | 0 | 3 | 1 | 25% |
+| `box_from_raw` | 18 | 7 | 4 | 0 | 4 | 0 | 0% |
+| `ptr_drop_in_place` | 17 | 6 | 4 | 0 | 4 | 0 | 0% |
+| `lock_api_unsafe` | 16 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `arc_from_raw` | 15 | 4 | 4 | 0 | 4 | 0 | 0% |
+| `triomphe_unchecked` | 14 | 4 | 4 | 0 | 0 | 4 | 100% |
+| `mem_transmute_copy` | 12 | 3 | 4 | 0 | 4 | 0 | 0% |
+| `into_raw` | 11 | 8 | 4 | 0 | 4 | 0 | 0% |
+| `from_bytes_unchecked` | 9 | 1 | 4 | 0 | 3 | 1 | 25% |
+| `waker_from_raw` | 9 | 5 | 4 | 0 | 2 | 2 | 50% |
+| `unchecked_int_arith` | 9 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `hint_assert_unchecked` | 9 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `raw_fd` | 8 | 2 | 4 | 0 | 4 | 0 | 0% |
+| `raw_allocator` | 8 | 3 | 4 | 0 | 4 | 0 | 0% |
+| `vec_from_raw_parts` | 7 | 2 | 4 | 0 | 4 | 0 | 0% |
+| `parking_lot_core_park` | 6 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `alloc_size_overflow` | 5 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `split_at_unchecked` | 5 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `osstr_encoded_bytes` | 5 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `layout_unchecked` | 4 | 2 | 4 | 0 | 4 | 0 | 0% |
+| `disjoint_unchecked_mut` | 4 | 1 | 4 | 0 | 4 | 0 | 0% |
+| `hashbrown_map_unchecked` | 3 | 1 | 3 | 0 | 3 | 0 | 0% |
+| `ptr_as_ref` | 3 | 3 | 3 | 0 | 3 | 0 | 0% |
+| `allocator_methods` | 2 | 1 | 2 | 0 | 2 | 0 | 0% |
+| `str_mutation` | 2 | 1 | 2 | 0 | 2 | 0 | 0% |
+| `static_mut` | 2 | 2 | 2 | 0 | 0 | 2 | 100% |
+| `union_wrong_field` | 2 | 2 | 2 | 0 | 0 | 2 | 100% |
+| `foreign_fn` | 2 | 1 | 2 | 0 | 2 | 0 | 0% |
+| `ptr_swap` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
+| `char_from_u32_unchecked` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
+| `bytes_buf` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
+| `float_to_int_unchecked` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
+| `arc_strong_count` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
+| `transmute_lifetime` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
+| `mem_size_of_val_raw` | 1 | 1 | 1 | 0 | 0 | 1 | 100% |
+| `zerocopy_unchecked` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
+| `mem_zeroed_generic` | 1 | 1 | 1 | 0 | 0 | 1 | 100% |
+| `arrayvec_unchecked` | 1 | 1 | 1 | 0 | 0 | 1 | 100% |
+| `use_after_free` | 1 | 1 | 1 | 0 | 0 | 1 | 100% |
+| `ownership_leak` | 1 | 1 | 1 | 0 | 1 | 0 | 0% |
 
 ### Noisiest rules, with examples
 
@@ -309,9 +327,10 @@ For a reviewer, the share of findings that needs any action is 0 of 284.
 2. **`nonzero_new_unchecked` (219, 4/12 false alarms; the rest are mislabelled).** The rule
    targets `NonZero*::new_unchecked`, but only **14 of 219** findings are NonZero calls. The
    rest:
-   - 152 are other types' `new_unchecked`. In at least 83 of these there is no `unsafe` in
-     sight because the callee is a safe fn, e.g. aho-corasick `SmallIndex::new_unchecked`,
-     regex-automata `StateID::new_unchecked`, `toml_parser::Span::new_unchecked`.
+   - 152 are other types' `new_unchecked`. 83 of these have no `unsafe` on the line or in
+     the 6 lines before it (recorded in `breakdown.json`), which suggests the callee is a
+     safe fn. Checked by hand: aho-corasick `SmallIndex::new_unchecked`, regex-automata
+     `StateID::new_unchecked` and `toml_parser::Span::new_unchecked` are all safe fns.
    - 23 are `NonNull::new_unchecked` and 19 are `Pin::new_unchecked` (each already has its
      own rule).
    - 11 have no `new_unchecked` call on the reported line at all (macro expansions, and
@@ -362,21 +381,32 @@ For a reviewer, the share of findings that needs any action is 0 of 284.
 
    On the RustSec side, `use_after_free` remains the one rule that catches a real
    double-free (smallvec 0.6.9).
-9. **`unsafe_fn_call` (1,297 findings, 32% of all; 1/12 false alarm).** Mostly accurate, but
+9. **`unsafe_fn_call` (1,297 findings, 32% of all; 1/12 false alarm, 1/12 real bug).** Mostly accurate, but
    it restates "uphold the callee's preconditions" at every call of every `unsafe fn`. That
    includes `#[target_feature]` safe fns called from matching contexts with no `unsafe`
-   block (sha2 `store_state`, the one false alarm).
+   block (sha2 `store_state`, the one false alarm). The real bug in its sample is the
+   crossbeam `AtomicCell` read below.
 
 ## 4. Real bugs
 
-**No real, unreported bug was found.** None of the 284 triaged findings is a real bug. The
-RustSec part found nothing new either: every hit was on an already-published advisory.
+**No new real bug was found.** One of the 284 triaged findings is a real bug, but it is
+already known upstream. The RustSec part found nothing new either: every hit was on an
+already-published advisory.
 
-The closest thing to a real issue is crossbeam-utils' `AtomicCell` seqlock fallback
-(`atomic_cell.rs:1101`). It performs a racy `read_volatile` and discards the value if the
-stamp changed. Its own comment says this is technically a data race; the problem is known
-upstream, so it is classified true-but-harmless here. Nothing was filed or reported
-anywhere.
+The known bug is in crossbeam-utils 0.8.23's `AtomicCell` lock-based fallback
+(`src/atomic/atomic_cell.rs:1101`, finding #3546, `unsafe_fn_call`). `atomic_load` first
+tries an optimistic `ptr::read_volatile` without the lock, then discards the value if the
+seqlock stamp changed. A concurrent locked writer makes that read a data race, which is UB
+even if the value is thrown away. It is well known:
+- the code comment says "In theory, data races are *always* UB";
+- it is listed in the unsafe-code-guidelines
+  [deliberate UB list](https://github.com/rust-lang/unsafe-code-guidelines/blob/master/resources/deliberate-ub.md);
+- a fix is open as [crossbeam#1219](https://github.com/crossbeam-rs/crossbeam/pull/1219);
+- a 2026-06 report, [crossbeam#1269](https://github.com/crossbeam-rs/crossbeam/issues/1269),
+  was closed as a duplicate of it.
+
+san's finding is generic ("uphold `read_volatile`'s preconditions"); it does not say "data
+race". Nothing was filed or reported anywhere.
 
 ## Limitations
 
@@ -390,6 +420,8 @@ anywhere.
   contracts); those were taken at face value.
 - **Small per-rule samples.** Per-rule rates rest on 1–12 samples, and 70 of the 137 rules
   never fired on the top 100 crates, so nothing is known about their precision here.
+- **Dependency versions.** They were resolved on the day of the run rather than pinned in
+  advance; the lockfiles actually used are saved, so later runs can replay them.
 - **Builds limited by the nightly.** RustSec versions that don't build on
   nightly-2026-12-09 (11 vulnerable, plus iced-x86's fixed 1.11.0) could not be evaluated.
   No attempt was made to patch them.
@@ -405,20 +437,25 @@ python3 -I san_eval.py top-allfeatures         # ~10 min; results/top100_allfeat
 python3 -I san_eval.py sample 4 12 100         # writes results/triage.csv (keeps existing verdicts)
 python3 -I san_eval.py summarize               # results/per_rule.csv
 python3 -I san_eval.py breakdown               # results/breakdown.json
+python3 -I san_eval.py pack-locks              # results/lockfiles.tar.gz
 ```
+
+Set `SAN_LOCKED=1` to reuse the published dependency versions from
+`results/lockfiles.tar.gz` (cargo runs with `--locked`).
 
 **Run this only in a throwaway VM, container or separate user account with no
 credentials** (no SSH keys or agent, no GitHub/cloud tokens, no cargo registry token).
 It builds a few hundred downloaded crates, and their build scripts and proc macros run
 during `cargo check`. The script passes cargo only an allowlisted environment (`PATH`,
-`HOME`, `USER`, `LANG`, `TERM`, `TMPDIR`, `CARGO_HOME`, `RUSTUP_HOME` and the toolchain
-variables it sets) and clears `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and
+`HOME`, `USER`, `LANG`, `TERM`, `TMPDIR`, `CARGO_HOME`, `RUSTUP_HOME`, proxy and CA
+variables such as `HTTPS_PROXY` and `SSL_CERT_FILE`, and the toolchain variables it sets) and clears `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and
 `CARGO_BUILD_RUSTFLAGS`, but a build script can still read any file the account can.
 
 Downloads and target directories go to `$SAN_SCRATCH` (default `~/san-eval-scratch`),
 outside the repo. Paths in the results are relative to the crate root; paths outside it
-are written as `$SAN_SCRATCH/…` (e.g. build-script output) or `$CARGO_HOME/…` (dependency
-sources, e.g. pin-project-lite macro expansions). `SAN_JOBS` (default 3) sets how many
+are written as `$SAN_SCRATCH/…` (e.g. build-script output), `$CARGO_HOME/…` (dependency
+sources, e.g. pin-project-lite macro expansions) or `$TMPDIR/…`; any other absolute path
+under a home or temp directory keeps only its file name. `SAN_JOBS` (default 3) sets how many
 crates `top` analyzes at once. `SAN_ADVISORY_DB_REV` (default `94bf588`) pins advisory-db.
 
 Re-running `top` today pulls whatever the latest crate versions are. To reproduce these

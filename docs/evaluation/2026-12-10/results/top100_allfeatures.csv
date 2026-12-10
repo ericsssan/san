@@ -25,7 +25,7 @@ rank,crate,version,status,reason,findings,total_s,findings_by_rule
 24,serde_json,1.0.157,ok,,25,3.5,ptr_write=7 str_from_utf8_unchecked=6 ptr_arith=6 mem_transmute=3 raw_ptr_deref=1 unreachable_unchecked=1 vec_set_len=1
 25,autocfg,1.5.1,ok,,0,0.4,
 26,heck,0.5.0,ok,,0,0.4,
-27,log,0.4.35,crate_build_failed,error: could not compile `log` (lib) due to 2 previous errors,0,4.2,
+27,log,0.4.35,crate_build_failed,error: multiple max_level_* features set at src/lib.rs:378,0,5.0,
 28,once_cell,1.21.4,ok,,35,1.4,raw_ptr_deref=10 unsafecell_get=6 unwrap_unchecked=5 slice_get_unchecked=4 parking_lot_core_park=2 nonzero_new_unchecked=2 box_from_raw=2 missing_send_sync_bounds=1 unsafe_fn_call=1 ptr_read=1 ptr_as_ref=1
 29,cc,1.13.0,ok,,41,2.2,unsafe_fn_call=13 nonzero_new_unchecked=9 mem_transmute=5 raw_fd=4 pin_new_unchecked=2 raw_ptr_deref=2 unsafecell_get=2 slice_get_unchecked=2 waker_from_raw=1 assume_init=1
 30,regex-automata,0.4.19,ok,,87,6.4,nonzero_new_unchecked=30 precond_violation=20 from_bytes_unchecked=9 slice_from_raw_parts=9 slice_get_unchecked=6 raw_ptr_deref=5 unsafecell_get=3 unwrap_unchecked=2 missing_send_sync_bounds=1 vec_set_len=1 box_from_raw=1
@@ -45,7 +45,7 @@ rank,crate,version,status,reason,findings,total_s,findings_by_rule
 44,windows_x86_64_msvc,0.53.1,ok,,0,0.6,
 45,sha2,0.11.3,ok,,213,1.5,arch_intrinsic=203 unsafe_fn_call=6 ptr_arith=2 target_feature_call=2
 46,pin-project-lite,0.2.19,ok,,3,0.2,ptr_drop_in_place=1 ptr_read=1 ptr_write=1
-47,parking_lot,0.13.0,crate_build_failed,error: could not compile `parking_lot` (lib) due to 1 previous error,0,1.9,
+47,parking_lot,0.13.0,crate_build_failed,error: the `send_guard` and `deadlock_detection` features cannot be used together at src/lib.rs:36,0,2.5,
 48,mio,1.2.5,ok,,56,1.4,raw_fd=38 unsafe_fn_call=7 raw_ptr_deref=5 nonzero_new_unchecked=1 vec_set_len=1 slice_from_raw_parts=1 ptr_arith=1 ptr_copy=1 waker_from_raw=1
 49,http,1.6.0,ok,,61,1.2,raw_ptr_deref=20 str_from_utf8_unchecked=19 unsafe_fn_call=11 ptr_arith=6 ptr_read=3 missing_send_sync_bounds=1 assume_init=1
 50,strsim,0.11.1,ok,,0,0.6,
@@ -75,10 +75,10 @@ rank,crate,version,status,reason,findings,total_s,findings_by_rule
 74,futures-task,0.3.34,ok,,40,0.7,pin_new_unchecked=6 box_from_raw=6 slice_get_unchecked=5 unsafe_fn_call=4 arc_from_raw=4 triomphe_unchecked=4 into_raw=3 waker_from_raw=2 raw_ptr_deref=2 missing_send_sync_bounds=1 ptr_read=1 nonzero_new_unchecked=1 unsafe_fn_ptr=1
 75,scopeguard,1.2.0,ok,,5,0.8,ptr_read=3 missing_send_sync_bounds=1 manually_drop=1
 76,typenum,1.20.1,ok,,0,16.4,
-77,miniz_oxide,0.9.1,crate_build_failed,error: could not compile `miniz_oxide` (lib) due to 9 previous errors,0,12.1,
+77,miniz_oxide,0.9.1,crate_build_failed,error[E0432]: unresolved import `crate::StreamResult` at src/deflate/stream.rs:8,0,3.7,
 78,shlex,2.0.1,ok,,4,1.1,str_from_utf8_unchecked=4
 79,fastrand,2.5.0,ok,,0,1.2,
-80,hyper,1.13.1,crate_build_failed,error: could not compile `hyper` (lib) due to 2 previous errors,0,11.8,
+80,hyper,1.13.1,crate_build_failed,"error: The `tracing` feature is unstable, and requires the `RUSTFLAGS='--cfg hyper_unstable_tracing'` environment variable to be set. at src/trace.rs:6",0,2.7,
 81,rustls,0.23.48,ok,,8,50.2,unsafe_fn_call=7 raw_ptr_deref=1
 82,crossbeam-utils,0.8.23,ok,,67,3.3,raw_ptr_deref=21 unsafecell_get=12 mem_transmute_copy=7 ptr_read=5 mem_forget=4 ptr_write=4 missing_send_sync_bounds=3 unsafe_fn_call=3 slice_get_unchecked=2 union_wrong_field=1 ptr_drop_in_place=1 assume_init=1 into_raw=1 arc_from_raw=1 triomphe_unchecked=1
 83,percent-encoding,2.3.2,ok,,4,0.7,str_from_utf8_unchecked=4
@@ -89,7 +89,7 @@ rank,crate,version,status,reason,findings,total_s,findings_by_rule
 88,futures-sink,0.3.34,ok,,4,0.6,pin_new_unchecked=2 slice_get_unchecked=2
 89,errno,0.3.15,ok,,7,2.1,unsafe_fn_call=2 raw_ptr_deref=2 foreign_fn=2 str_from_utf8_unchecked=1
 90,toml_datetime,1.1.3+spec-1.1.0,ok,,0,3.2,
-91,url,2.5.9,crate_build_failed,error: could not compile `url` (lib) due to 1 previous error,0,10.5,
+91,url,2.5.9,crate_build_failed,error: couldn't read src/../../debug_metadata/url.natvis: No such file or directory (os error 2) at src/lib.rs:148,0,4.4,
 92,time,0.3.55,ok,,294,8.6,nonzero_new_unchecked=108 unsafe_fn_call=50 precond_violation=37 ptr_arith=25 ptr_copy=17 unwrap_unchecked=15 hint_assert_unchecked=9 mem_transmute=8 str_from_utf8_unchecked=8 unreachable_unchecked=5 slice_get_unchecked=4 time_tz_unchecked=3 raw_ptr_deref=2 slice_from_raw_parts=1 assume_init=1 foreign_fn=1
 93,tracing-core,0.1.36,ok,,17,0.6,raw_ptr_deref=7 unsafe_fn_call=6 static_mut=1 ptr_as_ref=1 into_raw=1 ownership_leak=1
 94,ppv-lite86,0.2.21,ok,,43,5.4,unsafe_fn_call=27 union_field=16

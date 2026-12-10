@@ -1,6 +1,7 @@
 {
  "nonzero_new_unchecked_targets": {
   "other type's new_unchecked": 152,
+  "  of which: no `unsafe` on the line or the 6 lines before (callee likely a safe fn)": 83,
   "NonNull::new_unchecked": 23,
   "Pin::new_unchecked": 19,
   "NonZero*::new_unchecked": 14,
@@ -32,7 +33,8 @@
  "multi_rule_sites": {
   "sites": 3459,
   "sites_with_2plus_rules": 401,
-  "findings_at_those_sites": 819,
+  "findings_at_those_sites": 874,
+  "site_rule_pairs_at_those_sites": 819,
   "top_rule_combinations": {
    "raw_ptr_deref + unsafecell_get": 72,
    "arch_intrinsic + target_feature_call": 47,
