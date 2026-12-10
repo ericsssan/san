@@ -1,0 +1,55 @@
+{
+ "nonzero_new_unchecked_targets": {
+  "other type's new_unchecked": 152,
+  "NonNull::new_unchecked": 23,
+  "Pin::new_unchecked": 19,
+  "NonZero*::new_unchecked": 14,
+  "no new_unchecked on the line (macro/desugaring)": 10,
+  ".await desugaring": 1
+ },
+ "aarch64_feature_findings": {
+  "arch_intrinsic: baseline NEON intrinsic": 252,
+  "arch_intrinsic: crypto-extension intrinsic": 72,
+  "target_feature_call: requires only neon (aarch64 baseline)": 66,
+  "arch_intrinsic: not an intrinsic (crate's own fn)": 48,
+  "target_feature_call: requires [neon, sha2]": 1,
+  "target_feature_call: requires [neon, sha2, sha3]": 1
+ },
+ "precond_violation_callees": {
+  "SignedDuration::new_unchecked (arg[1] to be nonzero)": 16,
+  "StateID::new_unchecked (arg[0] to be nonzero)": 14,
+  "Time::__from_hms_nanos_unchecked (arg[0] to be nonzero)": 12,
+  "Timestamp::__new_unchecked (arg[0] to be nonzero)": 8,
+  "PatternID::new_unchecked (arg[0] to be nonzero)": 6,
+  "LazyStateID::new (arg[0] to be nonzero)": 5,
+  "<4>::new (arg[0] to be nonzero)": 1,
+  "<1>::new (arg[0] to be nonzero)": 1,
+  "<2>::new (arg[0] to be nonzero)": 1,
+  "<3>::new (arg[0] to be nonzero)": 1,
+  "PtrInner<'a, [u8]>>::try_cast_into (arg[0] to be nonzero)": 1,
+  "UtcOffset::__from_hms_unchecked (arg[0] to be nonzero)": 1
+ },
+ "multi_rule_sites": {
+  "sites": 3459,
+  "sites_with_2plus_rules": 401,
+  "findings_at_those_sites": 819,
+  "top_rule_combinations": {
+   "raw_ptr_deref + unsafecell_get": 72,
+   "arch_intrinsic + target_feature_call": 47,
+   "ptr_arith + raw_ptr_deref": 38,
+   "nonzero_new_unchecked + precond_violation": 36,
+   "ptr_as_ref_unchecked + unsafecell_get": 25,
+   "nonnull_new_unchecked + nonzero_new_unchecked": 19,
+   "ptr_arith + ptr_read": 19,
+   "ptr_arith + ptr_copy": 19,
+   "ptr_arith + ptr_write": 17,
+   "pin_new_unchecked + slice_get_unchecked": 15,
+   "arc_from_raw + triomphe_unchecked": 14,
+   "nonzero_new_unchecked + pin_new_unchecked": 12
+  }
+ },
+ "findings_in_dependency_sources": 8,
+ "triage_locally_evident": 31,
+ "triage_wrong_rule_id": 11,
+ "triage_unsafe_fn_forwarding": 42
+}

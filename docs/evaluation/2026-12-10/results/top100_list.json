@@ -1,0 +1,502 @@
+[
+ {
+  "crate": "hashbrown",
+  "version": "0.17.2",
+  "downloads": 3473828705
+ },
+ {
+  "crate": "syn",
+  "version": "3.0.10",
+  "downloads": 3435585906
+ },
+ {
+  "crate": "getrandom",
+  "version": "0.4.4",
+  "downloads": 2958158768
+ },
+ {
+  "crate": "bitflags",
+  "version": "2.13.2",
+  "downloads": 2512944297
+ },
+ {
+  "crate": "rand_core",
+  "version": "0.10.1",
+  "downloads": 2469601768
+ },
+ {
+  "crate": "rand",
+  "version": "0.10.5",
+  "downloads": 2446541483
+ },
+ {
+  "crate": "base64",
+  "version": "0.23.1",
+  "downloads": 2208715443
+ },
+ {
+  "crate": "libc",
+  "version": "0.2.191",
+  "downloads": 2182903915
+ },
+ {
+  "crate": "quote",
+  "version": "1.0.47",
+  "downloads": 2168855748
+ },
+ {
+  "crate": "proc-macro2",
+  "version": "1.0.107",
+  "downloads": 2156986712
+ },
+ {
+  "crate": "windows-sys",
+  "version": "0.101.0",
+  "downloads": 2124537083
+ },
+ {
+  "crate": "indexmap",
+  "version": "2.14.2",
+  "downloads": 2088969342
+ },
+ {
+  "crate": "thiserror-impl",
+  "version": "2.0.21",
+  "downloads": 2078466014
+ },
+ {
+  "crate": "thiserror",
+  "version": "2.0.21",
+  "downloads": 2078322355
+ },
+ {
+  "crate": "itertools",
+  "version": "0.15.0",
+  "downloads": 2029199245
+ },
+ {
+  "crate": "cfg-if",
+  "version": "1.0.5",
+  "downloads": 1958069284
+ },
+ {
+  "crate": "memchr",
+  "version": "2.8.4",
+  "downloads": 1936748793
+ },
+ {
+  "crate": "unicode-ident",
+  "version": "1.0.27",
+  "downloads": 1908026712
+ },
+ {
+  "crate": "serde",
+  "version": "1.0.230",
+  "downloads": 1890835722
+ },
+ {
+  "crate": "regex-syntax",
+  "version": "0.8.12",
+  "downloads": 1865542664
+ },
+ {
+  "crate": "rand_chacha",
+  "version": "0.10.0",
+  "downloads": 1833958564
+ },
+ {
+  "crate": "itoa",
+  "version": "1.0.19",
+  "downloads": 1833781598
+ },
+ {
+  "crate": "serde_derive",
+  "version": "1.0.230",
+  "downloads": 1800936929
+ },
+ {
+  "crate": "serde_json",
+  "version": "1.0.157",
+  "downloads": 1799243185
+ },
+ {
+  "crate": "autocfg",
+  "version": "1.5.1",
+  "downloads": 1717223467
+ },
+ {
+  "crate": "heck",
+  "version": "0.5.0",
+  "downloads": 1715950903
+ },
+ {
+  "crate": "log",
+  "version": "0.4.35",
+  "downloads": 1701513206
+ },
+ {
+  "crate": "once_cell",
+  "version": "1.21.4",
+  "downloads": 1696487627
+ },
+ {
+  "crate": "cc",
+  "version": "1.13.0",
+  "downloads": 1686320979
+ },
+ {
+  "crate": "regex-automata",
+  "version": "0.4.19",
+  "downloads": 1659899253
+ },
+ {
+  "crate": "socket2",
+  "version": "0.6.5",
+  "downloads": 1643197438
+ },
+ {
+  "crate": "smallvec",
+  "version": "1.16.6",
+  "downloads": 1626096504
+ },
+ {
+  "crate": "digest",
+  "version": "0.11.3",
+  "downloads": 1569369590
+ },
+ {
+  "crate": "rustix",
+  "version": "1.1.6",
+  "downloads": 1560232446
+ },
+ {
+  "crate": "block-buffer",
+  "version": "0.12.2",
+  "downloads": 1537291857
+ },
+ {
+  "crate": "regex",
+  "version": "1.13.2",
+  "downloads": 1531501346
+ },
+ {
+  "crate": "aho-corasick",
+  "version": "1.1.5",
+  "downloads": 1531476676
+ },
+ {
+  "crate": "cpufeatures",
+  "version": "0.3.2",
+  "downloads": 1497131619
+ },
+ {
+  "crate": "linux-raw-sys",
+  "version": "0.12.1",
+  "downloads": 1470153023
+ },
+ {
+  "crate": "ryu",
+  "version": "1.0.23",
+  "downloads": 1459789077
+ },
+ {
+  "crate": "clap",
+  "version": "4.6.10",
+  "downloads": 1450949873
+ },
+ {
+  "crate": "parking_lot_core",
+  "version": "0.10.0",
+  "downloads": 1433871433
+ },
+ {
+  "crate": "bytes",
+  "version": "1.12.2",
+  "downloads": 1420641421
+ },
+ {
+  "crate": "windows_x86_64_msvc",
+  "version": "0.53.1",
+  "downloads": 1405775303
+ },
+ {
+  "crate": "sha2",
+  "version": "0.11.3",
+  "downloads": 1403659272
+ },
+ {
+  "crate": "pin-project-lite",
+  "version": "0.2.19",
+  "downloads": 1402684010
+ },
+ {
+  "crate": "parking_lot",
+  "version": "0.13.0",
+  "downloads": 1399916181
+ },
+ {
+  "crate": "mio",
+  "version": "1.2.5",
+  "downloads": 1398750116
+ },
+ {
+  "crate": "http",
+  "version": "1.6.0",
+  "downloads": 1394890542
+ },
+ {
+  "crate": "strsim",
+  "version": "0.11.1",
+  "downloads": 1387953850
+ },
+ {
+  "crate": "num-traits",
+  "version": "0.2.19",
+  "downloads": 1374521215
+ },
+ {
+  "crate": "version_check",
+  "version": "0.9.5",
+  "downloads": 1369858763
+ },
+ {
+  "crate": "either",
+  "version": "1.19.0",
+  "downloads": 1359990863
+ },
+ {
+  "crate": "crypto-common",
+  "version": "0.2.2",
+  "downloads": 1356758699
+ },
+ {
+  "crate": "windows_x86_64_gnu",
+  "version": "0.53.1",
+  "downloads": 1354254484
+ },
+ {
+  "crate": "windows-targets",
+  "version": "0.53.5",
+  "downloads": 1348112304
+ },
+ {
+  "crate": "windows_aarch64_msvc",
+  "version": "0.53.1",
+  "downloads": 1345318576
+ },
+ {
+  "crate": "windows_i686_msvc",
+  "version": "0.53.1",
+  "downloads": 1342208046
+ },
+ {
+  "crate": "windows_i686_gnu",
+  "version": "0.53.1",
+  "downloads": 1340045142
+ },
+ {
+  "crate": "winnow",
+  "version": "1.0.5",
+  "downloads": 1332131298
+ },
+ {
+  "crate": "semver",
+  "version": "1.0.28",
+  "downloads": 1326577094
+ },
+ {
+  "crate": "tokio",
+  "version": "1.54.1",
+  "downloads": 1321684510
+ },
+ {
+  "crate": "lock_api",
+  "version": "0.5.0",
+  "downloads": 1310463936
+ },
+ {
+  "crate": "anyhow",
+  "version": "1.0.105",
+  "downloads": 1293983970
+ },
+ {
+  "crate": "lazy_static",
+  "version": "1.5.1",
+  "downloads": 1289085932
+ },
+ {
+  "crate": "windows_aarch64_gnullvm",
+  "version": "0.53.1",
+  "downloads": 1287915695
+ },
+ {
+  "crate": "windows_x86_64_gnullvm",
+  "version": "0.53.1",
+  "downloads": 1287790562
+ },
+ {
+  "crate": "zerocopy",
+  "version": "0.8.66",
+  "downloads": 1284552063
+ },
+ {
+  "crate": "futures-core",
+  "version": "0.3.34",
+  "downloads": 1283017113
+ },
+ {
+  "crate": "toml",
+  "version": "1.2.3+spec-1.1.0",
+  "downloads": 1270698232
+ },
+ {
+  "crate": "idna",
+  "version": "1.1.0",
+  "downloads": 1270307333
+ },
+ {
+  "crate": "futures-util",
+  "version": "0.3.34",
+  "downloads": 1267265242
+ },
+ {
+  "crate": "slab",
+  "version": "0.4.12",
+  "downloads": 1264709115
+ },
+ {
+  "crate": "futures-task",
+  "version": "0.3.34",
+  "downloads": 1263998081
+ },
+ {
+  "crate": "scopeguard",
+  "version": "1.2.0",
+  "downloads": 1259142431
+ },
+ {
+  "crate": "typenum",
+  "version": "1.20.1",
+  "downloads": 1256978035
+ },
+ {
+  "crate": "miniz_oxide",
+  "version": "0.9.1",
+  "downloads": 1253816682
+ },
+ {
+  "crate": "shlex",
+  "version": "2.0.1",
+  "downloads": 1253663149
+ },
+ {
+  "crate": "fastrand",
+  "version": "2.5.0",
+  "downloads": 1249939064
+ },
+ {
+  "crate": "hyper",
+  "version": "1.13.1",
+  "downloads": 1248600009
+ },
+ {
+  "crate": "rustls",
+  "version": "0.23.48",
+  "downloads": 1239335126
+ },
+ {
+  "crate": "crossbeam-utils",
+  "version": "0.8.23",
+  "downloads": 1230631124
+ },
+ {
+  "crate": "percent-encoding",
+  "version": "2.3.2",
+  "downloads": 1228957792
+ },
+ {
+  "crate": "generic-array",
+  "version": "1.4.5",
+  "downloads": 1220599852
+ },
+ {
+  "crate": "equivalent",
+  "version": "1.0.3",
+  "downloads": 1207333094
+ },
+ {
+  "crate": "http-body",
+  "version": "1.1.0",
+  "downloads": 1201555504
+ },
+ {
+  "crate": "futures-channel",
+  "version": "0.3.34",
+  "downloads": 1194112070
+ },
+ {
+  "crate": "futures-sink",
+  "version": "0.3.34",
+  "downloads": 1193660231
+ },
+ {
+  "crate": "errno",
+  "version": "0.3.15",
+  "downloads": 1188224774
+ },
+ {
+  "crate": "toml_datetime",
+  "version": "1.1.3+spec-1.1.0",
+  "downloads": 1186059422
+ },
+ {
+  "crate": "url",
+  "version": "2.5.9",
+  "downloads": 1184543325
+ },
+ {
+  "crate": "time",
+  "version": "0.3.55",
+  "downloads": 1180484650
+ },
+ {
+  "crate": "tracing-core",
+  "version": "0.1.36",
+  "downloads": 1179368246
+ },
+ {
+  "crate": "ppv-lite86",
+  "version": "0.2.21",
+  "downloads": 1174900105
+ },
+ {
+  "crate": "tracing",
+  "version": "0.1.44",
+  "downloads": 1169211204
+ },
+ {
+  "crate": "clap_lex",
+  "version": "1.1.2",
+  "downloads": 1158583607
+ },
+ {
+  "crate": "rustc-hash",
+  "version": "2.1.4",
+  "downloads": 1151610231
+ },
+ {
+  "crate": "toml_edit",
+  "version": "0.25.21+spec-1.1.0",
+  "downloads": 1146171645
+ },
+ {
+  "crate": "futures-io",
+  "version": "0.3.34",
+  "downloads": 1132123206
+ },
+ {
+  "crate": "tempfile",
+  "version": "3.27.0",
+  "downloads": 1103997412
+ }
+]

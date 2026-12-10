@@ -1,0 +1,8 @@
+{
+ "san_commit": "90245ce",
+ "toolchain": "nightly-2026-12-09",
+ "rustc": "rustc 1.102.0-nightly (3839a756d 2026-12-08)",
+ "rules": 137,
+ "advisory_db": "94bf588",
+ "date": "2026-12-10"
+}

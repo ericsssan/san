@@ -1,0 +1,285 @@
+id,crate,version,rule,file,line,verdict,reason
+2629,semver,1.0.28,alloc_size_overflow,src/identifier.rs,137,true_harmless,"semver identifier: size=varint+len bounded by string length (<=isize::MAX on 64-bit), 32-bit path asserts; documented SAFETY"
+2639,semver,1.0.28,alloc_size_overflow,src/identifier.rs,224,true_harmless,semver clone path re-allocates an existing allocation's size; same bound; duplicate of the Layout finding two lines up
+2630,semver,1.0.28,alloc_size_overflow,src/identifier.rs,139,true_harmless,same site as #2629 (alloc of the layout already flagged); size bounded by invariant
+2638,semver,1.0.28,alloc_size_overflow,src/identifier.rs,222,true_harmless,same as #2639 (Layout of an already-allocated size)
+196,hashbrown,0.17.2,allocator_methods,src/raw.rs,3121,true_harmless,hashbrown free_buckets is an unsafe fn forwarding its contract; ptr/layout come from allocation_info
+255,hashbrown,0.17.2,allocator_methods,src/raw.rs,4075,true_harmless,hashbrown RawIntoIter::drop frees the table with the layout recorded at allocation
+3573,crossbeam-utils,0.8.23,arc_from_raw,src/sync/parker.rs,291,true_harmless,crossbeam Unparker::from_raw is an unsafe fn whose documented contract is exactly Arc::from_raw's
+3461,futures-task,0.3.34,arc_from_raw,src/waker.rs,47,true_harmless,futures-task waker vtable: data is an Arc::into_raw pointer by RawWaker contract
+3348,futures-util,0.3.34,arc_from_raw,src/stream/futures_unordered/task.rs,263,true_harmless,futures-util waker vtable wake_by_ref: ManuallyDrop keeps refcount balanced
+2708,tokio,1.54.1,arc_from_raw,src/runtime/park.rs,421,true_harmless,tokio park.rs waker clone: increment paired with from_raw in the new RawWaker; same site also reported by arc_strong_count (#2711)
+2711,tokio,1.54.1,arc_strong_count,src/runtime/park.rs,421,true_harmless,duplicate of #2708 under a second rule; refcount balanced
+21,hashbrown,0.17.2,arch_intrinsic,src/control/group/neon.rs,87,false_alarm,"hashbrown neon.rs: NEON is a baseline feature of every aarch64 target, so the SIGILL claim cannot happen (and the hint suggests is_x86_feature_detected)"
+441,base64,0.23.1,arch_intrinsic,src/engine/simd.rs,309,false_alarm,"base64 simd.rs NEON ops: baseline on aarch64, no SIGILL possible"
+2470,sha2,0.11.3,arch_intrinsic,src/sha512/aarch64_sha3.rs,191,false_alarm,"sha2 vld1q_u64 inside #[target_feature(enable = ""neon"")] fn on a reference-derived pointer; NEON is baseline"
+1010,memchr,2.8.4,arch_intrinsic,src/memchr.rs,590,false_alarm,"memchr2_raw is memchr's own (non-intrinsic) function, misclassified as an AArch64 intrinsic"
+1795,aho-corasick,1.1.5,arch_intrinsic,src/packed/vector.rs,665,false_alarm,aho-corasick vextq_u8: NEON is baseline on aarch64
+19,hashbrown,0.17.2,arch_intrinsic,src/control/group/neon.rs,86,false_alarm,hashbrown vcltz_s8: NEON is baseline on aarch64
+487,base64,0.23.1,arch_intrinsic,src/engine/simd.rs,385,false_alarm,base64 vandq_u32: NEON is baseline on aarch64
+2397,sha2,0.11.3,arch_intrinsic,src/sha512/aarch64_sha3.rs,106,false_alarm,"sha2 vsha512su0q_u64 inside the sha3 kernel, which is only entered after runtime sha3_hwcap detection (see #2472)"
+948,memchr,2.8.4,arch_intrinsic,src/arch/aarch64/neon/memchr.rs,377,false_alarm,"memchr One::rfind_raw is memchr's own method, not an intrinsic"
+1787,aho-corasick,1.1.5,arch_intrinsic,src/packed/vector.rs,644,false_alarm,aho-corasick vorrq_u8: NEON is baseline on aarch64
+18,hashbrown,0.17.2,arch_intrinsic,src/control/group/neon.rs,86,false_alarm,hashbrown vreinterpret_s8_u8 (a no-op cast): NEON is baseline on aarch64
+458,base64,0.23.1,arch_intrinsic,src/engine/simd.rs,345,false_alarm,base64 vdupq_n_u8: NEON is baseline on aarch64
+3517,hyper,1.13.1,arrayvec_unchecked,src/rt/timer.rs,129,false_alarm,"hyper calls Pin::into_inner_unchecked, misidentified as ArrayVec::into_inner_unchecked"
+3445,slab,0.4.12,assume_init,src/lib.rs,855,true_harmless,slab get_disjoint_mut: loop initializes all N elements before assume_init (SAFETY comment)
+1349,smallvec,1.16.6,assume_init,src/lib.rs,797,false_alarm,smallvec MaybeUninit::<MaybeUninit<A>>::uninit().assume_init() is always sound; no bytes need to be initialized
+3208,zerocopy,0.8.66,assume_init,src/lib.rs,3700,true_harmless,zerocopy: assume_init after T::is_safe validated the bytes
+549,itertools,0.15.0,assume_init,src/next_array.rs,83,true_harmless,itertools next_array: assume_init only when len == N (all initialized)
+1160,once_cell,1.21.4,box_from_raw,src/race.rs,420,true_harmless,"once_cell race: ptr from Box::into_raw 8 lines above, CAS failed so still uniquely owned (locally evident)"
+2159,bytes,1.12.2,box_from_raw,src/bytes.rs,1393,true_harmless,bytes shared_to_vec: Shared is Box-allocated and ref_cnt CAS 1->0 proves uniqueness
+3482,futures-task,0.3.34,box_from_raw,src/future_obj.rs,238,true_harmless,futures-task UnsafeFutureObj::drop for Box<dyn Future>: trait contract says ptr came from into_raw
+1985,parking_lot_core,0.10.0,box_from_raw,src/parking_lot.rs,246,true_harmless,parking_lot_core: frees the table it just Box::into_raw'd after losing the CAS (locally evident)
+2102,bytes,1.12.2,bytes_buf,src/buf/buf_mut.rs,1635,true_harmless,bytes Vec chunk_mut: ptr.add(len) valid for cap-len bytes (locally evident)
+402,rand,0.10.5,char_from_u32_unchecked,src/distr/other.rs,122,true_harmless,rand char sampling maps the range around the surrogate gap before from_u32_unchecked (locally evident)
+275,hashbrown,0.17.2,disjoint_unchecked_mut,src/map.rs,1589,true_harmless,hashbrown deprecated get_many_unchecked_mut is an unsafe fn forwarding the same contract
+278,hashbrown,0.17.2,disjoint_unchecked_mut,src/map.rs,1767,true_harmless,hashbrown get_disjoint_unchecked_mut_inner is an unsafe fn forwarding the same contract
+333,hashbrown,0.17.2,disjoint_unchecked_mut,src/table.rs,1553,true_harmless,hashbrown HashTable::get_disjoint_unchecked_mut is an unsafe fn forwarding to RawTable
+334,hashbrown,0.17.2,disjoint_unchecked_mut,src/table.rs,1564,true_harmless,hashbrown deprecated alias forwarding the same unsafe contract
+2592,num-traits,0.2.19,float_to_int_unchecked,src/cast.rs,284,true_harmless,"num-traits: float range (MIN-1, MAX+1) checked before to_int_unchecked (macro, documented)"
+3786,errno,0.3.15,foreign_fn,src/unix.rs,53,true_harmless,errno: libc errno-location pointer is always valid for the calling thread
+3788,errno,0.3.15,foreign_fn,src/unix.rs,58,true_harmless,"errno: same extern fn as #3786, write through the thread-local errno pointer"
+1198,regex-automata,0.4.19,from_bytes_unchecked,src/dfa/sparse.rs,1052,true_harmless,regex-automata sparse DFA from_bytes_unchecked (unsafe fn) forwarding its contract to Transitions
+1173,regex-automata,0.4.19,from_bytes_unchecked,src/dfa/dense.rs,2428,true_harmless,regex-automata dense DFA from_bytes_unchecked forwarding its contract to StartTable
+1171,regex-automata,0.4.19,from_bytes_unchecked,src/dfa/dense.rs,2346,true_harmless,regex-automata DFA::from_bytes validates every table right after from_bytes_unchecked
+1205,regex-automata,0.4.19,from_bytes_unchecked,src/dfa/accel.rs,431,false_alarm,"regex-automata Accel::from_bytes_unchecked is a safe fn (""cannot sacrifice memory safety"") and the length byte is checked on the line above; the UB claim is wrong"
+287,hashbrown,0.17.2,hashbrown_map_unchecked,src/map.rs,3834,true_harmless,hashbrown replace_key asserts key equivalence right before replace_key_unchecked (locally evident)
+311,hashbrown,0.17.2,hashbrown_map_unchecked,src/set.rs,1103,true_harmless,hashbrown HashSet::insert_unique_unchecked is an unsafe fn forwarding the same contract
+315,hashbrown,0.17.2,hashbrown_map_unchecked,src/set.rs,1129,true_harmless,hashbrown HashSet::replace: key came from entry_ref lookup of the same value
+3913,time,0.3.55,hint_assert_unchecked,src/time.rs,506,true_harmless,time duration_until: bounds follow from subtracting two in-range values (documented)
+3910,time,0.3.55,hint_assert_unchecked,src/time.rs,497,true_harmless,time duration_until: same reasoning as #3913
+3907,time,0.3.55,hint_assert_unchecked,src/time.rs,486,true_harmless,time duration_until: same reasoning as #3913
+3911,time,0.3.55,hint_assert_unchecked,src/time.rs,500,true_harmless,time duration_until: same reasoning as #3913
+3992,tracing-core,0.1.36,into_raw,src/dispatcher.rs,318,true_harmless,"tracing-core: deliberate, documented leak of the global subscriber Arc"
+3483,futures-task,0.3.34,into_raw,src/future_obj.rs,244,true_harmless,futures-task UnsafeFutureObj::into_raw is paired with from_raw in drop by trait contract
+3516,hyper,1.13.1,into_raw,src/rt/timer.rs,129,true_harmless,hyper Pin::into_inner_unchecked on an already-pinned value re-pinned immediately; reported under rule into_raw (wrong rule id) and again as #3517
+3753,futures-channel,0.3.34,into_raw,src/mpsc/queue.rs,83,true_harmless,"futures-channel MPSC node allocation, freed via Box::from_raw in pop/Drop"
+44,hashbrown,0.17.2,layout_unchecked,src/raw.rs,235,true_harmless,hashbrown: len checked against isize::MAX on the line above (locally evident)
+2621,semver,1.0.28,layout_unchecked,src/identifier.rs,137,true_harmless,semver: same site as #2629 (third rule on one line)
+2634,semver,1.0.28,layout_unchecked,src/identifier.rs,222,true_harmless,semver: same site as #2638
+2640,semver,1.0.28,layout_unchecked,src/identifier.rs,253,true_harmless,semver drop: layout recomputed from the allocation's own header
+2787,lock_api,0.5.0,lock_api_unsafe,src/remutex.rs,371,true_harmless,lock_api remutex try_lock: raw.try_lock() succeeded on the line above (locally evident)
+2786,lock_api,0.5.0,lock_api_unsafe,src/remutex.rs,352,true_harmless,lock_api remutex lock: raw.lock() on the line above (locally evident)
+2830,lock_api,0.5.0,lock_api_unsafe,src/rwlock.rs,661,true_harmless,lock_api rwlock try_write: guard obtained on the line above (locally evident)
+2791,lock_api,0.5.0,lock_api_unsafe,src/remutex.rs,563,true_harmless,lock_api remutex try_lock_for: lock acquired on the line above (locally evident)
+3497,scopeguard,1.2.0,manually_drop,src/lib.rs,366,true_harmless,scopeguard into_inner drops the closure exactly once through ManuallyDrop
+3193,zerocopy,0.8.66,manually_drop,src/wrappers.rs,366,true_harmless,"zerocopy WriteBackOnDrop::drop takes the ManuallyDrop once, in Drop"
+4051,tracing,0.1.44,manually_drop,src/instrument.rs,285,true_harmless,tracing Instrumented PinnedDrop drops the inner value exactly once (documented)
+2911,lock_api,0.5.0,manually_drop,src/rwlock.rs,2603,true_harmless,lock_api upgradable guard taken under abort_on_panic and restored by defer
+3444,slab,0.4.12,mem_forget,src/lib.rs,596,false_alarm,slab compact: forgets a cleanup guard on the success path; no raw pointers or ownership to hand off
+2527,parking_lot,0.13.0,mem_forget,src/util.rs,19,false_alarm,parking_lot abort_on_panic forgets a zero-sized AbortOnDrop guard; nothing to leak
+3422,futures-util,0.3.34,mem_forget,src/stream/futures_unordered/mod.rs,595,true_harmless,futures-util FuturesUnordered::drop deliberately leaks one Arc on panic (documented)
+2631,semver,1.0.28,mem_forget,src/identifier.rs,174,false_alarm,"semver is_empty forgets an inline ""empty"" sentinel to avoid Drop recursion; owns no resource"
+3140,zerocopy,0.8.66,mem_size_of_val_raw,src/pointer/mod.rs,373,false_alarm,"zerocopy PtrInner::size_of_val_raw is zerocopy's own safe method, misidentified as core::mem::size_of_val_raw by name"
+2599,winnow,1.0.5,mem_transmute,src/stream/bstr.rs,36,true_harmless,winnow BStr is repr(transparent) over [u8]; &[u8] -> &BStr transmute is the standard newtype cast
+1122,log,0.4.35,mem_transmute,src/lib.rs,1437,true_harmless,log: MAX_LOG_LEVEL_FILTER only ever holds a LevelFilter discriminant (documented)
+3938,time,0.3.55,mem_transmute,src/timestamp.rs,109,true_harmless,"time Timestamp -> i128: compiler-checked size, no padding (documented)"
+2622,semver,1.0.28,mem_transmute,src/identifier.rs,116,true_harmless,semver: [u8; 8] -> Identifier with nonzero head proven by input (documented)
+1464,rustix,1.1.6,mem_transmute_copy,src/weak.rs,111,true_harmless,rustix weak fn pointer: get() asserts size_of::<F>() == size_of::<usize>() before initialize()
+3556,crossbeam-utils,0.8.23,mem_transmute_copy,src/atomic/atomic_cell.rs,1174,true_harmless,crossbeam AtomicCell: transmute_copy only taken after the atomic! macro's size/align check; the T -> () instantiation is a dead macro arm
+3665,generic-array,1.4.5,mem_transmute_copy,src/sequence.rs,673,true_harmless,"generic-array remove: transmute_copy to a one-shorter array (size shrinks), source is ManuallyDrop"
+1462,rustix,1.1.6,mem_transmute_copy,src/weak.rs,76,true_harmless,"rustix weak: assert_eq!(size_of::<F>(), size_of::<usize>()) on line 68 (locally evident)"
+3213,zerocopy,0.8.66,mem_zeroed_generic,src/lib.rs,3902,false_alarm,"zerocopy FromZeros::new_zeroed: FromZeros is an unsafe trait guaranteeing all-zeros is valid, so mem::zeroed::<Self>() is fine"
+3033,zerocopy,0.8.66,missing_send_sync_bounds,src/util/mod.rs,39,false_alarm,zerocopy SendSyncPhantomData holds only PhantomData; no T value exists to cross threads
+3496,scopeguard,1.2.0,missing_send_sync_bounds,src/lib.rs,435,false_alarm,scopeguard Sync impl requires T: Sync; F is never reachable through &ScopeGuard (documented)
+1126,once_cell,1.21.4,missing_send_sync_bounds,src/lib.rs,1280,false_alarm,once_cell Lazy: Sync via OnceCell<T>: Sync and F: Send is the correct bound (documented); the T: Sync claim is wrong
+1340,smallvec,1.16.6,missing_send_sync_bounds,src/lib.rs,2430,false_alarm,smallvec Send bound is on A::Item (the stored type); A is only the array-shape marker
+2721,lock_api,0.5.0,nonnull_deref,src/guard.rs,34,true_harmless,lock_api SharedGuardData::as_ref is an unsafe fn forwarding the contract
+2028,parking_lot_core,0.10.0,nonnull_deref,src/parking_lot.rs,842,true_harmless,parking_lot_core wait queue walked under the bucket lock; nodes are live ThreadData
+117,hashbrown,0.17.2,nonnull_deref,src/raw.rs,1309,true_harmless,hashbrown get_disjoint_unchecked_mut (unsafe fn) forwarding its disjointness contract
+1344,smallvec,1.16.6,nonnull_deref,src/lib.rs,451,true_harmless,smallvec Drain::drop: vec pointer is the &'a mut SmallVec the Drain borrows
+3057,zerocopy,0.8.66,nonnull_new_unchecked,src/util/mod.rs,959,true_harmless,zerocopy: pointer derived from a NonNull (locally evident)
+2646,semver,1.0.28,nonnull_new_unchecked,src/identifier.rs,292,true_harmless,"semver ptr_to_repr sets the MSB, so the pointer cannot be null (locally evident)"
+3002,anyhow,1.0.105,nonnull_new_unchecked,src/error.rs,868,true_harmless,anyhow: addr_of! of a field of a valid ErrorImpl is non-null
+132,hashbrown,0.17.2,nonnull_new_unchecked,src/raw.rs,1608,true_harmless,"hashbrown: allocation succeeded, ctrl_offset within the block"
+51,hashbrown,0.17.2,nonzero_new_unchecked,src/raw.rs,472,true_harmless,hashbrown Bucket::next_n: NonNull::new_unchecked inside an unsafe fn whose contract keeps the pointer in the table; reported under the NonZero rule (wrong rule id)
+3471,futures-task,0.3.34,nonzero_new_unchecked,src/future_obj.rs,84,true_harmless,"futures-task LocalFutureObj::poll: Pin::new_unchecked on the owned, never-moved future; reported under the NonZero rule (wrong rule id)"
+3512,hyper,1.13.1,nonzero_new_unchecked,src/rt/timer.rs,130,true_harmless,"hyper: Pin::new_unchecked on an already-pinned value; wrong rule id (NonZero), and the same line is also reported by pin rules"
+3956,time,0.3.55,nonzero_new_unchecked,src/timestamp.rs,1399,true_harmless,time: 1e9 - nanosecond is provably in 1..=999_999_999 (documented)
+3093,zerocopy,0.8.66,nonzero_new_unchecked,src/pointer/inner.rs,425,true_harmless,zerocopy: NonNull::new_unchecked on an in-allocation pointer (documented); wrong rule id (NonZero)
+2716,tokio,1.54.1,nonzero_new_unchecked,src/lib.rs,644,false_alarm,"tokio async_trace_leaf: the only ""new_unchecked"" is the compiler's Pin::new_unchecked from .await desugaring; no unsafe in the source"
+1806,aho-corasick,1.1.5,nonzero_new_unchecked,src/util/primitives.rs,228,false_alarm,aho-corasick SmallIndex::new_unchecked is a safe fn wrapping a u32; no invariant can cause UB
+3409,futures-util,0.3.34,nonzero_new_unchecked,src/stream/futures_unordered/mod.rs,537,true_harmless,futures-util FuturesUnordered: Pin::new_unchecked on a future that never moves again (documented); wrong rule id (NonZero)
+384,getrandom,0.4.4,nonzero_new_unchecked,src/error.rs,154,true_harmless,getrandom: NonZero::new_unchecked(CUSTOM_START + n) with CUSTOM_START > 0 (documented)
+1358,smallvec,1.16.6,nonzero_new_unchecked,src/lib.rs,1178,true_harmless,smallvec drain: NonNull::new_unchecked(self as *mut _) from a reference; wrong rule id (NonZero)
+3234,toml,1.2.3+spec-1.1.0,nonzero_new_unchecked,src/de/parser/document.rs,403,false_alarm,toml_parser::Span::new_unchecked is a safe constructor (called without unsafe); no UB possible
+1189,regex-automata,0.4.19,nonzero_new_unchecked,src/dfa/onepass.rs,2345,false_alarm,regex-automata StateID::new_unchecked is a safe fn (called without unsafe); no UB possible
+4061,clap_lex,1.1.2,osstr_encoded_bytes,src/ext.rs,235,true_harmless,clap_lex split_once splits encoded bytes at a &str needle boundary (documented)
+4060,clap_lex,1.1.2,osstr_encoded_bytes,src/ext.rs,234,true_harmless,clap_lex split_once: same as #4061
+4059,clap_lex,1.1.2,osstr_encoded_bytes,src/ext.rs,207,true_harmless,clap_lex strip_prefix: removes a &str prefix (UTF-8 boundary)
+4063,clap_lex,1.1.2,osstr_encoded_bytes,src/ext.rs,281,true_harmless,clap_lex split_at is an unsafe fn whose contract is the UTF-8 boundary
+3993,tracing-core,0.1.36,ownership_leak,src/dispatcher.rs,332,true_harmless,"tracing-core set_global_default: the Arc::into_raw leak is real but intentional (global subscriber lives forever, documented)"
+2483,parking_lot,0.13.0,parking_lot_core_park,src/once.rs,524,true_harmless,parking_lot Once park: closures trivial; timed_out unreachable because no timeout is given
+2478,parking_lot,0.13.0,parking_lot_core_park,src/once.rs,436,true_harmless,parking_lot Once park: closures documented to satisfy the contract
+2494,parking_lot,0.13.0,parking_lot_core_park,src/raw_condvar.rs,214,true_harmless,parking_lot condvar park: closures only touch atomics and the queue state
+2522,parking_lot,0.13.0,parking_lot_core_park,src/raw_rwlock.rs,1033,true_harmless,parking_lot rwlock park: closures documented to satisfy the contract
+3272,futures-util,0.3.34,pin_new_unchecked,src/future/future/shared.rs,325,true_harmless,futures-util Shared: future stored in the Arc'd inner is never moved
+3778,futures-sink,0.3.34,pin_new_unchecked,src/lib.rs,177,false_alarm,"futures-sink: Pin<&mut Vec<T>>::get_unchecked_mut — Vec<T> is Unpin, so the stated hazard cannot occur"
+4055,tracing,0.1.44,pin_new_unchecked,src/instrument.rs,308,true_harmless,tracing Instrumented: projection to the ManuallyDrop'd inner is structural (documented)
+3491,futures-task,0.3.34,pin_new_unchecked,src/future_obj.rs,280,true_harmless,"futures-task Pin<Box<dyn Future>>::into_raw: pointer handed to UnsafeFutureObj, rebuilt as Pin<Box> in drop"
+1215,regex-automata,0.4.19,precond_violation,src/hybrid/dfa.rs,4306,false_alarm,regex-automata LazyStateID::new is a checked constructor (returns Result) and 0 is a valid id; no nonzero precondition exists
+1543,aho-corasick,1.1.5,precond_violation,src/dfa.rs,629,false_alarm,aho-corasick StateID::new_unchecked is a safe const fn wrapping a u32; no nonzero precondition exists
+3942,time,0.3.55,precond_violation,src/timestamp.rs,257,false_alarm,"time Timestamp::__new_unchecked needs seconds in range (0 included); the nonzero claim is wrong, and the range is checked above"
+3134,zerocopy,0.8.66,precond_violation,src/pointer/ptr.rs,1147,false_alarm,zerocopy PtrInner::try_cast_into has no nonzero argument precondition; spurious summary
+2962,anyhow,1.0.105,ptr_arith,src/ensure.rs,72,true_harmless,anyhow ensure Buf: s.len() <= remaining checked on the lines above (locally evident)
+2192,bytes,1.12.2,ptr_arith,src/bytes_mut.rs,666,true_harmless,"bytes BytesMut::reserve_inner: off is the vec position, so ptr.sub(off) returns to the buffer start"
+560,memchr,2.8.4,ptr_arith,src/arch/all/memchr.rs,160,true_harmless,"memchr: len > LOOP_BYTES established above, so end.sub(LOOP_BYTES) stays in range (locally evident)"
+169,hashbrown,0.17.2,ptr_arith,src/raw.rs,2631,true_harmless,hashbrown RawTableInner::ctrl is an unsafe fn with index < num_ctrl_bytes contract
+1139,once_cell,1.21.4,ptr_arith,src/imp_std.rs,276,false_alarm,once_cell strict-provenance polyfill: wrapping_offset is a safe op and the result is the intended address
+1827,linux-raw-sys,0.12.1,ptr_arith,src/aarch64/general.rs,2984,true_harmless,linux-raw-sys bindgen raw_set_bit (unsafe fn): offset within the bitfield storage
+1319,socket2,0.6.5,ptr_arith,src/sys/unix.rs,894,true_harmless,socket2 path_bytes: offset 0 or 1 into sun_path (documented)
+516,libc,0.2.191,ptr_arith,src/unix/bsd/apple/mod.rs,4604,true_harmless,libc CMSG_DATA is an unsafe fn mirroring the C macro
+1587,aho-corasick,1.1.5,ptr_arith,src/packed/teddy/generic.rs,197,true_harmless,aho-corasick teddy: loop keeps cur + V::BYTES <= end
+1919,ryu,1.0.23,ptr_arith,src/pretty/mod.rs,106,true_harmless,ryu format32 (unsafe fn): writes within the caller-sized buffer
+3453,slab,0.4.12,ptr_arith,src/lib.rs,950,true_harmless,"slab get2_unchecked_mut is an unsafe fn whose contract is in-bounds, distinct keys"
+3720,generic-array,1.4.5,ptr_arith,src/lib.rs,1056,true_harmless,generic-array chunks_with_remainder: num_in_chunks <= slice.len() (locally evident)
+1156,once_cell,1.21.4,ptr_as_ref,src/race.rs,261,true_harmless,once_cell OnceRef::get: AtomicPtr holds null or a &'a T
+3312,futures-util,0.3.34,ptr_as_ref,src/stream/stream/flatten_unordered.rs,229,true_harmless,futures-util flatten_unordered: inner waker accessed only when not POLLING (documented state machine)
+3990,tracing-core,0.1.36,ptr_as_ref,src/callsite.rs,469,true_harmless,tracing-core callsite registry is a list of &'static callsites
+2741,lock_api,0.5.0,ptr_as_ref_unchecked,src/mutex.rs,632,true_harmless,lock_api MutexGuard::try_map: the guard holds the lock
+1984,parking_lot_core,0.10.0,ptr_as_ref_unchecked,src/parking_lot.rs,223,true_harmless,parking_lot_core get_hashtable: null checked on line 219 (locally evident)
+2914,lock_api,0.5.0,ptr_as_ref_unchecked,src/rwlock.rs,2661,true_harmless,lock_api: exclusive lock acquired just above (documented)
+2078,parking_lot_core,0.10.0,ptr_as_ref_unchecked,src/word_lock.rs,60,true_harmless,parking_lot_core with_thread_data: null replaced by a stack ThreadData on line 56 (locally evident)
+3209,zerocopy,0.8.66,ptr_copy,src/lib.rs,3645,true_harmless,zerocopy: copies size_of::<T>() bytes from a length-checked source into MaybeUninit<T> (documented)
+2626,semver,1.0.28,ptr_copy,src/identifier.rs,155,true_harmless,semver: writes len bytes into the freshly sized allocation (documented)
+1315,socket2,0.6.5,ptr_copy,src/sys/unix.rs,750,true_harmless,socket2 unix path: length checked against sun_path above (locally evident)
+1438,smallvec,1.16.6,ptr_copy,src/lib.rs,2039,true_harmless,smallvec insert_from_slice: reserve + assert!(index <= len) above (locally evident)
+3621,generic-array,1.4.5,ptr_drop_in_place,src/iter.rs,214,true_harmless,generic-array IntoIter::nth drops exactly the live sub-range (documented)
+2473,pin-project-lite,0.2.19,ptr_drop_in_place,src/lib.rs,1819,true_harmless,pin-project-lite UnsafeDropInPlaceGuard: constructor is unsafe and carries the contract
+551,itertools,0.15.0,ptr_drop_in_place,src/next_array.rs,118,true_harmless,itertools ArrayBuilder::drop drops only the initialized prefix
+1446,smallvec,1.16.6,ptr_drop_in_place,src/lib.rs,2371,true_harmless,smallvec Drop for inline storage drops the live slice once
+1508,block-buffer,0.12.2,ptr_read,src/sealed.rs,44,true_harmless,block-buffer get_pos (unsafe fn): last byte of an eager buffer is always initialized
+2217,bytes,1.12.2,ptr_read,src/bytes_mut.rs,1163,true_harmless,bytes shallow_clone is an unsafe fn whose contract covers the aliasing copy
+2684,tokio,1.54.1,ptr_read,src/loom/std/atomic_u16.rs,29,true_harmless,tokio AtomicU16::unsync_load is an unsafe fn with a documented no-concurrent-mutation contract
+2767,lock_api,0.5.0,ptr_read,src/mutex.rs,1052,true_harmless,lock_api try_map: ptr::read of the guard followed by mem::forget(s) (locally evident)
+2540,http,1.6.0,ptr_read,src/header/map.rs,2710,true_harmless,"http header map IntoIter: each entry is read once, the Vec's len was set to 0 beforehand"
+1154,once_cell,1.21.4,ptr_read,src/race.rs,95,true_harmless,once_cell race::OnceNonZeroUsize get_unchecked: caller contract (documented)
+2651,semver,1.0.28,ptr_read,src/identifier.rs,321,true_harmless,semver inline_len (unsafe fn): aligned 8-byte read of the inline repr (documented)
+308,hashbrown,0.17.2,ptr_read,src/scopeguard.rs,35,true_harmless,hashbrown ScopeGuard::into_inner reads value and closure out of a ManuallyDrop once
+3499,scopeguard,1.2.0,ptr_read,src/lib.rs,473,true_harmless,scopeguard Drop reads the two ManuallyDrop fields exactly once
+1559,aho-corasick,1.1.5,ptr_read,src/packed/pattern.rs,405,true_harmless,aho-corasick is_equal_raw: caller guarantees n bytes readable; unaligned loads by design
+542,itertools,0.15.0,ptr_read,src/either_or_both.rs,395,true_harmless,"itertools insert_left: read from a reference, written back before any panic point"
+3577,crossbeam-utils,0.8.23,ptr_read,src/sync/sharded_lock.rs,362,true_harmless,crossbeam ShardedLock: reads each initialized write guard once to release it (documented)
+191,hashbrown,0.17.2,ptr_swap,src/raw.rs,3076,true_harmless,hashbrown rehash_in_place swaps two distinct bucket slots
+3658,generic-array,1.4.5,ptr_write,src/sequence.rs,537,true_harmless,generic-array concat writes two halves into a MaybeUninit of the summed size
+543,itertools,0.15.0,ptr_write,src/either_or_both.rs,397,true_harmless,"itertools EitherOrBoth::insert_left: read then write back, no panic in between"
+42,hashbrown,0.17.2,ptr_write,src/control/tag.rs,80,true_harmless,hashbrown fill_tag: write_bytes over a [MaybeUninit<Tag>] slice of its own length
+1399,smallvec,1.16.6,ptr_write,src/lib.rs,1599,true_harmless,smallvec insert_many: writes inside reserved capacity under a drop guard
+2628,semver,1.0.28,raw_allocator,src/identifier.rs,139,true_harmless,semver: layout size is nonzero and the null return is handled on the next line (locally evident)
+2157,bytes,1.12.2,raw_allocator,src/bytes.rs,1348,true_harmless,"bytes Shared::drop: dealloc with the (cap, 1) layout the Vec<u8> buffer was allocated with"
+1375,smallvec,1.16.6,raw_allocator,src/lib.rs,1362,true_harmless,"smallvec try_grow: realloc with the old layout, null handled"
+2635,semver,1.0.28,raw_allocator,src/identifier.rs,224,true_harmless,"semver clone: nonzero size, null handled on the next line (locally evident)"
+1336,socket2,0.6.5,raw_fd,src/sys/unix.rs,3040,true_harmless,socket2 From<Socket> for OwnedFd: fd comes straight from into_raw (locally evident)
+1467,rustix,1.1.6,raw_fd,src/backend/libc/conv.rs,50,true_harmless,rustix owned_fd: hands the fd's ownership to a libc call that consumes it
+1322,socket2,0.6.5,raw_fd,src/sys/unix.rs,952,true_harmless,socket2 socket_into_raw: ownership transfer by design (paired with socket_from_raw)
+1468,rustix,1.1.6,raw_fd,src/backend/libc/conv.rs,143,true_harmless,"rustix ret_owned_fd is an unsafe fn whose contract is ""raw is an owned fd from libc"""
+552,itertools,0.15.0,raw_ptr_deref,src/next_array.rs,133,true_harmless,itertools slice_assume_init_mut: pointer derived from a &mut on the same line; precondition is in the unsafe fn contract
+507,libc,0.2.191,raw_ptr_deref,src/unix/bsd/mod.rs,541,true_harmless,libc FD_ISSET is an unsafe fn mirroring the C macro; validity is the caller's contract
+2773,lock_api,0.5.0,raw_ptr_deref,src/remutex.rs,99,true_harmless,lock_api remutex: writes the guard slot right after acquiring the mutex (documented)
+1868,ryu,1.0.23,raw_ptr_deref,src/pretty/exponent.rs,25,true_harmless,ryu write_exponent3 (unsafe fn): result buffer sized by caller contract
+3027,anyhow,1.0.105,raw_ptr_deref,src/ptr.rs,120,true_harmless,anyhow Ref::deref is an unsafe fn forwarding validity to the caller
+2683,tokio,1.54.1,raw_ptr_deref,src/io/read_buf.rs,343,true_harmless,tokio slice_assume_init_mut (unsafe fn): reference-derived pointer cast; init is the caller's contract
+1826,linux-raw-sys,0.12.1,raw_ptr_deref,src/aarch64/general.rs,2960,true_harmless,linux-raw-sys bindgen raw_get_bit (unsafe fn): offset within storage
+408,rand,0.10.5,raw_ptr_deref,src/rngs/thread.rs,241,true_harmless,rand ThreadRng: Rc<UnsafeCell<..>> is !Send and the &mut never escapes the call (documented)
+394,getrandom,0.4.4,raw_ptr_deref,src/util.rs,25,true_harmless,getrandom slice_as_uninit: &[T] -> &[MaybeUninit<T>] from a reference (layout-compatible)
+1428,smallvec,1.16.6,raw_ptr_deref,src/lib.rs,1821,true_harmless,smallvec dedup_by: r and w-1 both < len inside the loop
+1058,regex-syntax,0.8.12,raw_ptr_deref,src/hir/mod.rs,397,false_alarm,regex-syntax Hir::repetition has no raw pointer; finding sits on the closing brace (Box move-out / drop glue in MIR)
+3991,tracing-core,0.1.36,raw_ptr_deref,src/dispatcher.rs,324,false_alarm,"tracing-core: the ""raw pointer write"" is the static mut GLOBAL_DISPATCH assignment lowered by MIR; no raw pointer in source, and the write is guarded by GLOBAL_INIT"
+2662,semver,1.0.28,slice_from_raw_parts,src/identifier.rs,401,true_harmless,semver ptr_as_str (unsafe fn): reads the header-declared length of its own allocation
+3721,generic-array,1.4.5,slice_from_raw_parts,src/lib.rs,1055,true_harmless,generic-array chunks_with_remainder: counts derived from slice.len() (locally evident)
+3217,zerocopy,0.8.66,slice_from_raw_parts,src/lib.rs,6142,true_harmless,zerocopy IntoBytes::as_bytes (documented proof)
+2960,anyhow,1.0.105,slice_from_raw_parts,src/ensure.rs,50,true_harmless,anyhow ensure Buf::as_str: only the written prefix (initialized ASCII) is viewed
+1858,ryu,1.0.23,slice_get_unchecked,src/f2s_intrinsics.rs,93,true_harmless,ryu: q is bounded by the algorithm (debug_assert on the line above)
+3511,hyper,1.13.1,slice_get_unchecked,src/rt/io.rs,548,true_harmless,"hyper pin_as_deref_mut polyfill (sound, mirrors Pin::as_deref_mut); Pin::get_unchecked_mut reported under slice_get_unchecked (wrong rule id)"
+3563,crossbeam-utils,0.8.23,slice_get_unchecked,src/sync/once_lock.rs,51,false_alarm,"crossbeam OnceLock::get_unchecked is crossbeam's own ""value is initialized"" accessor (guarded by once.is_completed()), not slice indexing; the bounds message does not apply"
+3266,futures-util,0.3.34,slice_get_unchecked,$CARGO_HOME/registry/src/index.crates.io-1949cf8c6b5b557f/pin-project-lite-0.2.17/src/lib.rs,1188,true_harmless,pin-project-lite project_replace macro expansion (sound); reported under slice_get_unchecked (wrong rule id)
+4049,tracing,0.1.44,slice_get_unchecked,$CARGO_HOME/registry/src/index.crates.io-1949cf8c6b5b557f/pin-project-lite-0.2.16/src/lib.rs,1054,true_harmless,pin-project-lite projection macro (sound); Pin::get_unchecked_mut reported under slice_get_unchecked (wrong rule id)
+3691,generic-array,1.4.5,slice_get_unchecked,src/internal.rs,394,true_harmless,generic-array IntrusiveArrayConsumer::drop: position <= N invariant
+1418,smallvec,1.16.6,slice_get_unchecked,src/lib.rs,1737,true_harmless,smallvec retain: read < original_len (documented)
+3087,zerocopy,0.8.66,slice_get_unchecked,src/pointer/inner.rs,324,false_alarm,zerocopy PtrInner::slice_unchecked (its own method) misidentified as the deprecated str::slice_unchecked; message is about the wrong API
+1087,itoa,1.0.19,slice_get_unchecked,src/lib.rs,392,true_harmless,"itoa: pair < 100, so the DECIMAL_PAIRS index is in bounds"
+1056,unicode-ident,1.0.27,slice_get_unchecked,src/lib.rs,278,true_harmless,unicode-ident: generated trie guarantees in-bounds leaf offsets
+3450,slab,0.4.12,slice_get_unchecked,src/lib.rs,881,true_harmless,slab::get_unchecked is an unsafe fn forwarding the bounds contract
+2598,either,1.19.0,slice_get_unchecked,src/lib.rs,449,true_harmless,either as_pin_mut: standard pin projection (documented); wrong rule id
+3102,zerocopy,0.8.66,split_at_unchecked,src/pointer/inner.rs,610,true_harmless,zerocopy: split_at <= len promised by validate_cast_and_convert_metadata (documented)
+3069,zerocopy,0.8.66,split_at_unchecked,src/byte_slice.rs,359,true_harmless,zerocopy SplitByteSlice for RefMut forwards the caller's precondition
+3207,zerocopy,0.8.66,split_at_unchecked,src/lib.rs,3520,true_harmless,"zerocopy: split_at from checked_sub, so <= len (locally evident)"
+3068,zerocopy,0.8.66,split_at_unchecked,src/byte_slice.rs,339,true_harmless,zerocopy SplitByteSlice for Ref forwards the caller's precondition
+1121,log,0.4.35,static_mut,src/lib.rs,455,false_alarm,log LOGGER is not unguarded: written once under the STATE atomic CAS and read only after STATE == INITIALIZED (documented)
+3988,tracing-core,0.1.36,static_mut,src/dispatcher.rs,202,false_alarm,"tracing-core GLOBAL_DISPATCH is written once under the GLOBAL_INIT atomic state machine, read only after INITIALIZED"
+3253,idna,1.1.0,str_from_utf8_unchecked,src/uts46.rs,1028,true_harmless,idna: prefix known ASCII (documented)
+3840,time,0.3.55,str_from_utf8_unchecked,src/num_fmt.rs,153,true_harmless,time str_from_raw_parts is an unsafe fn with UTF-8 in its contract
+3594,percent-encoding,2.3.2,str_from_utf8_unchecked,src/lib.rs,163,true_harmless,percent-encoding: bytes not needing encoding are ASCII (documented)
+1100,serde_json,1.0.157,str_from_utf8_unchecked,src/ser.rs,2106,true_harmless,serde_json format_escaped_str: splits a &str only at ASCII bytes
+403,rand,0.10.5,str_mutation,src/distr/other.rs,172,true_harmless,rand Alphanumeric appends ASCII alphanumerics only
+404,rand,0.10.5,str_mutation,src/distr/other.rs,189,true_harmless,rand Alphabetic appends ASCII letters only
+1796,aho-corasick,1.1.5,target_feature_call,src/packed/vector.rs,665,false_alarm,"aho-corasick vextq_u8: NEON is baseline on aarch64; the suggested is_x86_feature_detected!(""neon"") does not exist"
+15,hashbrown,0.17.2,target_feature_call,src/control/group/neon.rs,69,false_alarm,hashbrown vceq_u8: NEON is baseline on aarch64
+2472,sha2,0.11.3,target_feature_call,src/sha512.rs,77,false_alarm,sha2 aarch64_sha3::compress is called only after the runtime sha3_hwcap::get() check on the line above
+495,base64,0.23.1,target_feature_call,src/engine/simd.rs,451,false_alarm,base64 neon_encode: NEON is baseline on aarch64 and the enclosing unsafe fn documents it
+3039,zerocopy,0.8.66,transmute_lifetime,src/util/macro_util.rs,783,true_harmless,zerocopy transmute_ref: documented size/alignment/lifetime proof
+3326,futures-util,0.3.34,triomphe_unchecked,src/stream/futures_unordered/iter.rs,70,false_alarm,"futures-util uses alloc::sync::Arc, not triomphe; the triomphe rule misidentifies the crate (same site also reported by arc_from_raw)"
+2707,tokio,1.54.1,triomphe_unchecked,src/runtime/park.rs,404,false_alarm,"tokio uses std::sync::Arc, not triomphe"
+3466,futures-task,0.3.34,triomphe_unchecked,src/waker.rs,59,false_alarm,"futures-task uses alloc::sync::Arc, not triomphe"
+3574,crossbeam-utils,0.8.23,triomphe_unchecked,src/sync/parker.rs,291,false_alarm,"crossbeam uses std Arc, not triomphe (duplicate of #3573)"
+3095,zerocopy,0.8.66,unchecked_int_arith,src/pointer/inner.rs,418,true_harmless,zerocopy: caller promises start <= end (documented)
+3075,zerocopy,0.8.66,unchecked_int_arith,src/layout.rs,540,true_harmless,zerocopy: caller guarantees no overflow (documented)
+3076,zerocopy,0.8.66,unchecked_int_arith,src/layout.rs,545,true_harmless,zerocopy: padding fits by construction (documented)
+3079,zerocopy,0.8.66,unchecked_int_arith,src/layout.rs,1926,true_harmless,"zerocopy: caller promises the product is representable (documented, Kani-checked)"
+1027,memchr,2.8.4,union_field,src/memmem/searcher.rs,858,true_harmless,"memchr prefilter_kind_neon: unsafe fn whose contract is ""neon field is set"""
+4038,ppv-lite86,0.2.21,union_field,src/generic.rs,156,false_alarm,"ppv-lite86 vec128_storage: every union field is a plain integer array, so any bit pattern is valid; no read can be UB"
+1021,memchr,2.8.4,union_field,src/memmem/searcher.rs,431,true_harmless,"memchr searcher_kind_neon: unsafe fn whose contract is ""neon field is set"""
+4046,ppv-lite86,0.2.21,union_field,src/generic.rs,505,false_alarm,ppv-lite86 vec128_storage integer-array union; reading .q is always valid
+3051,zerocopy,0.8.66,union_wrong_field,src/util/mod.rs,334,false_alarm,"zerocopy transmute via #[repr(C)] union (documented idiom, size-equal, caller-checked); not type confusion"
+3531,crossbeam-utils,0.8.23,union_wrong_field,src/atomic/atomic_cell.rs,110,false_alarm,"crossbeam const transmute_copy_by_val via repr(C) union with size assert; the ""immediate UB"" claim is wrong"
+897,memchr,2.8.4,unreachable_unchecked,src/arch/generic/memchr.rs,1139,true_harmless,memchr generic find: idx < len follows from find_raw's contract (documented hint)
+1060,itoa,1.0.19,unreachable_unchecked,src/lib.rs,110,true_harmless,itoa: formatted length can never exceed MAX_STR_LEN (optimizer hint)
+1380,smallvec,1.16.6,unreachable_unchecked,src/lib.rs,1498,true_harmless,"smallvec swap_remove: swap() panics on a bad index first, so pop() is always Some"
+548,itertools,0.15.0,unreachable_unchecked,src/either_or_both.rs,461,true_harmless,itertools insert_both: self was set to Both on the line above (locally evident)
+1816,cpufeatures,0.3.2,unsafe_fn_call,src/aarch64.rs,518,true_harmless,cpufeatures sysctlbyname: NUL-terminated name and a correctly sized out-param (documented)
+1526,block-buffer,0.12.2,unsafe_fn_call,src/lib.rs,355,true_harmless,block-buffer try_new: position and tail checked just above (locally evident)
+3784,errno,0.3.15,unsafe_fn_call,src/unix.rs,44,true_harmless,errno: strlen on the zero-initialized buffer strerror_r filled
+2825,lock_api,0.5.0,unsafe_fn_call,src/rwlock.rs,350,true_harmless,lock_api bump_upgradable (unsafe fn): unlocks the state it just read out of the guard
+3279,futures-util,0.3.34,unsafe_fn_call,src/future/future/shared.rs,370,true_harmless,futures-util Shared: in the COMPLETE state when taking the output (documented)
+2263,sha2,0.11.3,unsafe_fn_call,src/sha256/aarch64_sha2.rs,83,false_alarm,sha2 store_state is a safe #[target_feature] fn called from another target_feature fn with no unsafe block; not an unsafe call
+1276,socket2,0.6.5,unsafe_fn_call,src/socket.rs,1083,true_harmless,socket2 setsockopt with a c_int option value of the right size
+3469,futures-task,0.3.34,unsafe_fn_call,src/future_obj.rs,47,true_harmless,futures-task LocalFutureObj::new: lifetime erasure tied to the 'a marker (documented)
+3546,crossbeam-utils,0.8.23,unsafe_fn_call,src/atomic/atomic_cell.rs,1101,true_harmless,"crossbeam AtomicCell seqlock optimistic read: read_volatile preconditions hold; the racy-read caveat is known and documented upstream, not new"
+3985,time,0.3.55,unsafe_fn_call,src/utc_offset.rs,606,true_harmless,time UtcOffset Display: all len bytes written as ASCII (documented)
+4000,tracing-core,0.1.36,unsafe_fn_call,src/subscriber.rs,551,true_harmless,"tracing-core downcast_ref: downcast_raw contract upheld, null checked"
+2674,tokio,1.54.1,unsafe_fn_call,src/io/read_buf.rs,77,true_harmless,tokio ReadBuf::filled_mut: filled prefix is initialized (documented)
+2976,anyhow,1.0.105,unsafe_fn_ptr,src/error.rs,544,true_harmless,anyhow vtable object_downcast: vtable built for this ErrorImpl's concrete type
+1469,rustix,1.1.6,unsafe_fn_ptr,src/weak.rs,262,true_harmless,rustix weakcall: fn pointer from dlsym for the named symbol with its declared signature
+1025,memchr,2.8.4,unsafe_fn_ptr,src/memmem/searcher.rs,718,true_harmless,memchr Prefilter: call fn paired with the union kind at construction (documented)
+194,hashbrown,0.17.2,unsafe_fn_ptr,src/raw.rs,3014,true_harmless,hashbrown rehash guard: drop fn is the table's own T drop_in_place shim
+2800,lock_api,0.5.0,unsafecell_get,src/remutex.rs,815,true_harmless,lock_api remutex guard holds the lock
+3406,futures-util,0.3.34,unsafecell_get,src/stream/futures_unordered/mod.rs,371,true_harmless,futures-util FuturesUnordered unlink under &mut self
+313,hashbrown,0.17.2,unsafecell_get,src/set.rs,1125,true_harmless,hashbrown HashSet::replace: UnsafeCell used only to keep the key borrow alive across the lookup (documented)
+2693,tokio,1.54.1,unsafecell_get,src/loom/std/atomic_usize.rs,29,true_harmless,tokio AtomicUsize::unsync_load: unsafe fn with documented no-concurrent-mutation contract
+3227,futures-core,0.3.34,unsafecell_get,src/task/__internal/atomic_waker.rs,279,true_harmless,futures-core AtomicWaker::register: cell accessed only while holding the REGISTERING state
+3764,futures-channel,0.3.34,unsafecell_get,src/mpsc/queue.rs,118,true_harmless,futures-channel queue pop (unsafe fn): single consumer
+3582,crossbeam-utils,0.8.23,unsafecell_get,src/sync/sharded_lock.rs,427,true_harmless,crossbeam ShardedLock::write stores the guard while holding the shard's write lock
+409,rand,0.10.5,unsafecell_get,src/rngs/thread.rs,241,true_harmless,rand ThreadRng: same line as #408 (second rule on one access)
+1141,once_cell,1.21.4,unsafecell_get,src/lib.rs,498,true_harmless,once_cell unsync OnceCell::get: write-once invariant (documented)
+1167,cc,1.13.0,unsafecell_get,src/utilities.rs,204,true_harmless,cc OnceLock polyfill: write inside Once::call_once
+1234,regex-automata,0.4.19,unsafecell_get,src/util/pool.rs,784,true_harmless,regex-automata Pool owner value: exclusive access for the owning thread (documented)
+2076,parking_lot_core,0.10.0,unsafecell_get,src/thread_parker/unix.rs,182,true_harmless,parking_lot_core unpark: UnsafeCell::get only produces the pthread condvar pointer for FFI
+208,hashbrown,0.17.2,unwrap_unchecked,src/raw.rs,3317,true_harmless,hashbrown clone: new_uninitialized with Fallibility::Infallible cannot return Err (documented)
+2476,parking_lot,0.13.0,unwrap_unchecked,src/once.rs,315,true_harmless,"parking_lot Once::call_once: the closure runs at most once, so f is Some"
+1145,once_cell,1.21.4,unwrap_unchecked,src/lib.rs,572,true_harmless,once_cell try_insert: slot set to Some on the line above (locally evident)
+994,memchr,2.8.4,unwrap_unchecked,src/ext.rs,23,true_harmless,memchr Pointer::distance (unsafe fn): caller guarantees self >= origin
+3766,futures-channel,0.3.34,use_after_free,src/mpsc/queue.rs,126,false_alarm,"futures-channel MPSC pop: tail is advanced to next before the old stub node is freed; the queue no longer references it (no dangling owner, no double free)"
+1405,smallvec,1.16.6,vec_from_raw_parts,src/lib.rs,1650,true_harmless,smallvec into_vec: heap parts handed to Vec then self forgotten (locally evident)
+2243,bytes,1.12.2,vec_from_raw_parts,src/bytes_mut.rs,1944,true_harmless,bytes rebuild_vec (unsafe fn): reconstructs the original Vec from its offset view
+1447,smallvec,1.16.6,vec_from_raw_parts,src/lib.rs,2369,true_harmless,smallvec Drop for spilled storage rebuilds the Vec once
+2140,bytes,1.12.2,vec_from_raw_parts,src/bytes.rs,1247,true_harmless,bytes shared_v_to_mut: KIND_VEC buffer reconstructed with its original capacity (documented)
+4091,tempfile,3.27.0,vec_set_len,src/spooled.rs,143,false_alarm,"tempfile calls std::fs::File::set_len (truncate a file), not Vec::set_len; matched by method name"
+1461,rustix,1.1.6,vec_set_len,src/buffer.rs,293,true_harmless,rustix Buffer::assume_init (unsafe fn): caller initialized len spare elements
+1120,serde_json,1.0.157,vec_set_len,src/read.rs,1100,true_harmless,serde_json push_wtf8_codepoint: reserved and wrote encoded_len bytes before set_len
+529,indexmap,2.14.2,vec_set_len,src/inner/extract.rs,63,true_harmless,indexmap ExtractCore::drop: compacts entries and sets the surviving length
+3342,futures-util,0.3.34,waker_from_raw,src/stream/futures_unordered/task.rs,227,true_harmless,futures-util waker_ref: unowned waker in ManuallyDrop over a live &Arc (documented)
+3468,futures-task,0.3.34,waker_from_raw,src/waker_ref.rs,64,true_harmless,futures-task waker_ref: same pattern as #3342
+3773,futures-channel,0.3.34,waker_from_raw,src/mpsc/mod.rs,425,false_alarm,futures-channel AtomicWaker::new() (a safe constructor) misidentified as core::task::Waker::new
+2529,mio,1.2.5,waker_from_raw,src/waker.rs,87,false_alarm,mio's own sys::Waker::new (an eventfd/kqueue waker) misidentified as core::task::Waker::new
+3192,zerocopy,0.8.66,zerocopy_unchecked,src/wrappers.rs,351,true_harmless,zerocopy Unalign::update: align_of::<T>() == 1 checked on the line above (locally evident)
