@@ -11,3 +11,5 @@ pub use object::InitState;
 pub use precond::{extract_precond_summary, PrecondSummary, PrecondSummaryMap};
 pub use state::BlockState;
 pub use summary::{FnSummary, SummaryMap, SUMMARY_BASE};
+#[cfg(test)]
+mod tests;

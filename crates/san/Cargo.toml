@@ -7,3 +7,8 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 readme = "../../README.md"
+
+[lib]
+# The doc comments hold illustrative Rust snippets (the code patterns a checker
+# looks for), not runnable examples.
+doctest = false
