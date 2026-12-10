@@ -693,7 +693,12 @@ pub fn render_sarif(records: &[Record], scope: &SourceScope, info: &RunInfo) -> 
 
 /// Link to the checker source of `rule` (SARIF `helpUri`).
 pub fn rule_help_uri(rule: &rules::Rule) -> String {
-    format!("{RULE_HELP_BASE}{}", rule.source)
+    // `../contracts/std.toml`: resolve the `..` here, since SARIF viewers
+    // don't normalise the URI.
+    match rule.source.strip_prefix("../") {
+        Some(rest) => format!("{}{rest}", RULE_HELP_BASE.trim_end_matches("src/")),
+        None => format!("{RULE_HELP_BASE}{}", rule.source),
+    }
 }
 
 fn push_rule(s: &mut String, id: &str) {
