@@ -284,6 +284,29 @@ fn metadata_args(cargo_args: &[String]) -> Vec<String> {
     out
 }
 
+/// The `cargo check` arguments `cargo clean -p` needs to find the same
+/// artifacts: the manifest, the target directory, and the profile and target
+/// triple directories (`clean -p` only cleans the ones it is told about).
+fn clean_args(cargo_args: &[String]) -> Vec<String> {
+    const WITH_VALUE: &[&str] = &["--manifest-path", "--target-dir", "--profile", "--target"];
+    let mut out = Vec::new();
+    let mut it = cargo_args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            break;
+        }
+        if a == "--release" || a == "-r" {
+            out.push("--release".to_string());
+        } else if WITH_VALUE.contains(&a.as_str()) {
+            out.push(a.clone());
+            out.extend(it.next().cloned());
+        } else if WITH_VALUE.iter().any(|f| a.starts_with(&format!("{f}="))) {
+            out.push(a.clone());
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // Build environment
 // ---------------------------------------------------------------------------
@@ -944,11 +967,7 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
         let mut clean = base("clean");
         with_common(&mut clean);
         clean.arg("--quiet");
-        for flag in ["--manifest-path", "--target-dir"] {
-            if let Some(v) = cargo_flag(cargo_args, flag) {
-                clean.arg(flag).arg(v);
-            }
-        }
+        clean.args(clean_args(cargo_args));
         let names: BTreeSet<&str> = selected.iter().map(|p| p.name.as_str()).collect();
         for name in names {
             clean.arg("-p").arg(name);

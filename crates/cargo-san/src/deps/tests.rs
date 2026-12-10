@@ -183,6 +183,40 @@ fn graph_shaping_flags_reach_cargo_metadata() {
 }
 
 #[test]
+fn clean_targets_the_same_artifact_directories() {
+    let args = s(&[
+        "--manifest-path=x/Cargo.toml",
+        "-r",
+        "--target",
+        "wasm32-unknown-unknown",
+        "--target=x86_64-unknown-linux-gnu",
+        "--profile",
+        "bench",
+        "--target-dir",
+        "t",
+        "--all-targets",
+        "--features",
+        "f",
+        "--",
+        "--release",
+    ]);
+    assert_eq!(
+        clean_args(&args),
+        s(&[
+            "--manifest-path=x/Cargo.toml",
+            "--release",
+            "--target",
+            "wasm32-unknown-unknown",
+            "--target=x86_64-unknown-linux-gnu",
+            "--profile",
+            "bench",
+            "--target-dir",
+            "t",
+        ])
+    );
+}
+
+#[test]
 fn build_environment_keeps_only_the_allowlist() {
     let env: Vec<(OsString, OsString)> = [
         ("PATH", "/bin"),
