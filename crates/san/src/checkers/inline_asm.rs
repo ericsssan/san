@@ -43,7 +43,7 @@ impl Checker for InlineAsm {
         let mut findings = Vec::new();
 
         for (bb, block_data) in body.basic_blocks.iter_enumerated() {
-            let Some(terminator) = &block_data.terminator else { continue };
+            let terminator = &block_data.terminator;
             let TerminatorKind::InlineAsm { operands, .. } = &terminator.kind else { continue };
 
             // Check In/InOut operands for freed raw pointers.

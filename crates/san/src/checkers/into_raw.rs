@@ -40,14 +40,14 @@ impl Checker for IntoRaw {
         let exit_states: Vec<_> = body.basic_blocks
             .iter_enumerated()
             .filter_map(|(bb, bd)| {
-                let t = bd.terminator.as_ref()?;
+                let t = &bd.terminator;
                 if !matches!(t.kind, TerminatorKind::Return) { return None; }
                 flow.state_before_terminator(tcx, body, bb)
             })
             .collect();
 
         for (bb, block_data) in body.basic_blocks.iter_enumerated() {
-            let Some(terminator) = &block_data.terminator else { continue };
+            let terminator = &block_data.terminator;
             let TerminatorKind::Call { func, .. } = &terminator.kind else { continue };
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
