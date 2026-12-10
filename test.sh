@@ -199,18 +199,19 @@ declare -A EXPECTED=(
 )
 
 # Negative fixtures that currently raise known false positives, mapped to the
-# rule id(s) they are allowed to report. They still have to build. While the
-# false positive persists they report XFAIL and do not fail the run; a finding
-# from any other rule is a FAIL. Once the checker is fixed they report XPASS,
-# which fails the run so the entry gets removed here.
+# exact findings they are allowed to report, as rule@file:line (space-separated).
+# They still have to build. While every listed finding is still reported they
+# show XFAIL and do not fail the run. Any finding not listed (another rule, or
+# the same rule on another line) is a FAIL; a listed finding that is no longer
+# reported is an XPASS, which also fails the run so the entry gets updated.
 # Current entries (checker fixes are to follow once the nightly bump, PR #2, lands):
 #   semantic_value_safe:      nonzero_new_unchecked on NonZeroU32::new_unchecked(5)
 #                             and on NonZeroUsize::new_unchecked(n.get())
 #   slice_get_unchecked_safe: unsafe_fn_call on s.get_unchecked(0) guarded by
 #                             s.len() != 0
 declare -A KNOWN_FP=(
-    [semantic_value_safe]="nonzero_new_unchecked"
-    [slice_get_unchecked_safe]="unsafe_fn_call"
+    [semantic_value_safe]="nonzero_new_unchecked@src/main.rs:10 nonzero_new_unchecked@src/main.rs:23"
+    [slice_get_unchecked_safe]="unsafe_fn_call@src/main.rs:26"
 )
 
 pass=0
@@ -219,6 +220,30 @@ skip=0
 xfail=0
 
 inc() { eval "$1=$(( ${!1} + 1 ))"; }
+
+# Print up to 3 lines of $2 matching ERE $1, indented. Never fails: no match
+# (or head closing the pipe early) must not abort the run under pipefail.
+show() { grep -E "$1" <<<"$2" | head -3 | sed 's/^/    /' || true; }
+
+# Read ANSI-stripped build output on stdin; print one rule@file:line per san
+# finding, taken from the `-->` location line that follows each [san::rule]
+# line. Pure bash, so it does not depend on the awk flavour (mawk vs BSD awk).
+# A finding without a location line is reported as rule@no-location, so it can
+# never match a KNOWN_FP entry by accident.
+san_findings() {
+    local line rule="" loc_re='^[[:space:]]*-->[[:space:]]+([^[:space:]]+):[0-9]+$'
+    while IFS= read -r line; do
+        if [[ $line =~ \[san::([a-z0-9_]+)\] ]]; then
+            [[ -n $rule ]] && echo "$rule@no-location"
+            rule="${BASH_REMATCH[1]}"
+        elif [[ -n $rule && $line =~ $loc_re ]]; then
+            echo "$rule@${BASH_REMATCH[1]}"
+            rule=""
+        fi
+    done
+    [[ -n $rule ]] && echo "$rule@no-location"
+    return 0
+}
 
 run_fixture() {
     local name="$1"
@@ -237,6 +262,8 @@ run_fixture() {
     local output status=0
     output=$(RUSTC_WORKSPACE_WRAPPER="$DRIVER" \
         cargo build --manifest-path "$dir/Cargo.toml" 2>&1) || status=$?
+    # CI sets CARGO_TERM_COLOR=always; strip the colour codes before matching.
+    output=$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"$output")
 
     if [[ -z "$expected" ]]; then
         # Fixture is expected to produce zero san findings. "No findings" only
@@ -244,25 +271,24 @@ run_fixture() {
         # also produces no [san:: lines and must not read as a pass.
         if [[ $status -ne 0 ]]; then
             echo "  FAIL  $name  (build failed with exit $status; no analysis to trust)"
-            echo "$output" | grep -E "^(error|thread .* panicked)" | head -3 | sed 's/^/    /'
+            show "^(error|thread .* panicked)" "$output"
             inc fail
-        elif echo "$output" | grep -q "\[san::"; then
-            local known="${KNOWN_FP[$name]-}" rule unknown=""
-            for rule in $(echo "$output" | grep -o "\[san::[a-z0-9_]*\]" \
-                    | sed 's/^\[san:://; s/\]$//' | sort -u); do
-                [[ " $known " == *" $rule "* ]] || unknown+=" $rule"
-            done
-            if [[ -n "$known" && -z "$unknown" ]]; then
-                echo "  XFAIL $name  (known false positive: $known)"
-                inc xfail
-            else
-                echo "  FAIL  $name  (unexpected san warning)"
-                echo "$output" | grep "\[san::" | head -3 | sed 's/^/    /'
-                inc fail
-            fi
-        elif [[ -n "${KNOWN_FP[$name]-}" ]]; then
-            echo "  XPASS $name  (no longer reports ${KNOWN_FP[$name]}; remove it from KNOWN_FP)"
+            return
+        fi
+        local known=" ${KNOWN_FP[$name]-} " found f unknown="" fixed=""
+        found=" $(san_findings <<<"$output" | sort -u | tr '\n' ' ') "
+        for f in $found; do [[ $known == *" $f "* ]] || unknown+=" $f"; done
+        for f in $known; do [[ $found == *" $f "* ]] || fixed+=" $f"; done
+        if [[ -n $unknown ]]; then
+            echo "  FAIL  $name  (unexpected san finding:$unknown)"
+            show "\[san::" "$output"
             inc fail
+        elif [[ -n $fixed ]]; then
+            echo "  XPASS $name  (no longer reports:$fixed; update KNOWN_FP)"
+            inc fail
+        elif [[ -n ${KNOWN_FP[$name]-} ]]; then
+            echo "  XFAIL $name  (known false positive: ${KNOWN_FP[$name]})"
+            inc xfail
         else
             echo "  PASS  $name"
             inc pass
@@ -272,7 +298,7 @@ run_fixture() {
 
     local all_ok=true
     for rule in $expected; do
-        if echo "$output" | grep -qF "[san::${rule}]"; then
+        if grep -qF "[san::${rule}]" <<<"$output"; then
             : # found
         else
             echo "  FAIL  $name  (missing [san::${rule}])"

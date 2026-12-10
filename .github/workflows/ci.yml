@@ -9,10 +9,12 @@ on:
 permissions:
   contents: read
 
-# A newer push to a PR supersedes the older run; pushes to main always finish
-# so every commit on main gets a result.
+# PRs: one group per branch, so a newer push cancels the older run.
+# Pushes to main: one group per run. GitHub also cancels a *pending* run when a
+# newer one joins its group, even with cancel-in-progress off, so a shared group
+# would still drop runs; a per-run group means every commit on main gets a result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -24,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Installs the nightly and components pinned in rust-toolchain.toml
       # (rustc-dev, llvm-tools-preview, rust-src) — no separate date here.
