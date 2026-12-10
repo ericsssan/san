@@ -484,6 +484,16 @@ trusted_step_impl trusted_step_impl@src/lib.rs:39
 typed_arena_unchecked raw_ptr_deref@src/main.rs:18
 typed_arena_unchecked typed_arena_unchecked@src/main.rs:10
 uaf_safe ptr_read@src/main.rs:16
+unchecked_cast unchecked_cast@src/main.rs:12
+unchecked_cast unchecked_cast@src/main.rs:17
+unchecked_cast unchecked_cast@src/main.rs:22
+unchecked_cast unchecked_cast@src/main.rs:7
+unchecked_cast_from unchecked_cast@src/main.rs:13
+unchecked_cast_from unchecked_cast@src/main.rs:18
+unchecked_cast_from unchecked_cast@src/main.rs:8
+unchecked_cast_signed unchecked_cast@src/main.rs:12
+unchecked_cast_signed unchecked_cast@src/main.rs:17
+unchecked_cast_signed unchecked_cast@src/main.rs:7
 unchecked_int_arith unchecked_int_arith@src/main.rs:14
 unchecked_int_arith unchecked_int_arith@src/main.rs:15
 unchecked_int_arith unchecked_int_arith@src/main.rs:19

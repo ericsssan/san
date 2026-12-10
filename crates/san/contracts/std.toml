@@ -92,3 +92,35 @@ requires = [
   { id = "cap", pred = "new_len <= self.capacity()", msg = "new_len must be <= capacity()" },
 ]
 unchecked = ["every element in old_len..new_len must be initialised; otherwise reads see uninitialised memory and drops free garbage"]
+
+# ── integer casts (nightly `integer_casts`) ─────────────────────────────────
+
+[[fn]]
+paths = [
+  "<u8>::unchecked_cast", "<u16>::unchecked_cast", "<u32>::unchecked_cast",
+  "<u64>::unchecked_cast", "<u128>::unchecked_cast", "<usize>::unchecked_cast",
+]
+name = "unchecked_cast"
+rule = "unchecked_cast"
+requires = [
+  { id = "fits", pred = "self in T::MIN..=T::MAX", msg = "the value must fit in the target type `T` (<= T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead" },
+]
+
+[[fn]]
+paths = [
+  "<i8>::unchecked_cast", "<i16>::unchecked_cast", "<i32>::unchecked_cast",
+  "<i64>::unchecked_cast", "<i128>::unchecked_cast", "<isize>::unchecked_cast",
+]
+name = "unchecked_cast"
+rule = "unchecked_cast"
+requires = [
+  { id = "fits", pred = "self in T::MIN..=T::MAX", msg = "the value must fit in the target type `T` (T::MIN..=T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead" },
+]
+
+[[fn]]
+paths = ["std::convert::CheckedCastFromInt::unchecked_cast_from"]
+name = "CheckedCastFromInt::unchecked_cast_from"
+rule = "unchecked_cast"
+requires = [
+  { id = "fits", pred = "value in Self::MIN..=Self::MAX", msg = "the value must fit in `Self` (Self::MIN..=Self::MAX); out-of-range values are UB; use `CheckedCastFromInt::checked_cast_from` instead" },
+]

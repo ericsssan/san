@@ -198,6 +198,13 @@ declare -A EXPECTED=(
     [time_tz_unchecked]="time_tz_unchecked"
     [rustix_unsafe]="rustix_unsafe"
     [typed_arena_unchecked]="typed_arena_unchecked"
+    # contracts/std.toml entries with no Rust checker
+    [unchecked_cast]="unchecked_cast"
+    [unchecked_cast_safe]=""
+    [unchecked_cast_signed]="unchecked_cast"
+    [unchecked_cast_signed_safe]=""
+    [unchecked_cast_from]="unchecked_cast"
+    [unchecked_cast_from_safe]=""
     # flow-sensitive checkers
     [flow_ownership]="ownership_double_free"
     [flow_ownership_leak]="ownership_leak"
@@ -458,6 +465,10 @@ declare -A MUST_FIND=(
     [bitvec_unchecked]="nonzero_new_unchecked@src/main.rs:8 nonzero_new_unchecked@src/main.rs:11 nonzero_new_unchecked@src/main.rs:14 nonzero_new_unchecked@src/main.rs:17"
     # signed operand bounds do not bound a product; a constant surrogate is a violation
     [char_from_u32_unchecked]="char_from_u32_unchecked@src/main.rs:5 char_from_u32_unchecked@src/main.rs:16"
+    # contract findings: unguarded, off-by-one and wrong-type guards, provably bad constants
+    [unchecked_cast]="unchecked_cast@src/main.rs:7 unchecked_cast@src/main.rs:12 unchecked_cast@src/main.rs:17 unchecked_cast@src/main.rs:22"
+    [unchecked_cast_signed]="unchecked_cast@src/main.rs:7 unchecked_cast@src/main.rs:12 unchecked_cast@src/main.rs:17"
+    [unchecked_cast_from]="unchecked_cast@src/main.rs:8 unchecked_cast@src/main.rs:13 unchecked_cast@src/main.rs:18"
     # partial proofs (pinned guard, live Arc data pointer) leave the backstop on
     [arc_strong_count]="unsafe_fn_call@src/main.rs:15 unsafe_fn_call@src/main.rs:27"
     [crossbeam_epoch]="unsafe_fn_call@src/main.rs:13 unsafe_fn_call@src/main.rs:17"
