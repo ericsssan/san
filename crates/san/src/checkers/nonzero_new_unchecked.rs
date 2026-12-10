@@ -25,7 +25,7 @@
 ///
 /// Common bugs: integer computations that should never be zero but can be in
 /// edge cases (empty collections, overflows), values from FFI that may be zero.
-use crate::analysis::transfer::first_arg_local;
+use crate::analysis::transfer::{first_arg_local, operand_is_nonzero};
 use crate::{Checker, Finding, Severity};
 use rustc_middle::mir::{Body, TerminatorKind};
 use rustc_middle::ty::TyCtxt;
@@ -98,11 +98,13 @@ impl Checker for NonZeroNewUnchecked {
                 || path.is("std::num::NonZero::from_mut_unchecked")
             {
                 if let Some(state) = flow.state_before_terminator(tcx, body, bb) {
-                    if let Some(arg) = first_arg_local(args) {
-                        // nonzero: `if n != 0` guards; finite: `if x.is_finite()` guards
-                        if state.local_is_nonzero(arg) || state.local_is_finite(arg) {
-                            continue;
-                        }
+                    // nonzero: a nonzero literal, `if n != 0` guards, `n.get()` on a
+                    // NonZero; finite: `if x.is_finite()` guards
+                    if args.first().is_some_and(|a| operand_is_nonzero(&state, &a.node)) {
+                        continue;
+                    }
+                    if first_arg_local(args).is_some_and(|arg| state.local_is_finite(arg)) {
+                        continue;
                     }
                 }
             }

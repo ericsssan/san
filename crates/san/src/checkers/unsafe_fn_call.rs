@@ -18,6 +18,7 @@
 /// a finding from any other rule (see the suppression pass there). The result is
 /// a pure gap-filler: it fires only where nothing more specific did.
 use crate::analysis::state::FreedKind;
+use crate::analysis::transfer::{const_u64, operand_is_nonzero, operand_local, ty_is_nonzero};
 use crate::checkers::uaf::uaf_finding;
 use crate::{Checker, Finding, Severity};
 use rustc_hir::Safety;
@@ -109,6 +110,27 @@ impl Checker for UnsafeFnCall {
                 }
                 if uaf_found { continue; }
                 if any_bounded { continue; }
+                // Constant arguments carry their facts directly, so give them the
+                // same discharge the specific checkers apply:
+                //   • a constant index below the receiver's proven minimum length
+                //     (`s.get_unchecked(0)` under `if s.len() != 0`);
+                //   • a constructor of a nonzero-niche type whose arguments are
+                //     all proven nonzero (`NonZeroU32::new_unchecked(5)`).
+                let recv = args.first()
+                    .and_then(|a| operand_local(&a.node))
+                    .map(|l| state.deref_base(l));
+                let const_idx_ok = recv.is_some_and(|r| {
+                    args.iter().skip(1).any(|a| {
+                        const_u64(&a.node).is_some_and(|k| state.const_index_in_bounds(r, k))
+                    })
+                });
+                if const_idx_ok { continue; }
+                if ty_is_nonzero(tcx, sig.output())
+                    && !args.is_empty()
+                    && args.iter().all(|a| operand_is_nonzero(&state, &a.node))
+                {
+                    continue;
+                }
                 // assume_init on a proven-initialized MaybeUninit: the specific
                 // checker already suppressed; don't re-flag as unsafe_fn_call.
                 if crate::analysis::transfer::is_maybe_uninit_assume_init(&callee) {

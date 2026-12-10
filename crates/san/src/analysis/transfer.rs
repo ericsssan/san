@@ -1721,6 +1721,16 @@ pub fn apply_terminator<'tcx>(
             // Type-level invariants on the return value: e.g. a function returning
             // NonZeroUsize gives a free nonzero fact; a u8 return is always ≤ 255.
             enforce_type_facts(state, tcx, dest, body.local_decls[dest].ty);
+            // Unwrapping accessor of a nonzero-niche type: `NonZero::get(n)`
+            // returns the inner integer, which carries the receiver's invariant
+            // (`n.get() != 0`). Matched on the receiver's type rather than the
+            // callee path, so any `NonZero*`/`NonNull`-style wrapper's `get` counts.
+            if tcx.opt_item_name(def_id).is_some_and(|n| n.as_str() == "get")
+                && args.len() == 1
+                && ty_is_nonzero(tcx, args[0].node.ty(body, tcx))
+            {
+                state.nonzero.insert(dest);
+            }
             // as_ptr()/as_mut_ptr()/as_non_null_ptr() always return a non-null pointer
             // (containers use a dangling pointer for zero-capacity, but never null).
             // This lets NonNull::new_unchecked(vec.as_mut_ptr()) be suppressed.
@@ -2013,6 +2023,16 @@ pub fn const_u64(op: &Operand<'_>) -> Option<u64> {
     let Operand::Constant(c) = op else { return None };
     let si = c.const_.try_to_scalar_int()?;
     si.to_bits(si.size()).try_into().ok()
+}
+
+/// Returns `true` if `op` is proven ≠ 0 in `state`: a nonzero integer constant
+/// (`new_unchecked(5)`), or a plain local in the nonzero domain. Lets checkers
+/// treat a literal argument the same as a guarded local.
+pub fn operand_is_nonzero(state: &BlockState, op: &Operand<'_>) -> bool {
+    if let Some(k) = const_u64(op) {
+        return k != 0;
+    }
+    operand_local(op).is_some_and(|l| state.local_is_nonzero(l))
 }
 
 /// Refine `state` along the CFG edge from a `SwitchInt` terminator into `succ`,

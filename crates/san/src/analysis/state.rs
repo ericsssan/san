@@ -856,6 +856,28 @@ impl BlockState {
         self.index_bounded_or_eq_for.contains(&(idx, coll))
     }
 
+    /// Proven lower bound on `coll.len()` on all reaching paths, from any
+    /// `len()` result attributed to `coll` (via `len_of`) that is proven ≥ k
+    /// (`const_lower`) or ≠ 0 (`if !s.is_empty()`, `if s.len() != 0`).
+    /// Returns 0 when nothing is known.
+    pub fn collection_min_len(&self, coll: Local) -> u64 {
+        self.len_of
+            .iter()
+            .filter(|&(_, &c)| c == coll)
+            .map(|(&len_l, _)| {
+                let lb = self.const_lower.get(&len_l).copied().unwrap_or(0);
+                if self.nonzero.contains(&len_l) { lb.max(1) } else { lb }
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Returns `true` if the constant index `k` is proven `< coll.len()` on all
+    /// reaching paths — e.g. `get_unchecked(0)` under `if s.len() != 0`.
+    pub fn const_index_in_bounds(&self, coll: Local, k: u64) -> bool {
+        k < self.collection_min_len(coll)
+    }
+
     /// Proven constant upper bound for `local` (i.e. `local ≤ bound`), or `None`.
     pub fn local_upper_bound(&self, local: Local) -> Option<u64> {
         self.const_upper.get(&local).copied()
