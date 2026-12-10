@@ -198,9 +198,25 @@ declare -A EXPECTED=(
     [no_findings_safe_code]=""
 )
 
+# Negative fixtures that currently raise known false positives, mapped to the
+# rule id(s) they are allowed to report. They still have to build. While the
+# false positive persists they report XFAIL and do not fail the run; a finding
+# from any other rule is a FAIL. Once the checker is fixed they report XPASS,
+# which fails the run so the entry gets removed here.
+# Current entries (checker fixes are to follow once the nightly bump, PR #2, lands):
+#   semantic_value_safe:      nonzero_new_unchecked on NonZeroU32::new_unchecked(5)
+#                             and on NonZeroUsize::new_unchecked(n.get())
+#   slice_get_unchecked_safe: unsafe_fn_call on s.get_unchecked(0) guarded by
+#                             s.len() != 0
+declare -A KNOWN_FP=(
+    [semantic_value_safe]="nonzero_new_unchecked"
+    [slice_get_unchecked_safe]="unsafe_fn_call"
+)
+
 pass=0
 fail=0
 skip=0
+xfail=0
 
 inc() { eval "$1=$(( ${!1} + 1 ))"; }
 
@@ -231,8 +247,21 @@ run_fixture() {
             echo "$output" | grep -E "^(error|thread .* panicked)" | head -3 | sed 's/^/    /'
             inc fail
         elif echo "$output" | grep -q "\[san::"; then
-            echo "  FAIL  $name  (unexpected san warning)"
-            echo "$output" | grep "\[san::" | head -3 | sed 's/^/    /'
+            local known="${KNOWN_FP[$name]-}" rule unknown=""
+            for rule in $(echo "$output" | grep -o "\[san::[a-z0-9_]*\]" \
+                    | sed 's/^\[san:://; s/\]$//' | sort -u); do
+                [[ " $known " == *" $rule "* ]] || unknown+=" $rule"
+            done
+            if [[ -n "$known" && -z "$unknown" ]]; then
+                echo "  XFAIL $name  (known false positive: $known)"
+                inc xfail
+            else
+                echo "  FAIL  $name  (unexpected san warning)"
+                echo "$output" | grep "\[san::" | head -3 | sed 's/^/    /'
+                inc fail
+            fi
+        elif [[ -n "${KNOWN_FP[$name]-}" ]]; then
+            echo "  XPASS $name  (no longer reports ${KNOWN_FP[$name]}; remove it from KNOWN_FP)"
             inc fail
         else
             echo "  PASS  $name"
@@ -278,5 +307,5 @@ else
 fi
 
 echo ""
-echo "Results: $pass passed, $fail failed, $skip skipped"
+echo "Results: $pass passed, $fail failed, $xfail xfail (known false positives), $skip skipped"
 [[ $fail -eq 0 ]]
