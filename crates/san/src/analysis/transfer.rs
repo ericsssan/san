@@ -168,6 +168,41 @@ pub fn apply_statement<'tcx>(
         }
     }
 
+    // A mutable borrow of a FIELD of a collection (`reset(&mut s.len)`) can
+    // change its length behind the analysis' back: nothing ties the borrow
+    // back to `s` when it is later passed to a call, so forget `s`'s length
+    // facts here. Whole-collection `&mut v` borrows are handled where they are
+    // used (the call-argument loop and closure captures below), so that the
+    // receiver borrow of `v.get_unchecked_mut(0)` itself does not drop them.
+    let mut_field_borrow = match rvalue {
+        Rvalue::Ref(_, kind, place) if kind.mutability().is_mut() => Some(place),
+        Rvalue::RawPtr(kind, place) if kind.to_mutbl_lossy().is_mut() => Some(place),
+        _ => None,
+    };
+    if let Some(place) = mut_field_borrow
+        && place.projection.iter().any(|p| matches!(p, ProjectionElem::Field(..)))
+    {
+        let base = state.deref_base(place.local);
+        state.forget_length_facts(base);
+    }
+
+    // A closure capturing a collection by mutable reference (`|| v.clear()`)
+    // may mutate it whenever the closure is called, which the analysis cannot
+    // see; forget the collection's length facts when the closure is built.
+    if let Rvalue::Aggregate(kind, operands) = rvalue
+        && matches!(**kind, AggregateKind::Closure(..) | AggregateKind::Coroutine(..) | AggregateKind::CoroutineClosure(..))
+    {
+        for op in operands.iter() {
+            if let Operand::Copy(p) | Operand::Move(p) = op
+                && let TyKind::Ref(_, _, m) | TyKind::RawPtr(_, m) = p.ty(body, tcx).ty.kind()
+                && m.is_mut()
+            {
+                let base = state.deref_base(p.local);
+                state.forget_length_facts(base);
+            }
+        }
+    }
+
     // Propagate a spare/full-capacity proof through a plain move/copy of the
     // collection local (e.g. `_8 = move _1` before `_1.into_inner_unchecked()`).
     // For a move the source is consumed, so the proof transfers; for a copy both
@@ -677,7 +712,11 @@ pub fn apply_statement<'tcx>(
                 }
                 // Tighter upper bound inherited from the source (e.g. source was
                 // proven < 100, result is still < 100 if the cast is widening).
-                if let Some(&src_ub) = state.const_upper.get(&src_local) {
+                // Only from an unsigned source: `x <= 2` on an `i32` allows
+                // `x == -1`, which `as u32` turns into `u32::MAX`.
+                if !body.local_decls[src_local].ty.is_signed()
+                    && let Some(&src_ub) = state.const_upper.get(&src_local)
+                {
                     let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                     *e = (*e).min(src_ub);
                 }
@@ -922,10 +961,15 @@ pub fn apply_statement<'tcx>(
                 // the product might exceed isize::MAX (the max valid allocation size).
                 // This catches `n * size_of::<T>()` patterns in unchecked allocators.
                 BinOp::Mul => {
+                    // An upper bound on a signed operand says nothing about its
+                    // magnitude (`-1 * -55296`), so only unsigned operands count.
+                    let unsigned = !op1.ty(body, tcx).is_signed();
                     let ua = const_u64(op1)
-                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     let ub = const_u64(op2)
-                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     match (ua, ub) {
                         (Some(a), Some(b)) => {
                             let product = (a as u128).saturating_mul(b as u128);
@@ -987,10 +1031,14 @@ pub fn apply_statement<'tcx>(
                 // in the next statement. Mirror the Mul/Add handling so that
                 // mul_overflow is set on the tuple; the field read arm propagates it.
                 BinOp::MulWithOverflow => {
+                    // As for `Mul`: signed operand bounds bound nothing.
+                    let unsigned = !op1.ty(body, tcx).is_signed();
                     let ua = const_u64(op1)
-                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op1).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     let ub = const_u64(op2)
-                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()));
+                        .or_else(|| operand_local(op2).and_then(|l| state.const_upper.get(&l).copied()))
+                        .filter(|_| unsigned);
                     match (ua, ub) {
                         (Some(a), Some(b)) => {
                             let product = (a as u128).saturating_mul(b as u128);
@@ -1246,9 +1294,7 @@ pub fn apply_terminator<'tcx>(
                     );
                     if mutates {
                         let base = state.deref_base(l);
-                        state.has_spare.remove(&base);
-                        state.is_full.remove(&base);
-                        state.nonempty.remove(&base);
+                        state.forget_length_facts(base);
                     }
                 }
             }

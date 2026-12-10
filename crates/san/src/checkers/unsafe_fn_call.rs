@@ -94,12 +94,14 @@ impl Checker for UnsafeFnCall {
                     // of `push_unchecked`) discharges the precondition of the
                     // bounds-checked-unchecked APIs. The specific checker has
                     // already suppressed itself on this fact, so the generic
-                    // backstop must not re-flag the now-safe call.
+                    // backstop must not re-flag the now-safe call. A nonzero or
+                    // finite fact is deliberately not counted: it says nothing
+                    // about the call's other arguments (`read_at(p, n.get())`).
+                    // Calls whose whole contract is "nonzero"/"finite" are
+                    // covered by the specific checker's backstop opt-in.
                     if state.local_is_bounded_or_eq(local)
                         || state.collection_has_spare(local)
                         || state.collection_is_full(local)
-                        || state.local_is_nonzero(local)
-                        || state.local_is_finite(local)
                         || state.local_is_valid_scalar(local)
                         || state.fd_was_transferred(local)
                         || state.index_is_fully_bounded(local)

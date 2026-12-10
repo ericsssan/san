@@ -156,6 +156,7 @@ declare -A EXPECTED=(
     [zerocopy_unchecked]="zerocopy_unchecked"
     [regex_automata_unchecked]="from_bytes_unchecked"
     [bitvec_unchecked]="bitvec_unchecked"
+    [workspace_derive]="slice_get_unchecked"
     [matrixmultiply_unchecked]="matrixmultiply_unchecked"
     [matrixmultiply_unchecked_safe]=""
     [hashbrown_map_unchecked]="hashbrown_map_unchecked"
@@ -338,8 +339,8 @@ declare -A EXPECTED=(
 # Keys must be negative fixtures (EXPECTED=""); anything else is a FAIL.
 # Give each entry a comment saying why the checker cannot yet stay quiet.
 declare -A KNOWN_FP=(
-    # is_*_feature_detected! for a non-baseline feature expands to std::arch's safe detection call, flagged as an intrinsic
-    [arch_intrinsic_safe]="arch_intrinsic@src/main.rs:11"
+    # unsafe_fn_call backstop on Shared::as_ref: crossbeam_epoch proves the guard is pinned, not that the pointer is valid, so it does not silence the backstop
+    [epoch_guard_safe]="unsafe_fn_call@src/main.rs:11"
     # from_u8_unchecked(b'A'): the checker reads bounds of locals only, not constant operands
     [ascii_unchecked_safe]="ascii_unchecked@src/main.rs:14"
     # *const from a &mut, cast back to *mut and written: provenance is mutable, but the cast is still flagged (and the write as a raw deref)
@@ -364,10 +365,10 @@ declare -A KNOWN_FP=(
     [inline_asm_safe]="inline_asm@src/main.rs:11"
     # for_value_raw on a pointer made from a live slice: flagged unconditionally
     [layout_for_value_raw_safe]="layout_for_value_raw@src/main.rs:14"
-    # mem::forget of a guard right before the paired force_unlock: mem_forget flags every forget
-    [lock_api_unsafe_safe]="mem_forget@src/main.rs:18"
-    # mem::forget of the write guard before force_unlock_write: mem_forget flags every forget
-    [lock_state_safe]="mem_forget@src/main.rs:8"
+    # mem::forget of a guard right before the paired force_unlock: mem_forget flags every forget; the unsafe_fn_call backstop stays because lock_api_unsafe accepts any forgotten guard, not one of this lock
+    [lock_api_unsafe_safe]="mem_forget@src/main.rs:18 unsafe_fn_call@src/main.rs:19"
+    # mem::forget of the write guard before force_unlock_write: mem_forget flags every forget; the unsafe_fn_call backstop stays because lock_state accepts any forgotten guard, not one of this lock
+    [lock_state_safe]="mem_forget@src/main.rs:8 unsafe_fn_call@src/main.rs:9"
     # single ManuallyDrop::drop with no later use: flagged unconditionally
     [manually_drop_safe]="manually_drop@src/main.rs:15"
     # size_of_val_raw on a pointer from a live array: flagged, and by two rules for the same call
@@ -422,14 +423,36 @@ declare -A KNOWN_FP=(
     [transmute_lifetime_safe]="raw_ptr_deref@src/main.rs:10"
     # read through a Vec pointer fetched after the last push: ptr_read flags every read
     [uaf_safe]="ptr_read@src/main.rs:16"
-    # u32::unchecked_add on u8-widened operands is matched by name as NonZero::unchecked_add; unchecked_sub under a >= b is not proven
-    [unchecked_int_arith_safe]="nonzero_new_unchecked@src/main.rs:6 unchecked_int_arith@src/main.rs:10"
+    # unchecked_sub under a >= b is not proven
+    [unchecked_int_arith_safe]="unchecked_int_arith@src/main.rs:10"
     # writing a different Copy field of a union (a safe operation) is flagged
     [union_field_safe]="union_field@src/main.rs:12"
     # unwrap_unchecked under is_some(): guard not tracked
     [unwrap_unchecked_safe]="unwrap_unchecked@src/main.rs:5"
     # read_volatile/write_volatile on a pointer to a live array element: flagged as ptr_read/ptr_write
     [volatile_intrinsics_safe]="ptr_write@src/main.rs:8 ptr_read@src/main.rs:9"
+)
+
+# Findings a positive fixture must report at an exact place (rule@file:line,
+# space-separated), for bugs that the rule also reports elsewhere in the same
+# fixture: checking the rule id alone would not notice one of them going quiet.
+declare -A MUST_FIND=(
+    # nonzero constants are not a proof for a non-NonZero constructor
+    [bitvec_unchecked]="nonzero_new_unchecked@src/main.rs:8 nonzero_new_unchecked@src/main.rs:11 nonzero_new_unchecked@src/main.rs:14 nonzero_new_unchecked@src/main.rs:17"
+    # signed operand bounds do not bound a product
+    [char_from_u32_unchecked]="char_from_u32_unchecked@src/main.rs:5"
+    # partial proofs (pinned guard, live Arc data pointer) leave the backstop on
+    [arc_strong_count]="unsafe_fn_call@src/main.rs:15 unsafe_fn_call@src/main.rs:27"
+    [crossbeam_epoch]="unsafe_fn_call@src/main.rs:13 unsafe_fn_call@src/main.rs:17"
+    [waker_from_raw]="unsafe_fn_call@src/main.rs:23"
+    # a user type named NonZero* proves nothing
+    [nonzero_new_unchecked]="nonzero_new_unchecked@src/main.rs:15"
+    # length facts die on clear-after-len, closure capture, field borrow, user is_empty
+    [slice_get_unchecked]="slice_get_unchecked@src/main.rs:25 slice_get_unchecked@src/main.rs:36 slice_get_unchecked@src/main.rs:69"
+    # a nonzero fact is not a bound on another argument
+    [unsafe_fn_call]="unsafe_fn_call@src/main.rs:17"
+    # a project's own derive is its code
+    [workspace_derive]="slice_get_unchecked@src/main.rs:4"
 )
 
 pass=0
@@ -538,6 +561,15 @@ run_fixture() {
             all_ok=false
         fi
     done
+    if [[ -n ${MUST_FIND[$name]-} ]]; then
+        local found f missing=""
+        found=" $(san_findings <<<"$output" | sort -u | tr '\n' ' ') "
+        for f in ${MUST_FIND[$name]}; do [[ $found == *" $f "* ]] || missing+=" $f"; done
+        if [[ -n $missing ]]; then
+            echo "  FAIL  $name  (missing san finding:$missing)"
+            all_ok=false
+        fi
+    fi
 
     if $all_ok; then
         echo "  PASS  $name"
@@ -572,6 +604,17 @@ for name in "${!KNOWN_FP[@]}"; do
         echo "  FAIL  $name  (KNOWN_FP entry, but not a negative fixture; remove it)"
         inc fail
     fi
+done
+
+# MUST_FIND pins findings of a positive fixture; on a negative or unknown one
+# it would be silently ignored.
+for name in "${!MUST_FIND[@]}"; do
+    case "${EXPECTED[$name]-UNKNOWN}" in
+        ""|UNKNOWN)
+            echo "  FAIL  $name  (MUST_FIND entry, but not a positive fixture; remove it)"
+            inc fail
+            ;;
+    esac
 done
 
 if [[ $# -gt 0 ]]; then

@@ -898,6 +898,18 @@ impl BlockState {
         from_is_empty.max(from_len)
     }
 
+    /// Forget every length/capacity fact about collection `coll`: something
+    /// may have mutated it (a call taking it by `&mut`, a mutable borrow of it
+    /// or one of its fields, a closure capturing it mutably). A `len()` result
+    /// read before the mutation keeps its value but no longer describes `coll`.
+    pub fn forget_length_facts(&mut self, coll: Local) {
+        self.has_spare.remove(&coll);
+        self.is_full.remove(&coll);
+        self.nonempty.remove(&coll);
+        self.len_of.retain(|_, c| *c != coll);
+        self.nonempty_if_false.retain(|_, c| *c != coll);
+    }
+
     /// Returns `true` if the constant index `k` is proven `< coll.len()` on all
     /// reaching paths — e.g. `get_unchecked(0)` under `if s.len() != 0`.
     pub fn const_index_in_bounds(&self, coll: Local, k: u64) -> bool {
@@ -923,10 +935,19 @@ impl BlockState {
     }
 
     /// Resolve a (possibly reborrowed) local to the base collection local it
-    /// borrows, following one `ref_base` hop. Returns `local` itself if it is
+    /// borrows, following a short `ref_base` chain. Returns `local` itself if it is
     /// not a tracked reborrow.
     pub fn deref_base(&self, local: Local) -> Local {
-        self.ref_base.get(&local).copied().unwrap_or(local)
+        // Follow a short chain (`r = &mut v; t = &mut *r`) so a mutation
+        // through a reborrow of a named borrow is attributed to `v`.
+        let mut cur = local;
+        for _ in 0..4 {
+            match self.ref_base.get(&cur) {
+                Some(&next) if next != cur => cur = next,
+                _ => break,
+            }
+        }
+        cur
     }
 
     /// Returns `true` if `a` and `b` are proven == on ALL reaching paths — e.g.

@@ -70,12 +70,6 @@ impl Checker for SliceGetUnchecked {
                             continue;
                         }
                     }
-                    // Fallback: index was compared against some bound (may differ from this slice).
-                    if let Some(idx) = idx_local {
-                        if state.local_is_bounded(idx) {
-                            continue;
-                        }
-                    }
                     // Constant index proven below the collection's minimum length,
                     // e.g. `if !coll.is_empty() { coll.get_unchecked(0) }`.
                     let const_idx = args.get(1).and_then(|a| const_u64(&a.node));
@@ -123,5 +117,12 @@ impl Checker for SliceGetUnchecked {
         }
 
         findings
+    }
+
+    /// Suppressions prove the index below THIS collection's length (or a
+    /// constant index below its proven minimum length), the whole contract of
+    /// `get_unchecked{,_mut}`.
+    fn proves_whole_contract(&self) -> bool {
+        true
     }
 }

@@ -77,4 +77,10 @@ impl Checker for CtlzNonzero {
 
         findings
     }
+
+    /// The only precondition is a nonzero argument, which is what the
+    /// suppression proves.
+    fn proves_whole_contract(&self) -> bool {
+        true
+    }
 }
