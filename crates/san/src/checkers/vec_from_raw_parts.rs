@@ -42,7 +42,7 @@ impl Checker for VecFromRawParts {
             let path = crate::items::item(tcx, def_id);
             let (fn_name, extra) = if path.is("std::vec::Vec::from_raw_parts") {
                 ("Vec::from_raw_parts", "")
-            } else if path.is("std::vec::Vec::from_raw_parts_in") {
+            } else if path.is_any(&["std::vec::Vec::from_raw_parts_in", "allocator_api2::vec::Vec::from_raw_parts_in"]) {
                 (
                     "Vec::from_raw_parts_in",
                     " and the allocator A must match the one that produced the pointer",

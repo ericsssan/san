@@ -1,25 +1,13 @@
-/// Detects calls to `CString::as_ptr`, `CString::into_raw`, and
-/// `CString::from_vec_unchecked`.
+/// Detects calls to `CString::from_vec_unchecked` and
+/// `CString::from_vec_with_nul_unchecked`.
 ///
-/// `CString::as_ptr()` returns a `*const c_char` that borrows the CString's
-/// internal allocation. The pointer is valid only as long as the CString is
-/// alive. A classic and very easy bug:
+/// (Despite the rule id, `CString::as_ptr` is not matched: `CString` has no
+/// inherent `as_ptr`, so `c.as_ptr()` resolves through `Deref` to
+/// `CStr::as_ptr`. The classic dangling-temporary bug,
+/// `CString::new("hi").unwrap().as_ptr()`, is caught by rustc's
+/// `dangling_pointers_from_temporaries` lint.)
 ///
-/// ```rust
-/// // WRONG: CString is dropped at the semicolon — ptr is dangling
-/// let ptr = CString::new("hello").unwrap().as_ptr();
-/// libc_fn(ptr); // use-after-free
-/// ```
-///
-/// The correct pattern is to keep the CString alive for the duration of use:
-/// ```rust
-/// let s = CString::new("hello").unwrap();
-/// libc_fn(s.as_ptr()); // s is still alive here
-/// ```
-///
-/// `CString::into_raw()` deliberately leaks the CString and transfers ownership
-/// of the pointer to the caller. The memory must be freed exactly once via
-/// `CString::from_raw` with the same CString, or manually via the same allocator.
+/// (`CString::into_raw` is covered by the `into_raw` rule.)
 ///
 /// RustSec: RUSTSEC-2025-0022 (openssl — `Md::fetch` use-after-free due to
 /// `CString::drop`'s behavior with temporary values).

@@ -78,6 +78,11 @@ impl Checker for AllocSizeOverflow {
                 "std::alloc::Allocator::grow",
                 "std::alloc::Allocator::grow_zeroed",
                 "std::alloc::Allocator::shrink",
+                "allocator_api2::alloc::Allocator::allocate",
+                "allocator_api2::alloc::Allocator::allocate_zeroed",
+                "allocator_api2::alloc::Allocator::grow",
+                "allocator_api2::alloc::Allocator::grow_zeroed",
+                "allocator_api2::alloc::Allocator::shrink",
             ])
             {
                 // alloc(layout) / realloc(ptr, layout, new_size): the layout arg

@@ -48,6 +48,7 @@ impl Checker for SliceDisjointUnchecked {
                     "<[T]>",
                     "std::collections::HashMap",
                     "hashbrown::HashMap",
+                    "hashbrown::HashTable",
                     "slotmap::SlotMap",
                     "slotmap::HopSlotMap",
                     "slotmap::DenseSlotMap",
@@ -56,7 +57,7 @@ impl Checker for SliceDisjointUnchecked {
             );
             let is_key_disjoint = path.is("slab::Slab::get2_unchecked_mut")
                 || path.is_method_of_any(
-                    &["hashbrown::HashMap", "std::collections::HashMap"],
+                    &["hashbrown::HashMap", "hashbrown::HashTable", "std::collections::HashMap"],
                     "get_many_unchecked_mut",
                 )
                 || path.is("hashbrown::HashMap::get_many_key_value_unchecked_mut");

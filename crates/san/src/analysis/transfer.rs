@@ -2374,6 +2374,8 @@ pub fn is_into_raw(item: &Item<'_>) -> bool {
         "std::alloc::alloc_zeroed",
         "std::alloc::Allocator::allocate",
         "std::alloc::Allocator::allocate_zeroed",
+        "allocator_api2::alloc::Allocator::allocate",
+        "allocator_api2::alloc::Allocator::allocate_zeroed",
     ]) || item.is_extern_fn("__rust_alloc")
         || item.is_extern_fn("__rust_alloc_zeroed");
     into_raw || raw_alloc
@@ -2433,7 +2435,11 @@ pub fn is_from_raw(item: &Item<'_>) -> bool {
     // Raw allocator dealloc: when a tracked pointer (from into_raw) is cast to *mut u8
     // and passed to alloc::dealloc or Allocator::deallocate, that constitutes a free
     // of the tracked allocation.
-    let raw_dealloc = item.is_any(&["std::alloc::dealloc", "std::alloc::Allocator::deallocate"])
+    let raw_dealloc = item.is_any(&[
+        "std::alloc::dealloc",
+        "std::alloc::Allocator::deallocate",
+        "allocator_api2::alloc::Allocator::deallocate",
+    ])
         || item.is_extern_fn("__rust_dealloc");
     direct || from_raw_in || from_non_null || vec_parts || raw_dealloc || triomphe_thin
 }
@@ -2450,6 +2456,9 @@ pub fn is_raw_realloc(item: &Item<'_>) -> bool {
         "std::alloc::Allocator::grow",
         "std::alloc::Allocator::grow_zeroed",
         "std::alloc::Allocator::shrink",
+        "allocator_api2::alloc::Allocator::grow",
+        "allocator_api2::alloc::Allocator::grow_zeroed",
+        "allocator_api2::alloc::Allocator::shrink",
     ]) || item.is_extern_fn("__rust_realloc")
 }
 

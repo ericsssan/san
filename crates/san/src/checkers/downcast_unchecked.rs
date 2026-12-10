@@ -46,17 +46,17 @@ impl Checker for DowncastUnchecked {
             let is_downcast = path.is_method_of_any(&[BOX, RC, ARC], "downcast_unchecked")
                 || path.is_method_of_any(
                     &["<dyn std::any::Any>"],
-                    "downcast_ref_unchecked",
+                    "downcast_unchecked_ref",
                 )
-                || path.is_method_of_any(&["<dyn std::any::Any>"], "downcast_mut_unchecked");
+                || path.is_method_of_any(&["<dyn std::any::Any>"], "downcast_unchecked_mut");
             if !is_downcast {
                 continue;
             }
 
-            let fn_name = if path.name_is("downcast_ref_unchecked") {
-                "downcast_ref_unchecked"
-            } else if path.name_is("downcast_mut_unchecked") {
-                "downcast_mut_unchecked"
+            let fn_name = if path.name_is("downcast_unchecked_ref") {
+                "downcast_unchecked_ref"
+            } else if path.name_is("downcast_unchecked_mut") {
+                "downcast_unchecked_mut"
             } else {
                 "downcast_unchecked"
             };
@@ -65,8 +65,6 @@ impl Checker for DowncastUnchecked {
                 "Rc<dyn Any>"
             } else if path.owner_is(ARC) {
                 "Arc<dyn Any>"
-            } else if path.owner_is("<dyn std::any::Any>") {
-                "dyn Any"
             } else {
                 "Box<dyn Any>"
             };

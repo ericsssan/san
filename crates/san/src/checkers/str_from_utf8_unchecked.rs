@@ -48,9 +48,9 @@ impl Checker for StrFromUtf8Unchecked {
                 "String::from_utf8_unchecked"
             } else if path.is("std::str::from_boxed_utf8_unchecked") {
                 "str::from_boxed_utf8_unchecked"
-            } else if path.is_any(&["std::str::from_raw_parts_mut", "<str>::from_raw_parts_mut"]) {
+            } else if path.is_any(&["std::str::from_raw_parts_mut", "?<str>::from_raw_parts_mut"]) {
                 "str::from_raw_parts_mut"
-            } else if path.is_any(&["std::str::from_raw_parts", "<str>::from_raw_parts"]) {
+            } else if path.is_any(&["std::str::from_raw_parts", "?<str>::from_raw_parts"]) {
                 "str::from_raw_parts"
             } else {
                 continue;

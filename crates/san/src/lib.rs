@@ -4,6 +4,7 @@ extern crate rustc_hir;
 extern crate rustc_middle;
 extern crate rustc_session;
 extern crate rustc_span;
+extern crate rustc_target;
 
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::LOCAL_CRATE;
@@ -200,7 +201,7 @@ pub fn debug_print_all_paths(tcx: TyCtxt<'_>) {
         if list.contains("::") {
             for pat in list.split(',') {
                 let pat = pat.trim().trim_start_matches('?');
-                let found = items::resolve(tcx, &format!("?{pat}"));
+                let found = items::debug_resolve(tcx, pat);
                 let descs: Vec<_> = found.iter().map(|&d| tcx.def_path_str(d)).collect();
                 eprintln!("RESOLVE: {pat} => {descs:?}");
             }

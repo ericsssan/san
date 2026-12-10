@@ -44,6 +44,13 @@ impl Checker for SliceGetUnchecked {
             let is_pin = path.owner_is("std::pin::Pin");
             // `[T]` / `str` (and `Pin::get_unchecked_mut`) — not any type's method.
             let on_slice = path.owner_in(&["<[T]>", "<str>"]);
+            // Direct `SliceIndex::get_unchecked{,_mut}(idx, slice)` calls. Their
+            // arguments are (index, slice), so the bound suppression below,
+            // written for (slice, index), does not apply to them.
+            let via_slice_index = path.is_any_or_impl(&[
+                "std::slice::SliceIndex::get_unchecked",
+                "std::slice::SliceIndex::get_unchecked_mut",
+            ]);
 
             // Suppress non-Pin get_unchecked* when the index is proven bounded.
             if path.name_in(&["get_unchecked_mut", "get_unchecked"]) && on_slice {
@@ -101,11 +108,11 @@ impl Checker for SliceGetUnchecked {
                  returned &mut T; moving the value violates pinning (self-referential \
                  structs will corrupt their internal pointers)"
                     .to_string()
-            } else if path.name_is("get_unchecked_mut") && on_slice {
+            } else if path.name_is("get_unchecked_mut") && (on_slice || via_slice_index) {
                 "`get_unchecked_mut` — index must be strictly in-bounds (< len); \
                  out-of-bounds access is UB (no panic, silent memory corruption)"
                     .to_string()
-            } else if path.name_is("get_unchecked") && on_slice {
+            } else if path.name_is("get_unchecked") && (on_slice || via_slice_index) {
                 "`get_unchecked` — index must be strictly in-bounds (< len); \
                  out-of-bounds access is UB (no panic, silent memory corruption)"
                     .to_string()

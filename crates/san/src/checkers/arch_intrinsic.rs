@@ -54,8 +54,12 @@ impl Checker for ArchIntrinsic {
             let Some(arch_mod) = segs.get(1).map(String::as_str) else { continue };
             let arch = if arch_mod.starts_with("x86") {
                 "x86/x86_64"
-            } else if arch_mod == "aarch64" || arch_mod == "arm_shared" {
+            } else if arch_mod == "aarch64" {
                 "AArch64"
+            } else if arch_mod == "arm_shared" {
+                // Shared NEON intrinsics: exported under `arch::arm` on 32-bit
+                // ARM targets and `arch::aarch64` on AArch64.
+                if tcx.sess.target.arch == rustc_target::spec::Arch::Arm { "ARM" } else { "AArch64" }
             } else if arch_mod == "arm" {
                 "ARM"
             } else if arch_mod.starts_with("wasm") {

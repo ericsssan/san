@@ -28,11 +28,14 @@
 //! * Inherent methods of primitive types are written the way rustc prints the
 //!   self type: `<*const T>::add`, `<*mut T>::add`, `<[T]>::get_unchecked`,
 //!   `<str>::get_unchecked`, `<u32>::unchecked_add`, `<f64>::to_int_unchecked`,
-//!   `<[T; N]>::as_slice`, and `<dyn std::any::Any>::downcast_ref_unchecked`.
+//!   `<[T; N]>::as_slice`, and `<dyn std::any::Any>::downcast_unchecked_ref`.
 //! * Third-party crates are named by crate (`smallvec::SmallVec::..`), and
 //!   resolve both in dependents and while san analyses that crate itself. If
 //!   the crate is not part of the build the path resolves to nothing and never
-//!   matches.
+//!   matches. A crate name matches *every* loaded crate of that name,
+//!   including std's private copies of `hashbrown`, `libc` and others, so
+//!   `hashbrown::HashMap` also names std's internal copy (harmless: user code
+//!   cannot call into it directly, and std's own bodies are not analysed).
 //!
 //! In debug builds a `std::` path that resolves to nothing panics (when `std`
 //! is linked; a `no_std` crate cannot reach std-only items), so a typo or an
@@ -58,6 +61,8 @@ const STD_FAMILY: &[&str] = &["std", "alloc", "core"];
 
 thread_local! {
     static RESOLVED: RefCell<HashMap<String, Rc<[DefId]>>> = RefCell::new(HashMap::new());
+    /// Debug builds: primitive-owner patterns already checked to exist.
+    static PRIM_CHECKED: RefCell<std::collections::HashSet<String>> = Default::default();
 }
 
 /// A resolved item (usually a call's callee), queried by path.
@@ -85,6 +90,7 @@ impl<'tcx> Item<'tcx> {
             return false;
         }
         if owner.trim_start_matches('?').starts_with('<') {
+            debug_check_prim(self.tcx, owner, &[name]);
             return self.owner_is(owner);
         }
         resolve(self.tcx, path).contains(&self.def_id)
@@ -114,11 +120,19 @@ impl<'tcx> Item<'tcx> {
     /// `owner::name` for some `name` in `names` — e.g. a set of methods of
     /// one type: `is_method("std::boxed::Box", &["from_raw", "from_raw_in"])`.
     pub fn is_method(&self, owner: &str, names: &[&str]) -> bool {
+        if is_prim(owner) {
+            debug_check_prim(self.tcx, owner, names);
+        }
         self.name_in(names) && self.owner_is(owner)
     }
 
     /// `owner::name` for some `owner` in `owners`.
     pub fn is_method_of_any(&self, owners: &[&str], name: &str) -> bool {
+        if owners.iter().all(|o| is_prim(o)) {
+            for o in owners {
+                debug_check_prim(self.tcx, o, &[name]);
+            }
+        }
         self.name_is(name) && self.owner_in(owners)
     }
 
@@ -141,6 +155,13 @@ impl<'tcx> Item<'tcx> {
     /// impl of the type `owner` (an ADT path, or a primitive like `<*mut T>`),
     /// an item of the trait `owner` or of an `impl owner for ..` block, or an
     /// item defined directly in the module `owner`.
+    ///
+    /// Types and traits compare by identity, so any path that resolves to the
+    /// type works (`std::sync::Arc` names `alloc::sync::Arc`). A *module*
+    /// owner compares against the module the item is **defined** in, not a
+    /// module that re-exports it: `owner_is("std::ptr")` is false for an item
+    /// defined in `core::intrinsics` and re-exported from `std::ptr`. Use
+    /// [`Item::is`] with the public path for re-exported free functions.
     pub fn owner_is(&self, owner: &str) -> bool {
         let tcx = self.tcx;
         let Some(parent) = tcx.opt_parent(self.def_id) else { return false };
@@ -351,7 +372,7 @@ pub fn resolve(tcx: TyCtxt<'_>, path: &str) -> Rc<[DefId]> {
         && !optional
         && found.is_empty()
         && path.starts_with("std::")
-        && tcx.crates(()).iter().any(|&c| tcx.crate_name(c).as_str() == "std")
+        && std_linked(tcx)
     {
         panic!("san::items: `{path}` does not name any item in std/alloc/core");
     }
@@ -461,4 +482,101 @@ pub fn describe(tcx: TyCtxt<'_>, def_id: DefId) -> String {
         None => String::new(),
     };
     format!("[{krate}] {owner} :: {name}")
+}
+
+fn std_linked(tcx: TyCtxt<'_>) -> bool {
+    tcx.crates(()).iter().any(|&c| tcx.crate_name(c).as_str() == "std")
+}
+
+/// Debug builds: a primitive-owner pattern (`<str>::get_unchecked`) is matched
+/// structurally by [`Item::owner_is`], never through [`resolve`], so check
+/// separately that some inherent impl of that primitive in std/alloc/core has
+/// an item with one of `names` — a typo must fail the fixture suite, not
+/// silently disable a branch. Panics like [`resolve`] does for `std::` paths.
+fn debug_check_prim(tcx: TyCtxt<'_>, owner: &str, names: &[&str]) {
+    if !cfg!(debug_assertions) || owner.starts_with('?') {
+        return;
+    }
+    let key = format!("{owner}::{names:?}");
+    if PRIM_CHECKED.with(|c| c.borrow().contains(&key)) {
+        return;
+    }
+    // Only when std is linked: in a `no_std` crate without alloc, alloc's
+    // slice/str methods are legitimately absent.
+    if std_linked(tcx) {
+        if prim_items(tcx, owner, names).is_empty() {
+            panic!("san::items: no inherent item {names:?} on primitive `{owner}`");
+        }
+    }
+    PRIM_CHECKED.with(|c| c.borrow_mut().insert(key));
+}
+
+/// Inherent items named one of `names` on the primitive `owner` (`<str>`,
+/// `<*mut T>`, `<dyn std::any::Any>`, ...), from std/alloc/core.
+fn prim_items(tcx: TyCtxt<'_>, owner: &str, names: &[&str]) -> Vec<DefId> {
+    let Some(simp) = prim_simplified(tcx, owner) else { return Vec::new() };
+    // `impl dyn Trait { .. }` in the trait's own crate is a coherent inherent
+    // impl, keyed by the trait's DefId.
+    let coherent = match simp {
+        ty::fast_reject::SimplifiedType::Trait(d) => tcx.inherent_impls(d),
+        _ => &[],
+    };
+    let mut out = Vec::new();
+    for &imp in tcx.incoherent_impls(simp).iter().chain(coherent) {
+        for &a in tcx.associated_item_def_ids(imp) {
+            if tcx.opt_item_name(a).is_some_and(|n| names.contains(&n.as_str())) {
+                out.push(a);
+            }
+        }
+    }
+    out
+}
+
+/// Debug aid (`SAN_DEBUG_PATHS=<patterns>`): what a pattern names, for both
+/// module paths and primitive-owner paths. Never panics.
+pub fn debug_resolve(tcx: TyCtxt<'_>, pattern: &str) -> Vec<DefId> {
+    let pattern = pattern.trim_start_matches('?');
+    match split_last(pattern) {
+        Some((owner, name)) if is_prim(owner) => prim_items(tcx, owner, &[name]),
+        _ => resolve(tcx, &format!("?{pattern}")).to_vec(),
+    }
+}
+
+/// The `SimplifiedType` whose incoherent impls hold `owner`'s inherent items.
+fn prim_simplified(
+    tcx: TyCtxt<'_>,
+    owner: &str,
+) -> Option<ty::fast_reject::SimplifiedType> {
+    use ty::fast_reject::SimplifiedType as S;
+    use ty::{FloatTy, IntTy, Mutability, UintTy};
+    if let Some(inner) = owner.strip_prefix("<dyn ").and_then(|p| p.strip_suffix('>')) {
+        return resolve(tcx, inner).first().map(|&d| S::Trait(d));
+    }
+    if owner.starts_with("<[") && owner.ends_with("]>") {
+        return Some(if owner.contains(';') { S::Array } else { S::Slice });
+    }
+    Some(match owner {
+        RAW_CONST => S::Ptr(Mutability::Not),
+        RAW_MUT => S::Ptr(Mutability::Mut),
+        STR => S::Str,
+        "<bool>" => S::Bool,
+        "<char>" => S::Char,
+        "<i8>" => S::Int(IntTy::I8),
+        "<i16>" => S::Int(IntTy::I16),
+        "<i32>" => S::Int(IntTy::I32),
+        "<i64>" => S::Int(IntTy::I64),
+        "<i128>" => S::Int(IntTy::I128),
+        "<isize>" => S::Int(IntTy::Isize),
+        "<u8>" => S::Uint(UintTy::U8),
+        "<u16>" => S::Uint(UintTy::U16),
+        "<u32>" => S::Uint(UintTy::U32),
+        "<u64>" => S::Uint(UintTy::U64),
+        "<u128>" => S::Uint(UintTy::U128),
+        "<usize>" => S::Uint(UintTy::Usize),
+        "<f16>" => S::Float(FloatTy::F16),
+        "<f32>" => S::Float(FloatTy::F32),
+        "<f64>" => S::Float(FloatTy::F64),
+        "<f128>" => S::Float(FloatTy::F128),
+        _ => return None,
+    })
 }
