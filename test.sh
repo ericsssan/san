@@ -211,14 +211,9 @@ declare -A EXPECTED=(
 # show XFAIL and do not fail the run. Any finding not listed (another rule, or
 # the same rule on another line) is a FAIL; a listed finding that is no longer
 # reported is an XPASS, which also fails the run so the entry gets updated.
-# Current entries (checker fixes are to follow once the nightly bump, PR #2, lands):
-#   semantic_value_safe:      nonzero_new_unchecked on NonZeroU32::new_unchecked(5)
-#                             and on NonZeroUsize::new_unchecked(n.get())
-#   slice_get_unchecked_safe: unsafe_fn_call on s.get_unchecked(0) guarded by
-#                             s.len() != 0
+# Keys must be negative fixtures (EXPECTED=""); anything else is a FAIL.
+# Give each entry a comment saying why the checker cannot yet stay quiet.
 declare -A KNOWN_FP=(
-    [semantic_value_safe]="nonzero_new_unchecked@src/main.rs:10 nonzero_new_unchecked@src/main.rs:23"
-    [slice_get_unchecked_safe]="unsafe_fn_call@src/main.rs:26"
 )
 
 pass=0
@@ -236,13 +231,27 @@ show() { grep -E "$1" <<<"$2" | head -3 | sed 's/^/    /' || true; }
 # finding, taken from the `-->` location line that follows each [san::rule]
 # line. Pure bash, so it does not depend on the awk flavour (mawk vs BSD awk).
 # A finding without a location line is reported as rule@no-location, so it can
-# never match a KNOWN_FP entry by accident.
+# never match a KNOWN_FP entry by accident: any new diagnostic header (warning
+# or error) ends the pending finding, so it cannot borrow a later location.
+# A line that mentions `[san::` but yields no rule id is reported as
+# unparsed@no-location, which never matches KNOWN_FP either.
 san_findings() {
-    local line rule="" loc_re='^[[:space:]]*-->[[:space:]]+([^[:space:]]+):[0-9]+$'
+    local line rule=""
+    local loc_re='^[[:space:]]*-->[[:space:]]+([^[:space:]]+):[0-9]+$'
+    local rule_re='\[san::([^]]+)\]'
+    local header_re='^(warning|error)(\[[^]]*\])?:'
     while IFS= read -r line; do
-        if [[ $line =~ \[san::([a-z0-9_]+)\] ]]; then
+        if [[ $line =~ $header_re ]]; then
             [[ -n $rule ]] && echo "$rule@no-location"
-            rule="${BASH_REMATCH[1]}"
+            rule=""
+        fi
+        if [[ $line == *"[san::"* ]]; then
+            if [[ $line =~ $rule_re ]]; then
+                [[ -n $rule ]] && echo "$rule@no-location"
+                rule="${BASH_REMATCH[1]}"
+            else
+                echo "unparsed@no-location"
+            fi
         elif [[ -n $rule && $line =~ $loc_re ]]; then
             echo "$rule@${BASH_REMATCH[1]}"
             rule=""
@@ -270,7 +279,8 @@ run_fixture() {
     output=$(RUSTC_WORKSPACE_WRAPPER="$DRIVER" \
         cargo build --manifest-path "$dir/Cargo.toml" 2>&1) || status=$?
     # CI sets CARGO_TERM_COLOR=always; strip the colour codes before matching.
-    output=$(sed $'s/\x1b\\[[0-9;]*m//g' <<<"$output")
+    # LC_ALL=C: the escape byte must match as a byte whatever the locale.
+    output=$(LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' <<<"$output")
 
     if [[ -z "$expected" ]]; then
         # Fixture is expected to produce zero san findings. "No findings" only
@@ -327,6 +337,16 @@ cargo build --manifest-path "$REPO/Cargo.toml" -q
 
 echo ""
 echo "Running fixture tests..."
+
+# KNOWN_FP only makes sense for negative fixtures (EXPECTED=""). On a positive
+# fixture, or a name with no EXPECTED row, the entry would be silently ignored,
+# so reject it whichever fixtures were selected.
+for name in "${!KNOWN_FP[@]}"; do
+    if [[ "${EXPECTED[$name]-UNKNOWN}" != "" ]]; then
+        echo "  FAIL  $name  (KNOWN_FP entry, but not a negative fixture; remove it)"
+        inc fail
+    fi
+done
 
 if [[ $# -gt 0 ]]; then
     for name in "$@"; do
