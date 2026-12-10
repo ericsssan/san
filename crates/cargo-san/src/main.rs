@@ -50,11 +50,15 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             out.cargo.extend(it.by_ref().cloned());
             break;
         }
-        if arg == "--sarif" {
-            let path = it.next().ok_or("`--sarif` requires a file path")?;
-            out.sarif = Some(PathBuf::from(path));
-        } else if let Some(path) = arg.strip_prefix("--sarif=") {
-            if path.is_empty() {
+        let sarif = if arg == "--sarif" {
+            Some(it.next().map(String::as_str).unwrap_or(""))
+        } else {
+            arg.strip_prefix("--sarif=")
+        };
+        if let Some(path) = sarif {
+            // Don't swallow the next flag (`--sarif --all-targets`) as a file
+            // name; `./-file` still works for the odd name starting with `-`.
+            if path.is_empty() || path.starts_with('-') {
                 return Err("`--sarif` requires a file path".into());
             }
             out.sarif = Some(PathBuf::from(path));
@@ -68,21 +72,74 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
-/// `--manifest-path` value among the forwarded cargo arguments, if any.
-fn manifest_path(cargo_args: &[String]) -> Option<&str> {
+/// Value of `flag` (e.g. `--manifest-path`) among the forwarded cargo
+/// arguments, if any.
+fn cargo_flag<'a>(cargo_args: &'a [String], flag: &str) -> Option<&'a str> {
     let mut it = cargo_args.iter();
     while let Some(a) = it.next() {
         if a == "--" {
             break;
         }
-        if a == "--manifest-path" {
+        if a == flag {
             return it.next().map(String::as_str);
         }
-        if let Some(p) = a.strip_prefix("--manifest-path=") {
+        if let Some(p) = a.strip_prefix(flag).and_then(|r| r.strip_prefix('=')) {
             return Some(p);
         }
     }
     None
+}
+
+fn manifest_path(cargo_args: &[String]) -> Option<&str> {
+    cargo_flag(cargo_args, "--manifest-path")
+}
+
+/// Read a top-level string field from cargo's JSON output without a JSON
+/// dependency. Handles the escapes `serde_json` emits for paths.
+fn json_string_field(json: &str, key: &str) -> Option<String> {
+    let start = json.find(&format!("\"{key}\":\""))? + key.len() + 4;
+    let mut out = String::new();
+    let mut chars = json[start..].chars();
+    loop {
+        match chars.next()? {
+            '"' => return Some(out),
+            '\\' => match chars.next()? {
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                'n' => out.push('\n'),
+                't' => out.push('\t'),
+                'r' => out.push('\r'),
+                'b' => out.push('\u{8}'),
+                'f' => out.push('\u{c}'),
+                c => out.push(c), // `\"`, `\\`, `\/`
+            },
+            c => out.push(c),
+        }
+    }
+}
+
+/// Cargo's target directory for this invocation: `--target-dir` if given,
+/// otherwise what `cargo metadata` reports (which honours
+/// `CARGO_TARGET_DIR` and `build.target-dir`). Build scripts write generated
+/// code there, so it is excluded from the repository in SARIF output.
+fn target_dir(cargo_args: &[String]) -> Option<PathBuf> {
+    if let Some(dir) = cargo_flag(cargo_args, "--target-dir") {
+        let dir = PathBuf::from(dir);
+        return Some(if dir.is_absolute() {
+            dir
+        } else {
+            env::current_dir().ok()?.join(dir)
+        });
+    }
+    let mut metadata = Command::new("cargo");
+    metadata.args(["metadata", "--format-version", "1", "--no-deps"]);
+    if let Some(mp) = manifest_path(cargo_args) {
+        metadata.args(["--manifest-path", mp]);
+    }
+    let json = command_stdout(&mut metadata)?;
+    json_string_field(&json, "target_directory").map(PathBuf::from)
 }
 
 fn command_stdout(cmd: &mut Command) -> Option<String> {
@@ -154,7 +211,11 @@ impl Drop for FindingsDir {
     }
 }
 
-fn write_sarif(findings_dir: &Path, out: &Path, root: &Path) -> Result<san_sarif::Summary, String> {
+fn write_sarif(
+    findings_dir: &Path,
+    out: &Path,
+    scope: &san_sarif::SourceScope,
+) -> Result<san_sarif::Summary, String> {
     let records = san_sarif::collect_records(findings_dir).map_err(|e| {
         format!(
             "failed to read findings from {}: {e}",
@@ -167,7 +228,7 @@ fn write_sarif(findings_dir: &Path, out: &Path, root: &Path) -> Result<san_sarif
     }
     let mut file =
         fs::File::create(out).map_err(|e| format!("failed to create {}: {e}", out.display()))?;
-    san_sarif::write_sarif(&mut file, &records, root)
+    san_sarif::write_sarif(&mut file, &records, scope)
         .map_err(|e| format!("failed to write {}: {e}", out.display()))
 }
 
@@ -206,7 +267,8 @@ fn run(args: &Args) -> i32 {
     // For SARIF, san-driver drops per-crate findings into a fresh directory.
     // The directory name is tracked in each crate's dep-info, so a new one
     // also forces cargo to re-analyze every workspace crate. The repository
-    // root lets the driver prefer macro call sites inside the repository.
+    // root (minus cargo's target dir) lets the driver prefer macro call
+    // sites inside the repository.
     let sarif = match &args.sarif {
         Some(out) => {
             let dir = match create_findings_dir() {
@@ -217,13 +279,19 @@ fn run(args: &Args) -> i32 {
                 }
             };
             let root = source_root(&args.cargo);
+            let target = target_dir(&args.cargo);
             cmd.env(san_sarif::FINDINGS_DIR_ENV, &dir.0)
                 .env(san_sarif::ROOT_ENV, &root);
-            Some((out, dir, root))
+            match target.as_ref().and_then(|t| env::join_paths([t]).ok()) {
+                Some(list) => cmd.env(san_sarif::EXCLUDE_ENV, list),
+                None => cmd.env_remove(san_sarif::EXCLUDE_ENV),
+            };
+            Some((out, dir, root, target))
         }
         None => {
             cmd.env_remove(san_sarif::FINDINGS_DIR_ENV)
-                .env_remove(san_sarif::ROOT_ENV);
+                .env_remove(san_sarif::ROOT_ENV)
+                .env_remove(san_sarif::EXCLUDE_ENV);
             None
         }
     };
@@ -237,8 +305,13 @@ fn run(args: &Args) -> i32 {
     };
     let mut code = status.code().unwrap_or(1);
 
-    if let Some((out, dir, root)) = &sarif {
-        match write_sarif(&dir.0, out, root) {
+    if let Some((out, dir, root, target)) = &sarif {
+        // Built after cargo ran, so the target dir exists and canonicalizes.
+        let mut scope = san_sarif::SourceScope::new(root);
+        if let Some(target) = target {
+            scope = scope.exclude(target);
+        }
+        match write_sarif(&dir.0, out, &scope) {
             Ok(summary) => {
                 eprintln!(
                     "san: wrote {} finding(s) to {}",
@@ -247,8 +320,8 @@ fn run(args: &Args) -> i32 {
                 );
                 if summary.omitted > 0 {
                     eprintln!(
-                        "san: left {} finding(s) in files outside {} out of the SARIF log \
-                         (they are still printed above)",
+                        "san: left {} finding(s) out of the SARIF log: their files are \
+                         outside {} or in cargo's target directory (they are still printed above)",
                         summary.omitted,
                         root.display()
                     );
@@ -301,6 +374,12 @@ mod tests {
     fn sarif_flag_requires_a_value() {
         assert!(parse_args(&s(&["--sarif"])).is_err());
         assert!(parse_args(&s(&["--sarif="])).is_err());
+        // The next flag is not taken as the file name.
+        assert!(parse_args(&s(&["--sarif", "--all-targets"])).is_err());
+        assert!(parse_args(&s(&["--sarif", "--help"])).is_err());
+        assert!(parse_args(&s(&["--sarif=-x"])).is_err());
+        let a = parse_args(&s(&["--sarif", "./-odd.sarif"])).unwrap();
+        assert_eq!(a.sarif, Some(PathBuf::from("./-odd.sarif")));
     }
 
     #[test]
@@ -329,5 +408,26 @@ mod tests {
         );
         assert_eq!(manifest_path(&s(&["--", "--manifest-path", "c"])), None);
         assert_eq!(manifest_path(&s(&["-p", "x"])), None);
+        // A flag that merely starts with the same text is not a match.
+        assert_eq!(manifest_path(&s(&["--manifest-pathX=d"])), None);
+        assert_eq!(
+            cargo_flag(&s(&["--target-dir", "t"]), "--target-dir"),
+            Some("t")
+        );
+    }
+
+    #[test]
+    fn json_string_fields_are_read() {
+        let json = r#"{"packages":[],"target_directory":"C:\\work\\a \"b\"\/target","version":1}"#;
+        assert_eq!(
+            json_string_field(json, "target_directory").as_deref(),
+            Some(r#"C:\work\a "b"/target"#)
+        );
+        assert_eq!(
+            json_string_field(r#"{"x":"caf\u00e9"}"#, "x").as_deref(),
+            Some("café")
+        );
+        assert_eq!(json_string_field("{}", "target_directory"), None);
+        assert_eq!(json_string_field(r#"{"x":"unterminated"#, "x"), None);
     }
 }

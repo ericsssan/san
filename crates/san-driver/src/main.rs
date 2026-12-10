@@ -66,10 +66,17 @@ impl Callbacks for SanCallbacks {
 /// to a record file in `dir` for `cargo san --sarif` to merge.
 fn write_sarif_records(tcx: TyCtxt<'_>, findings: &[san::Finding], dir: &Path) {
     let cwd = env::current_dir().unwrap_or_default();
+    // Repository root minus cargo's target dir; this crate's OUT_DIR (where
+    // its build script writes generated code) is excluded too, in case the
+    // target dir is somewhere unusual.
+    let scope = san_sarif::SourceScope::from_env().map(|scope| match env::var_os("OUT_DIR") {
+        Some(out_dir) => scope.exclude(Path::new(&out_dir)),
+        None => scope,
+    });
     let records: Vec<_> = findings
         .iter()
         .filter_map(|f| {
-            let (path, span) = locate(tcx, f.span, &cwd)?;
+            let (path, span) = locate(tcx, f.span, &cwd, scope.as_ref())?;
             let sm = tcx.sess.source_map();
             let lo = sm.lookup_char_pos(span.lo());
             let hi = sm.lookup_char_pos(span.hi());
@@ -101,11 +108,16 @@ fn write_sarif_records(tcx: TyCtxt<'_>, findings: &[san::Finding], dir: &Path) {
 /// Map a span to a location in a real source file.
 ///
 /// Walks from the span out through its macro call sites and picks the first
-/// one in a file under the repository root (`SAN_SARIF_ROOT`, set by
-/// `cargo san --sarif`), so findings inside macros defined in dependencies or
+/// one in a file inside the repository (`SAN_SARIF_ROOT` minus cargo's target
+/// dir, set by `cargo san --sarif`), so findings inside macros defined in dependencies or
 /// std land on the call site in the analyzed code. Without a root, the first
 /// span in a real local file wins.
-fn locate(tcx: TyCtxt<'_>, span: Span, cwd: &Path) -> Option<(PathBuf, Span)> {
+fn locate(
+    tcx: TyCtxt<'_>,
+    span: Span,
+    cwd: &Path,
+    scope: Option<&san_sarif::SourceScope>,
+) -> Option<(PathBuf, Span)> {
     let sm = tcx.sess.source_map();
     let file_of = |span: Span| -> Option<PathBuf> {
         let file = sm.lookup_source_file(span.lo());
@@ -123,15 +135,7 @@ fn locate(tcx: TyCtxt<'_>, span: Span, cwd: &Path) -> Option<(PathBuf, Span)> {
     if span.is_dummy() {
         return None;
     }
-    let root = env::var_os(san_sarif::ROOT_ENV)
-        .map(PathBuf::from)
-        .map(|r| std::fs::canonicalize(&r).unwrap_or(r));
-    let in_root = |path: &Path| match &root {
-        Some(root) => std::fs::canonicalize(path)
-            .unwrap_or_else(|_| path.to_path_buf())
-            .starts_with(root),
-        None => true,
-    };
+    let in_root = |path: &Path| scope.is_none_or(|scope| scope.relative(path).is_some());
     let mut fallback = None;
     let mut cur = Some(span);
     while let Some(s) = cur {

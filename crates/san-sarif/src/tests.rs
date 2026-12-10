@@ -29,7 +29,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn parse(records: &[Record], root: &Path) -> Value {
-    let (text, summary) = render_sarif(records, root);
+    let (text, summary) = render_sarif(records, &SourceScope::new(root));
     assert_eq!(summary.written + summary.omitted, records.len());
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid JSON ({e}):\n{text}"))
 }
@@ -161,7 +161,7 @@ fn sarif_log_shape() {
     // No absolute local paths anywhere in the log.
     assert!(run.get("originalUriBaseIds").is_none());
     assert!(
-        !render_sarif(&records, &root)
+        !render_sarif(&records, &SourceScope::new(&root))
             .0
             .contains(root.to_str().unwrap())
     );
@@ -207,7 +207,7 @@ fn paths_outside_root_are_omitted() {
         rec(&other.join("lib.rs"), 1, "ptr_read", Level::Warning, "m"),
         rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
     ];
-    let (text, summary) = render_sarif(&records, &root);
+    let (text, summary) = render_sarif(&records, &SourceScope::new(&root));
     assert_eq!(
         summary,
         Summary {
@@ -424,4 +424,63 @@ fn write_records_requires_existing_dir() {
     assert!(write_records(&missing, "c", &[]).is_err());
     assert!(!missing.exists());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn target_dir_files_are_omitted() {
+    // A build script's OUT_DIR file pulled in with `include!` lives under the
+    // repo root but in cargo's (gitignored) target directory.
+    let root = temp_dir("target");
+    let gen_rs = root.join("app/target/debug/build/app-0123abcd/out/gen.rs");
+    fs::create_dir_all(gen_rs.parent().unwrap()).unwrap();
+    fs::write(&gen_rs, "").unwrap();
+    let records = [
+        rec(&gen_rs, 1, "ptr_read", Level::Warning, "m"),
+        rec(
+            &root.join("app/src/lib.rs"),
+            2,
+            "ptr_read",
+            Level::Warning,
+            "m",
+        ),
+    ];
+    let scope = SourceScope::new(&root).exclude(&root.join("app/target"));
+    let (text, summary) = render_sarif(&records, &scope);
+    assert_eq!(
+        summary,
+        Summary {
+            written: 1,
+            omitted: 1
+        }
+    );
+    assert!(!text.contains("target/"), "target dir file kept:\n{text}");
+    // Without the exclusion it would have been kept.
+    assert_eq!(
+        SourceScope::new(&root).relative(&gen_rs).as_deref(),
+        Some("app/target/debug/build/app-0123abcd/out/gen.rs")
+    );
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_inside_root_pointing_outside_is_outside() {
+    let root = temp_dir("linkroot");
+    let other = temp_dir("linkother");
+    fs::write(other.join("real.rs"), "").unwrap();
+    std::os::unix::fs::symlink(other.join("real.rs"), root.join("link.rs")).unwrap();
+    let scope = SourceScope::new(&root);
+    assert_eq!(scope.relative(&root.join("link.rs")), None);
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&other).unwrap();
+}
+
+#[test]
+fn scope_env_round_trip() {
+    let root = temp_dir("envscope");
+    let scope = SourceScope::new(&root).exclude(&root.join("target"));
+    let value = scope.excluded_env_value().unwrap();
+    let dirs: Vec<_> = std::env::split_paths(&value).collect();
+    assert_eq!(dirs, vec![root.join("target")]);
+    fs::remove_dir_all(&root).unwrap();
 }

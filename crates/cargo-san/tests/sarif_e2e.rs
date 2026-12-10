@@ -29,6 +29,21 @@ pub fn via_macro(p: *mut u8) -> Box<u8> {
 pub fn via_dep_macro(p: *mut u16) -> Box<u16> {
     outside_dep::ext_reclaim!(p)
 }
+
+include!(concat!(env!("OUT_DIR"), "/gen.rs"));
+"#;
+
+/// Build script that generates code into OUT_DIR (inside cargo's target dir,
+/// i.e. under the repo root but not in git), like bindgen or prost.
+const BUILD_RS: &str = r#"
+fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(
+        format!("{out}/gen.rs"),
+        "pub fn generated(p: *mut u32) -> Box<u32> {\n    unsafe { Box::from_raw(p) }\n}\n",
+    )
+    .unwrap();
+}
 "#;
 
 /// A path dependency that lives outside the git repository and exports a
@@ -57,17 +72,23 @@ fn temp_dir() -> PathBuf {
     dir
 }
 
-fn run_sarif(repo: &Path, out: &Path) -> serde_json::Value {
-    let status = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+/// Run `cargo san --sarif`; returns the parsed log and cargo-san's stderr.
+fn run_sarif(repo: &Path, out: &Path) -> (serde_json::Value, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
         .arg("san")
         .args(["--manifest-path", "crates/demo/Cargo.toml", "--sarif"])
         .arg(out)
         .current_dir(repo)
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success(), "cargo san failed: {status}");
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "cargo san failed: {}\n{stderr}",
+        output.status
+    );
     let text = fs::read_to_string(out).unwrap();
-    serde_json::from_str(&text).unwrap()
+    (serde_json::from_str(&text).unwrap(), stderr)
 }
 
 #[test]
@@ -102,6 +123,7 @@ fn sarif_output_end_to_end() {
     )
     .unwrap();
     fs::write(krate.join("src/lib.rs"), LIB_RS).unwrap();
+    fs::write(krate.join("build.rs"), BUILD_RS).unwrap();
     // Same pinned nightly as san itself, so the driver's rustc libs match.
     let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
     fs::copy(toolchain, repo.join("rust-toolchain.toml")).unwrap();
@@ -112,7 +134,7 @@ fn sarif_output_end_to_end() {
         .status();
     assert!(git.is_ok_and(|s| s.success()), "git init failed");
 
-    let log = run_sarif(&repo, &repo.join("reports/san.sarif"));
+    let (log, stderr) = run_sarif(&repo, &repo.join("reports/san.sarif"));
     assert_eq!(log["version"], "2.1.0");
     let run = &log["runs"][0];
     assert_eq!(run["tool"]["driver"]["name"], "san");
@@ -153,9 +175,21 @@ fn sarif_output_end_to_end() {
     let text = fs::read_to_string(repo.join("reports/san.sarif")).unwrap();
     assert!(!text.contains(base.to_str().unwrap()), "local path leaked");
     assert!(!text.contains("file://"), "absolute URI in log");
+    // The finding in the build script's generated OUT_DIR/gen.rs (under the
+    // repo root, but in cargo's gitignored target dir) is left out and counted.
+    assert!(!text.contains("target/"), "target dir file in log");
+    assert!(
+        stderr.contains("gen.rs:2:14"),
+        "generated finding not analyzed:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("left 1 finding(s) out of the SARIF log"),
+        "{stderr}"
+    );
+    assert_eq!(lines.len(), 3, "box_from_raw results: {lines:?}");
 
     // A second run must re-analyze instead of reusing cargo's cache.
-    let again = run_sarif(&repo, &repo.join("reports/again.sarif"));
+    let (again, _) = run_sarif(&repo, &repo.join("reports/again.sarif"));
     assert_eq!(again["runs"][0]["results"], run["results"]);
 
     fs::remove_dir_all(&base).unwrap();

@@ -33,6 +33,11 @@ pub const FINDINGS_DIR_ENV: &str = "SAN_SARIF_DIR";
 /// inside the repository. Set by `cargo san --sarif`.
 pub const ROOT_ENV: &str = "SAN_SARIF_ROOT";
 
+/// Directories under the root that do not count as repository sources
+/// (cargo's target directory), as a `PATH`-style list. Set by
+/// `cargo san --sarif`.
+pub const EXCLUDE_ENV: &str = "SAN_SARIF_EXCLUDE";
+
 /// Extension of the per-invocation record files inside [`FINDINGS_DIR_ENV`].
 pub const RECORD_FILE_EXT: &str = "san-findings";
 
@@ -291,16 +296,63 @@ fn canonical(p: &Path) -> PathBuf {
     fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// Express `path` relative to `root`. Returns `None` when it lies outside.
-fn relative_to(path: &Path, root: &Path) -> Option<String> {
-    let rel = match path.strip_prefix(root) {
-        Ok(rel) => rel.to_path_buf(),
-        // `root` is canonical; the compiler's path may go through a symlink
-        // (e.g. macOS `/var` → `/private/var`).
-        Err(_) => canonical(path).strip_prefix(root).ok()?.to_path_buf(),
-    };
-    let s = slashes(&rel);
-    (!s.is_empty()).then_some(s)
+/// Which files count as part of the repository: everything under `root`
+/// except the excluded directories (cargo's target directory, where build
+/// scripts write generated code that is not in git).
+#[derive(Debug, Clone)]
+pub struct SourceScope {
+    root: PathBuf,
+    excluded: Vec<PathBuf>,
+}
+
+impl SourceScope {
+    /// Scope covering everything under `root`.
+    pub fn new(root: &Path) -> SourceScope {
+        SourceScope {
+            root: canonical(root),
+            excluded: Vec::new(),
+        }
+    }
+
+    /// Exclude `dir` (and everything below it).
+    pub fn exclude(mut self, dir: &Path) -> SourceScope {
+        self.excluded.push(canonical(dir));
+        self
+    }
+
+    /// The scope `cargo san --sarif` passes to the driver via [`ROOT_ENV`]
+    /// and [`EXCLUDE_ENV`], if set.
+    pub fn from_env() -> Option<SourceScope> {
+        let root = std::env::var_os(ROOT_ENV)?;
+        let mut scope = SourceScope::new(Path::new(&root));
+        if let Some(list) = std::env::var_os(EXCLUDE_ENV) {
+            for dir in std::env::split_paths(&list) {
+                scope = scope.exclude(&dir);
+            }
+        }
+        Some(scope)
+    }
+
+    /// Value for [`EXCLUDE_ENV`].
+    pub fn excluded_env_value(&self) -> Option<std::ffi::OsString> {
+        std::env::join_paths(&self.excluded).ok()
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// `path` relative to the root, in forward-slash form, or `None` if it is
+    /// outside the scope. Symlinks are resolved first, so a link inside the
+    /// repository that points outside it counts as outside.
+    pub fn relative(&self, path: &Path) -> Option<String> {
+        let path = canonical(path);
+        if self.excluded.iter().any(|ex| path.starts_with(ex)) {
+            return None;
+        }
+        let s = slashes(path.strip_prefix(&self.root).ok()?);
+        (!s.is_empty()).then_some(s)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -311,7 +363,8 @@ fn relative_to(path: &Path, root: &Path) -> Option<String> {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Summary {
     pub written: usize,
-    /// Records whose file lies outside the root. They are left out because
+    /// Records whose file lies outside the scope (outside the root, or in
+    /// cargo's target directory). They are left out because
     /// GitHub requires a location on every result, and an absolute path
     /// would leak the local file system layout into the log.
     pub omitted: usize,
@@ -319,22 +372,25 @@ pub struct Summary {
 
 /// Write a SARIF 2.1.0 log containing `records` as a single run.
 ///
-/// `root` is the directory artifact URIs are made relative to (normally the
-/// repository root, so GitHub can map results onto files). Records in files
-/// outside `root` are left out (see [`Summary::omitted`]). The log contains
-/// no absolute paths.
-pub fn write_sarif(out: &mut dyn Write, records: &[Record], root: &Path) -> io::Result<Summary> {
-    let (json, summary) = render_sarif(records, root);
+/// Artifact URIs are relative to the scope's root (normally the repository
+/// root, so GitHub can map results onto files). Records in files outside the
+/// scope are left out (see [`Summary::omitted`]). The log contains no
+/// absolute paths.
+pub fn write_sarif(
+    out: &mut dyn Write,
+    records: &[Record],
+    scope: &SourceScope,
+) -> io::Result<Summary> {
+    let (json, summary) = render_sarif(records, scope);
     out.write_all(json.as_bytes())?;
     Ok(summary)
 }
 
 /// Render the SARIF log as a string. See [`write_sarif`].
-pub fn render_sarif(records: &[Record], root: &Path) -> (String, Summary) {
-    let root = canonical(root);
+pub fn render_sarif(records: &[Record], scope: &SourceScope) -> (String, Summary) {
     let located: Vec<(&Record, String)> = records
         .iter()
-        .filter_map(|r| relative_to(&r.path, &root).map(|rel| (r, rel)))
+        .filter_map(|r| scope.relative(&r.path).map(|rel| (r, rel)))
         .collect();
     let summary = Summary {
         written: located.len(),

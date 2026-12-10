@@ -106,9 +106,11 @@ The log has a single run with:
   count Unicode code points). A finding inside a macro from a dependency or std
   points at the macro's call site in your code.
 
-The log contains no absolute paths. A finding that cannot be placed in a file
-inside the repository is left out of the log (it is still printed, and
-`cargo san` reports how many were left out).
+The log contains no absolute paths. A finding that cannot be placed in a
+repository file is left out of the log (it is still printed, and `cargo san`
+reports how many were left out). That includes code a build script generates
+into cargo's target directory (e.g. bindgen or prost output pulled in with
+`include!`), since it is not in git. Symlinks are resolved first.
 
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
@@ -126,11 +128,14 @@ The sample below therefore uses two jobs:
 - `upload` runs no repository code and is the only job with
   `security-events: write`. It sends the artifact to
   [code scanning](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github).
+  It checks out the sources (without building anything) so `upload-sarif`
+  can fingerprint results; without them, alerts are duplicated when lines move.
 
 san is installed from a pinned commit (`SAN_REV`). Set it to a full commit SHA
 of [ericsssan/san](https://github.com/ericsssan/san/commits/main) that includes
 `--sarif`, and bump it deliberately after reviewing the changes. Don't track a
-branch. `san-driver` must run on the exact nightly it was built with, so the
+branch. The actions themselves are pinned to commit SHAs for the same
+reason. `san-driver` must run on the exact nightly it was built with, so the
 install step reads the nightly from san's `rust-toolchain.toml` at that commit
 and keeps it selected via `RUSTUP_TOOLCHAIN`.
 
@@ -152,7 +157,7 @@ jobs:
       # Full commit SHA of ericsssan/san to install. Bump deliberately.
       SAN_REV: <full-commit-sha>
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -172,7 +177,7 @@ jobs:
       - name: Run san
         run: cargo san --workspace --all-targets --sarif san.sarif
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: san-sarif
           path: san.sarif
@@ -185,12 +190,19 @@ jobs:
       actions: read            # needed by upload-sarif on private repositories
       contents: read           # needed by upload-sarif on private repositories
     steps:
-      - uses: actions/download-artifact@v8
+      # Source files only (no build, no repo code runs): upload-sarif reads
+      # them to compute partialFingerprints, which keep alerts stable when
+      # lines move.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: san-sarif
 
       - name: Upload SARIF
-        uses: github/codeql-action/upload-sarif@v4
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           sarif_file: san.sarif
           category: san
