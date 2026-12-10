@@ -3,7 +3,8 @@ target/
 
 # compiled Rust libraries (e.g. rustc scratch output) never belong in git
 *.rlib
-fixtures/*/target/
+# `rustc file.rs` scratch binary, wherever it was run (repo root or a fixture)
+rust_out
 fixtures/*/mir_dump/
 .envrc
 
@@ -24,7 +25,6 @@ fixtures/*/mir_dump/
 /new_slice_ops2
 /once_lock
 /once_test
-/rust_out
 /slice_from_raw2
 /slice_swap_test2
 /str_get_unchecked

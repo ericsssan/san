@@ -6,9 +6,16 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+# PRs: one group per branch, so a newer push cancels the older run.
+# Pushes to main: one group per run. GitHub also cancels a *pending* run when a
+# newer one joins its group, even with cancel-in-progress off, so a shared group
+# would still drop runs; a per-run group means every commit on main gets a result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -19,7 +26,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Installs the nightly and components pinned in rust-toolchain.toml
       # (rustc-dev, llvm-tools-preview, rust-src) — no separate date here.
@@ -28,7 +35,7 @@ jobs:
           rustup toolchain install
           rustup show
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-on-failure: true
 
