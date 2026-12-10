@@ -2,7 +2,8 @@
 //! lives in a subdirectory of a git repository and checks the SARIF log.
 //!
 //! Needs the `san-driver` binary next to `cargo-san` (run `cargo build`
-//! first); the test is skipped with a notice when it is missing, because
+//! first); the test is skipped with a notice when it is missing (unless
+//! `SAN_E2E_REQUIRED` is set, as in CI), because
 //! `cargo test` alone does not build other packages' binaries.
 
 use std::fs;
@@ -72,6 +73,12 @@ fn run_sarif(repo: &Path, out: &Path) -> serde_json::Value {
 #[test]
 fn sarif_output_end_to_end() {
     if san_driver().is_none() {
+        // CI sets this so a missing driver fails the build instead of
+        // silently skipping the test.
+        assert!(
+            std::env::var_os("SAN_E2E_REQUIRED").is_none(),
+            "SAN_E2E_REQUIRED is set but san-driver is not built"
+        );
         eprintln!("skipping: san-driver not built next to cargo-san (run `cargo build` first)");
         return;
     }
