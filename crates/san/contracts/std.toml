@@ -1,0 +1,126 @@
+# Safety contracts for std, core and alloc functions.
+#
+# Each [[fn]] entry is the contract of one function (or a family that shares
+# it). san checks every call against it: a requirement the dataflow facts
+# prove is silent, one they can't prove is a warning, and one the arguments
+# provably break is an error. The format is described in the README
+# ("Safety contracts"); the predicate grammar in src/contracts/pred.rs.
+#
+# Paths use the `items` syntax (src/items.rs). In debug builds every path
+# must resolve on the pinned toolchain, and every parameter a requirement
+# names must be a parameter of the function, or the fixture suite fails.
+
+# ── char ────────────────────────────────────────────────────────────────────
+
+[[fn]]
+paths = ["<char>::from_u32_unchecked", "std::char::from_u32_unchecked"]
+name = "char::from_u32_unchecked"
+rule = "char_from_u32_unchecked"
+requires = [
+  { id = "scalar", pred = "i in 0..=0xD7FF || i in 0xE000..=0x10FFFF", msg = "value must be a valid Unicode scalar: 0x0..=0xD7FF or 0xE000..=0x10FFFF; surrogates (0xD800..=0xDFFF) and values > 0x10FFFF are UB; use `char::from_u32` (returns Option) instead" },
+]
+
+# ── intrinsics ──────────────────────────────────────────────────────────────
+
+[[fn]]
+paths = ["std::intrinsics::ctlz_nonzero"]
+name = "ctlz_nonzero"
+rule = "ctlz_nonzero"
+requires = [
+  { id = "nonzero", pred = "x != 0", msg = "input must be non-zero; passing 0 produces LLVM poison that propagates silently through subsequent computations; safe alternative: `u32::leading_zeros()` or `NonZeroU32::leading_zeros()` (nightly `core_intrinsics`)" },
+]
+
+[[fn]]
+paths = ["std::intrinsics::cttz_nonzero"]
+name = "cttz_nonzero"
+rule = "ctlz_nonzero"
+requires = [
+  { id = "nonzero", pred = "x != 0", msg = "input must be non-zero; passing 0 produces LLVM poison; safe alternative: `u32::trailing_zeros()` or `NonZeroU32::trailing_zeros()` (nightly `core_intrinsics`)" },
+]
+
+# ── slices and str ──────────────────────────────────────────────────────────
+
+[[fn]]
+paths = ["<[T]>::split_at_unchecked"]
+name = "split_at_unchecked"
+rule = "split_at_unchecked"
+requires = [
+  { id = "in_bounds", pred = "mid <= self.len()", msg = "mid must be <= self.len(); out-of-bounds mid creates a reference that extends past the allocation (OOB read UB); use `split_at` or `split_at_checked` instead" },
+]
+
+[[fn]]
+paths = ["<[T]>::split_at_mut_unchecked"]
+name = "split_at_mut_unchecked"
+rule = "split_at_unchecked"
+requires = [
+  { id = "in_bounds", pred = "mid <= self.len()", msg = "mid must be <= self.len(); out-of-bounds mid produces overlapping mutable references whose ranges extend past the allocation (UB); use `split_at_mut` or `split_at_mut_checked` instead" },
+]
+
+[[fn]]
+paths = ["<str>::split_at_unchecked"]
+name = "split_at_unchecked"
+rule = "split_at_unchecked"
+requires = [
+  { id = "in_bounds", pred = "mid <= self.len()", msg = "mid must be <= self.len(); out-of-bounds mid creates a reference that extends past the allocation (OOB read UB); use `split_at` or `split_at_checked` instead" },
+]
+unchecked = ["mid must also lie on a UTF-8 char boundary (`is_char_boundary(mid)`)"]
+
+[[fn]]
+paths = ["<str>::split_at_mut_unchecked"]
+name = "split_at_mut_unchecked"
+rule = "split_at_unchecked"
+requires = [
+  { id = "in_bounds", pred = "mid <= self.len()", msg = "mid must be <= self.len(); out-of-bounds mid produces overlapping mutable references whose ranges extend past the allocation (UB); use `split_at_mut` or `split_at_mut_checked` instead" },
+]
+unchecked = ["mid must also lie on a UTF-8 char boundary (`is_char_boundary(mid)`)"]
+
+# ── Vec ─────────────────────────────────────────────────────────────────────
+
+# `std::vec::Vec::set_len`, plus any other `unsafe fn set_len`: hand-rolled
+# Vec-like containers (arr, arenavec, ...; RUSTSEC-2020-0034,
+# RUSTSEC-2021-0040) name the method by convention. A safe `set_len` has no
+# precondition. The initialisation obligation is not checked (san has no
+# fact for it); a length proven within capacity is the common safe idiom, so
+# it alone does not raise a finding.
+[[fn]]
+paths = ["std::vec::Vec::set_len"]
+convention = { name = "set_len", unsafe_only = true }
+params = ["self", "new_len"]
+name = "set_len"
+rule = "vec_set_len"
+requires = [
+  { id = "cap", pred = "new_len <= self.capacity()", msg = "new_len must be <= capacity()" },
+]
+unchecked = ["every element in old_len..new_len must be initialised; otherwise reads see uninitialised memory and drops free garbage"]
+
+# ── integer casts (nightly `integer_casts`) ─────────────────────────────────
+
+[[fn]]
+paths = [
+  "<u8>::unchecked_cast", "<u16>::unchecked_cast", "<u32>::unchecked_cast",
+  "<u64>::unchecked_cast", "<u128>::unchecked_cast", "<usize>::unchecked_cast",
+]
+name = "unchecked_cast"
+rule = "unchecked_cast"
+requires = [
+  { id = "fits", pred = "self in T::MIN..=T::MAX", msg = "the value must fit in the target type `T` (<= T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead" },
+]
+
+[[fn]]
+paths = [
+  "<i8>::unchecked_cast", "<i16>::unchecked_cast", "<i32>::unchecked_cast",
+  "<i64>::unchecked_cast", "<i128>::unchecked_cast", "<isize>::unchecked_cast",
+]
+name = "unchecked_cast"
+rule = "unchecked_cast"
+requires = [
+  { id = "fits", pred = "self in T::MIN..=T::MAX", msg = "the value must fit in the target type `T` (T::MIN..=T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead" },
+]
+
+[[fn]]
+paths = ["std::convert::CheckedCastFromInt::unchecked_cast_from"]
+name = "CheckedCastFromInt::unchecked_cast_from"
+rule = "unchecked_cast"
+requires = [
+  { id = "fits", pred = "value in Self::MIN..=Self::MAX", msg = "the value must fit in `Self` (Self::MIN..=Self::MAX); out-of-range values are UB; use `CheckedCastFromInt::checked_cast_from` instead" },
+]

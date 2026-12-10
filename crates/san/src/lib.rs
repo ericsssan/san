@@ -17,6 +17,7 @@ use rustc_middle::ty::TyCtxt;
 
 pub mod analysis;
 pub mod checkers;
+pub mod contracts;
 pub mod items;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,7 +72,10 @@ static CHECKERS: &[&(dyn Checker + Sync)] = &[
     &checkers::assume_init::AssumeInit,
     &checkers::atomic_from_ptr::AtomicFromPtr,
     &checkers::box_from_raw::BoxFromRaw,
-    &checkers::char_from_u32_unchecked::CharFromU32Unchecked,
+    // Contract-driven checks (contracts/std.toml): char_from_u32_unchecked,
+    // ctlz_nonzero, split_at_unchecked, vec_set_len, unchecked_cast.
+    &contracts::ContractChecker::COMPLETE,
+    &contracts::ContractChecker::PARTIAL,
     &checkers::cstr_from_ptr::CStrFromPtr,
     &checkers::hint_assert_unchecked::HintAssertUnchecked,
     &checkers::cstring_as_ptr::CStringAsPtr,
@@ -114,7 +118,6 @@ static CHECKERS: &[&(dyn Checker + Sync)] = &[
     &checkers::static_mut::StaticMut,
     &checkers::unsafecell_get::UnsafeCellGet,
     &checkers::vec_from_raw_parts::VecFromRawParts,
-    &checkers::vec_set_len::VecSetLen,
     &checkers::waker_from_raw::WakerFromRaw,
     &checkers::cstr_from_bytes_unchecked::CStrFromBytesUnchecked,
     &checkers::cstring_from_raw::CStringFromRaw,
@@ -130,7 +133,6 @@ static CHECKERS: &[&(dyn Checker + Sync)] = &[
     &checkers::unsafe_fn_call::UnsafeFnCall,
     &checkers::unsafe_fn_ptr::UnsafeFnPtr,
     &checkers::slice_chunks_unchecked::SliceChunksUnchecked,
-    &checkers::split_at_unchecked::SplitAtUnchecked,
     &checkers::slice_disjoint_unchecked::SliceDisjointUnchecked,
     &checkers::slice_swap_unchecked::SliceSwapUnchecked,
     &checkers::downcast_unchecked::DowncastUnchecked,
@@ -155,7 +157,6 @@ static CHECKERS: &[&(dyn Checker + Sync)] = &[
     &checkers::arc_strong_count::ArcStrongCount,
     &checkers::cstring_from_vec_unchecked::CStringFromVecUnchecked,
     &checkers::fast_float_arith::FastFloatArith,
-    &checkers::ctlz_nonzero::CtlzNonzero,
     &checkers::va_list::VaListNextArg,
     &checkers::volatile_intrinsics::VolatileIntrinsics,
     &checkers::step_unchecked::StepUnchecked,

@@ -33,7 +33,7 @@ driver — it reuses the real compiler front-end, so it sees exactly the same
 ```
 cargo-san      cargo subcommand shim  →  forwards args
   └─ san-driver   rustc driver: runs the compiler, hands MIR to…
-       └─ san     the analysis library: dataflow + typestate + 132 checkers
+       └─ san     the analysis library: dataflow + typestate + checkers + contracts
 ```
 
 The analysis engine (`crates/san/src/analysis/`) is a proper dataflow framework:
@@ -64,6 +64,75 @@ The 132 checkers group into families:
 
 Plus dedicated checkers for popular `unsafe`-heavy crates: `bytemuck`, `crossbeam`,
 `smallvec`, `bytes`, `memmap`, `lock_api`, `matrixmultiply`, and more.
+
+## Safety contracts
+
+Most of san's call checks have the same shape: find calls to one unsafe
+function, ask the dataflow whether its precondition holds at the call, and
+report it if not. Those checks can be written as data instead of Rust: a
+*contract* lists a function's requirements as predicates over its
+parameters, and one engine checks every call against them. The contracts for
+std, core and alloc are in
+[`crates/san/contracts/std.toml`](crates/san/contracts/std.toml), compiled
+into the binary.
+
+```toml
+[[fn]]
+paths = ["std::vec::Vec::set_len"]                  # items paths (src/items.rs)
+convention = { name = "set_len", unsafe_only = true } # also any `unsafe fn set_len`
+params = ["self", "new_len"]                          # positional names (needed with a convention)
+name = "set_len"                                      # shown in messages
+rule = "vec_set_len"                                  # rule id of the findings
+requires = [
+  { id = "cap", pred = "new_len <= self.capacity()", msg = "new_len must be <= capacity()" },
+]
+unchecked = ["every element in old_len..new_len must be initialised"]
+```
+
+| field | meaning |
+|---|---|
+| `paths` | Functions the contract applies to, in the `items` path syntax: `std::char::from_u32_unchecked`, `<[T]>::split_at_unchecked`, `<u32>::unchecked_cast`, a trait method `std::convert::CheckedCastFromInt::unchecked_cast_from` (its impls match too). In debug builds a path that no longer resolves fails the fixture run. |
+| `convention` | Also match any function with this name; `unsafe_only` restricts that to `unsafe fn`s. Requires `params`. |
+| `params` | Parameter names by position. Without it the names come from the function's signature, and in debug builds every name a predicate uses must be one of them. |
+| `name`, `rule` | The finding reads ``[san::<rule>] `<name>` — <msg>``. |
+| `requires` | The requirements, each with an `id`, a predicate `pred` and the message `msg` shown when it isn't proven. |
+| `unchecked` | Preconditions san can't check. They are added to the message, but never reported on their own. |
+
+**Predicates** are a small subset of Rust's boolean expressions, the same
+syntax `#[requires(..)]` from `#![feature(contracts)]` uses:
+
+- parameters (`self` included), integers (`0x10FFFF`, `-1`), `T::MIN` and
+  `T::MAX` for an integer type or a generic parameter of the function (`T`
+  in `unchecked_cast::<T>`, read from the call), `p.len()` and `p.capacity()`;
+- `!=`, `<`, `<=`, `x in a..=b` / `x in a..b`, `&&`, `||` and parentheses;
+- `audit`: a requirement san can't check, so every call is reported.
+
+**Outcomes.** At each call the engine evaluates every requirement against the
+dataflow state before the call, folding constant arguments:
+
+- **proven**: silent;
+- **violated**: the arguments provably break it (a constant `0` for
+  `x != 0`, a value proven to lie outside a required range). Reported as an
+  error, and the message names the requirement;
+- **unknown**: reported as a warning.
+
+The predicates map onto facts the dataflow already tracks: `x != 0` onto
+non-zero facts (`if x != 0`, `x | 1`, `NonZero::get`), `i < c.len()` and
+`n <= c.len()` onto length facts tied to that collection (`if i < v.len()`),
+ranges onto the bounds of unsigned values (`if x <= 255`, `x & 0x7F`) and
+the range of the argument's type (every `u8` fits in a `u32`).
+
+A contract with no `audit` requirement and no `unchecked` preconditions is
+*complete*: proving it proves the call safe, so the generic `unsafe_fn_call`
+finding stays quiet there too.
+
+Contracts so far: `char::from_u32_unchecked`, `ctlz_nonzero`/`cttz_nonzero`,
+`split_at_unchecked`/`split_at_mut_unchecked` on slices and `str`, `set_len`,
+and the nightly `integer_casts` family (`<uN>::unchecked_cast`,
+`<iN>::unchecked_cast`, `CheckedCastFromInt::unchecked_cast_from`). Pointer
+properties (non-null, aligned, valid for reads), inferred contracts and
+contracts for third-party crates are planned; see
+[#9](https://github.com/ericsssan/san/issues/9).
 
 ## Install & run
 
@@ -394,10 +463,12 @@ crates/
   cargo-san/     `cargo san` subcommand entry point (+ `--deps` audit mode)
   san-sarif/     SARIF 2.1.0 writer + rule catalog (no rustc dependencies)
   san-driver/    rustc driver — runs the compiler, invokes the analysis
-  san/           analysis engine + the 132 checkers
+  san/           analysis engine, the checkers and the contract engine
+    contracts/      safety contracts as data (std.toml)
     src/analysis/   dataflow, typestate, transfer, summaries, preconditions
     src/checkers/   one module per rule
-fixtures/        305 crates exercising the checkers (the test corpus)
+    src/contracts/  contract loader, predicate parser, ContractChecker
+fixtures/        317 crates exercising the checkers (the test corpus)
 ```
 
 ## Tests
@@ -410,6 +481,13 @@ fixtures/        305 crates exercising the checkers (the test corpus)
   use of the same API. Where a checker still flags that code, the exact finding
   is listed in `KNOWN_FP` in `test.sh` with the reason; fixing it turns the entry
   into an XPASS, which fails the run until the entry is removed.
+- Every fixture's findings must also match `fixtures/findings.snap` exactly:
+  one `<fixture> <rule>@<file>:<line>` line per finding. Any new, lost or moved
+  finding fails the run, so a refactor can't change findings silently. After
+  an intended change, `./test.sh --update-snapshot [fixture ...]` rewrites the
+  lines of the fixtures that ran; review the diff before committing it.
+  Fixtures with target-specific code (`TARGET_DEPENDENT` in `test.sh`) are
+  keyed by host triple, and are compared only on platforms that recorded them.
 
 ## Caveats
 

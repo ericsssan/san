@@ -16,7 +16,8 @@ pub struct Rule {
     pub short: &'static str,
     /// Longer description (SARIF `fullDescription`).
     pub full: &'static str,
-    /// Checker source file, relative to `crates/san/src` (used for `helpUri`).
+    /// Checker source file, relative to `crates/san/src` (used for `helpUri`);
+    /// `../contracts/std.toml` for rules checked by a safety contract.
     pub source: &'static str,
     /// Level the rule reports at by default (SARIF `defaultConfiguration.level`).
     pub default_level: Level,
@@ -171,9 +172,9 @@ pub static RULES: &[Rule] = &[
     },
     Rule {
         id: "char_from_u32_unchecked",
-        short: "Detects calls to `char::from_u32_unchecked`.",
-        full: "Detects calls to `char::from_u32_unchecked`.",
-        source: "checkers/char_from_u32_unchecked.rs",
+        short: "Checks calls to `char::from_u32_unchecked` against its safety contract.",
+        full: "Checks calls to `char::from_u32_unchecked` against its safety contract (contracts/std.toml): the value must be a valid Unicode scalar, 0x0..=0xD7FF or 0xE000..=0x10FFFF.",
+        source: "../contracts/std.toml",
         default_level: Level::Warning,
     },
     Rule {
@@ -234,9 +235,9 @@ pub static RULES: &[Rule] = &[
     },
     Rule {
         id: "ctlz_nonzero",
-        short: "Detects calls to the `ctlz_nonzero` and `cttz_nonzero` intrinsics.",
-        full: "Detects calls to the `ctlz_nonzero` and `cttz_nonzero` intrinsics.",
-        source: "checkers/ctlz_nonzero.rs",
+        short: "Checks calls to the `ctlz_nonzero` and `cttz_nonzero` intrinsics against their safety contract.",
+        full: "Checks calls to the `ctlz_nonzero` and `cttz_nonzero` intrinsics against their safety contract (contracts/std.toml): the input must be non-zero.",
+        source: "../contracts/std.toml",
         default_level: Level::Warning,
     },
     Rule {
@@ -759,9 +760,9 @@ pub static RULES: &[Rule] = &[
     },
     Rule {
         id: "split_at_unchecked",
-        short: "Detects calls to `<[T]>::split_at_unchecked` and `<[T]>::split_at_mut_unchecked` (stable since Rust 1.79).",
-        full: "Detects calls to `<[T]>::split_at_unchecked` and `<[T]>::split_at_mut_unchecked` (stable since Rust 1.79).",
-        source: "checkers/split_at_unchecked.rs",
+        short: "Checks calls to `split_at_unchecked` and `split_at_mut_unchecked` on slices and `str` against their safety contract.",
+        full: "Checks calls to `split_at_unchecked` and `split_at_mut_unchecked` on slices and `str` against their safety contract (contracts/std.toml): `mid <= self.len()` (and, for `str`, a char boundary).",
+        source: "../contracts/std.toml",
         default_level: Level::Warning,
     },
     Rule {
@@ -853,6 +854,13 @@ pub static RULES: &[Rule] = &[
         short: "Detects calls to `typed_arena::Arena::alloc_uninitialized`.",
         full: "Detects calls to `typed_arena::Arena::alloc_uninitialized`.",
         source: "checkers/typed_arena_unchecked.rs",
+        default_level: Level::Warning,
+    },
+    Rule {
+        id: "unchecked_cast",
+        short: "Checks calls to `unchecked_cast` and `CheckedCastFromInt::unchecked_cast_from` against their safety contract.",
+        full: "Checks calls to `<uN>::unchecked_cast`, `<iN>::unchecked_cast` and `CheckedCastFromInt::unchecked_cast_from` (nightly `integer_casts`) against their safety contract (contracts/std.toml): the value must fit in the target type.",
+        source: "../contracts/std.toml",
         default_level: Level::Warning,
     },
     Rule {
@@ -948,9 +956,9 @@ pub static RULES: &[Rule] = &[
     },
     Rule {
         id: "vec_set_len",
-        short: "Detects calls to `set_len` on any collection type.",
-        full: "Detects calls to `set_len` on any collection type — a highly unsafe operation that bypasses all of Rust's safety guarantees around collection length.",
-        source: "checkers/vec_set_len.rs",
+        short: "Checks calls to `Vec::set_len`, and any other `unsafe fn set_len`, against their safety contract.",
+        full: "Checks calls to `Vec::set_len`, and any other `unsafe fn set_len`, against their safety contract (contracts/std.toml): `new_len <= capacity()`, and every element in old_len..new_len must be initialised.",
+        source: "../contracts/std.toml",
         default_level: Level::Warning,
     },
     Rule {

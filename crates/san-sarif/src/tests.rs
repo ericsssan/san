@@ -153,7 +153,8 @@ fn sarif_log_shape() {
                 .is_empty()
         );
         assert!(!rule["fullDescription"]["text"].as_str().unwrap().is_empty());
-        assert!(rule["helpUri"].as_str().unwrap().starts_with("https://"));
+        let uri = rule["helpUri"].as_str().unwrap();
+        assert!(uri.starts_with("https://") && !uri.contains("/../"), "{uri}");
         let level = rule["defaultConfiguration"]["level"].as_str().unwrap();
         assert!(["error", "warning", "note"].contains(&level));
     }
@@ -361,6 +362,18 @@ fn emitted_rule_ids() -> HashSet<String> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../san/src");
     let mut out = HashSet::new();
     walk(&src, &mut out);
+    // Rules of the safety contracts: `rule = "..."` lines.
+    let contracts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../san/contracts");
+    for entry in fs::read_dir(contracts).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "toml") {
+            for line in fs::read_to_string(&path).unwrap().lines() {
+                if let Some(v) = line.trim().strip_prefix("rule = \"") {
+                    out.insert(v.trim_end_matches('"').to_string());
+                }
+            }
+        }
+    }
     out
 }
 
@@ -632,4 +645,15 @@ fn records_are_grouped_by_stem() {
     assert_eq!(groups["d0_serde"], vec![a, b]);
     assert!(groups["d1-odd-name"].is_empty());
     fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn contract_rules_link_to_the_contract_file() {
+    let rule = rules::find("vec_set_len").unwrap();
+    assert_eq!(
+        rule_help_uri(rule),
+        "https://github.com/ericsssan/san/blob/main/crates/san/contracts/std.toml"
+    );
+    let rule = rules::find("box_from_raw").unwrap();
+    assert!(rule_help_uri(rule).ends_with("/crates/san/src/checkers/box_from_raw.rs"));
 }

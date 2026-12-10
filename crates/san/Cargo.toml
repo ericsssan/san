@@ -12,3 +12,7 @@ readme = "../../README.md"
 # The doc comments hold illustrative Rust snippets (the code patterns a checker
 # looks for), not runnable examples.
 doctest = false
+
+[dependencies]
+serde = { version = "1.0.230", features = ["derive"] }
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }

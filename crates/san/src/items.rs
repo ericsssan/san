@@ -488,6 +488,20 @@ fn std_linked(tcx: TyCtxt<'_>) -> bool {
     tcx.crates(()).iter().any(|&c| tcx.crate_name(c).as_str() == "std")
 }
 
+/// Every item `path` names, primitive-owner paths (`<[T]>::split_at_unchecked`)
+/// included. Panics like [`resolve`] (in debug builds) when a non-optional
+/// path names nothing, so contract paths are checked like checker paths.
+pub fn debug_resolve_path(tcx: TyCtxt<'_>, path: &str) -> Vec<DefId> {
+    let Some((owner, name)) = split_last(path) else {
+        panic!("san::items: `{path}` is not a path");
+    };
+    if is_prim(owner) {
+        debug_check_prim(tcx, owner, &[name]);
+        return prim_items(tcx, owner.trim_start_matches('?'), &[name]);
+    }
+    resolve(tcx, path).to_vec()
+}
+
 /// Debug builds: a primitive-owner pattern (`<str>::get_unchecked`) is matched
 /// structurally by [`Item::owner_is`], never through [`resolve`], so check
 /// separately that some inherent impl of that primitive in std/alloc/core has
