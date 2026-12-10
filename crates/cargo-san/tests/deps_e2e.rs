@@ -82,13 +82,14 @@ fn ranked_crates(out: &str) -> Vec<String> {
         .collect()
 }
 
-/// `(dependency, uri, startLine, startColumn)` of every `box_from_raw` result.
+/// `(dependency, uri, startLine, startColumn)` of every `box_from_raw` result
+/// that has a location.
 fn box_from_raw_results(log: &serde_json::Value) -> Vec<(String, String, u64, u64)> {
     let mut v: Vec<_> = log["runs"][0]["results"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|r| r["ruleId"] == "box_from_raw")
+        .filter(|r| r["ruleId"] == "box_from_raw" && r.get("locations").is_some())
         .map(|r| {
             let loc = &r["locations"][0]["physicalLocation"];
             assert_eq!(
@@ -160,6 +161,15 @@ fn deps_mode_end_to_end() {
         "{text}"
     );
 
+    // The finding in build-script output (OUT_DIR/gen.rs) is reported, by
+    // file name only, and the run warns that build code can forge results.
+    assert!(
+        text.contains("<outside the package>/gen.rs:2:14  [san::box_from_raw]"),
+        "{text}"
+    );
+    assert!(!text.contains(base.to_str().unwrap()), "local path printed");
+    assert!(err.contains("can forge or hide its results"), "{err}");
+
     let log_text = fs::read_to_string(&sarif).unwrap();
     assert!(
         !log_text.contains(base.to_str().unwrap()),
@@ -177,13 +187,22 @@ fn deps_mode_end_to_end() {
             ("unsafe-dep@0.1.0".into(), "src/lib.rs".into(), 7, 14),
         ]
     );
+    let results = run["results"].as_array().unwrap();
     assert!(
-        run["results"]
-            .as_array()
-            .unwrap()
+        results
             .iter()
             .all(|r| r["properties"]["dependency"] != "app@0.1.0"),
         "workspace finding reported"
+    );
+    let unlocated: Vec<_> = results
+        .iter()
+        .filter(|r| r.get("locations").is_none())
+        .map(|r| (r["ruleId"].as_str(), r["properties"]["dependency"].as_str()))
+        .collect();
+    assert_eq!(
+        unlocated,
+        [(Some("box_from_raw"), Some("unsafe-dep@0.1.0"))],
+        "generated-code finding"
     );
     let deps = run["properties"]["dependencies"].as_array().unwrap();
     let dep = |name: &str| deps.iter().find(|d| d["name"] == name).unwrap();
@@ -213,6 +232,15 @@ fn deps_mode_end_to_end() {
     let one = cargo_san(&base, &["--dep", "inner-dep@0.3.0"]);
     assert!(one.status.success(), "{}", stderr(&one));
     assert_eq!(ranked_crates(&stdout(&one)), ["inner-dep"]);
+
+    // A transitive dependency is not a direct one: an error, not an empty run.
+    let not_direct = cargo_san(&base, &["--dep", "inner-dep", "--direct"]);
+    assert_eq!(not_direct.status.code(), Some(2), "{}", stderr(&not_direct));
+    assert!(
+        stderr(&not_direct).contains("not a direct dependency"),
+        "{}",
+        stderr(&not_direct)
+    );
 
     let bad = cargo_san(&base, &["--dep", "no-such-crate"]);
     assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));

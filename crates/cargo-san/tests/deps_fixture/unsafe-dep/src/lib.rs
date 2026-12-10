@@ -10,3 +10,5 @@ pub fn from_stack() -> Box<i32> {
 pub fn inner() -> Box<u8> {
     inner_dep::from_stack()
 }
+
+include!(concat!(env!("OUT_DIR"), "/gen.rs"));

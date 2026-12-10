@@ -135,13 +135,13 @@ fn selection_filters() {
     };
     assert_eq!(names(&select(&g, &k, &only).unwrap()), ["c", "f"]);
 
-    // --direct and --dep intersect.
+    // --direct and --dep combine (each named crate must be direct).
     let both = DepsArgs {
         direct: true,
-        only: s(&["f", "a"]),
+        only: s(&["pm", "a"]),
         ..DepsArgs::default()
     };
-    assert_eq!(names(&select(&g, &k, &both).unwrap()), ["a"]);
+    assert_eq!(names(&select(&g, &k, &both).unwrap()), ["a", "pm"]);
 
     let missing = |spec: &str| DepsArgs {
         only: s(&[spec]),
@@ -151,6 +151,22 @@ fn selection_filters() {
     assert!(select(&g, &k, &missing("a@9.9.9")).is_err());
     let err = select(&g, &k, &missing("app")).unwrap_err();
     assert!(err.contains("workspace member"), "{err}");
+    // In the lockfile but never built (a dependency's dev-dependency).
+    let err = select(&g, &k, &missing("x")).unwrap_err();
+    assert!(err.contains("not used by the workspace"), "{err}");
+
+    // `--dep` of a transitive dependency with --direct selects nothing: an
+    // error rather than an empty run.
+    let transitive = DepsArgs {
+        direct: true,
+        only: s(&["a", "f"]),
+        ..DepsArgs::default()
+    };
+    let err = select(&g, &k, &transitive).unwrap_err();
+    assert!(
+        err.contains("`--dep f` is not a direct dependency"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -179,6 +195,25 @@ fn graph_shaping_flags_reach_cargo_metadata() {
             "c",
             "--locked"
         ])
+    );
+}
+
+#[test]
+fn attached_short_flags_reach_cargo_metadata() {
+    // `-Fextra` enables an optional dependency; dropping it would leave that
+    // dependency out of the graph and so unselected.
+    let args = s(&[
+        "-Fextra",
+        "-Zbuild-std",
+        "-F",
+        "x",
+        "--all-targets",
+        "-p",
+        "foo",
+    ]);
+    assert_eq!(
+        metadata_args(&args),
+        s(&["-Fextra", "-Zbuild-std", "-F", "x"])
     );
 }
 
@@ -450,12 +485,27 @@ fn sources_are_described_without_credentials_or_local_paths() {
     assert_eq!(source_description(&p), "path dependency");
     p.source = Some("git+https://user:ghp_tok@github.com/o/r?branch=main#abc123".into());
     assert_eq!(source_description(&p), "git https://github.com/o/r abc123");
-    p.source = Some("sparse+https://tok@reg.example.com/index/".into());
+    p.source = Some("sparse+https://tok@reg.example.com/index/?token=secret".into());
     assert_eq!(
         source_description(&p),
         "registry https://reg.example.com/index/"
     );
-    assert_eq!(strip_userinfo("https://a@h"), "https://h");
+    p.source = Some("registry+https://reg.example.com/git-index?key=s#frag".into());
+    assert_eq!(
+        source_description(&p),
+        "registry https://reg.example.com/git-index"
+    );
+    // Local registries and git repositories: no path.
+    p.source = Some("registry+file:///home/me/vendor-index".into());
+    assert_eq!(source_description(&p), "registry (local)");
+    p.source = Some("git+file:///home/me/src/repo?rev=x#abc123".into());
+    assert_eq!(source_description(&p), "git (local) abc123");
+    p.source = Some("directory+/home/me/vendor".into());
+    assert_eq!(source_description(&p), "other source");
+    assert_eq!(public_url("https://a@h"), Some("https://h".into()));
+    assert_eq!(public_url("FILE:///x"), None);
+    assert_eq!(public_url("/x/y"), None);
+    assert_eq!(public_url("https://@/x"), None);
 }
 
 #[test]
@@ -517,4 +567,16 @@ fn sarif_locates_findings_per_dependency() {
     assert_eq!(deps[0]["unsafe"]["total"], 7);
     assert_eq!(deps[0]["findings"]["error"], 1);
     assert_eq!(deps[1]["source"], "path dependency");
+}
+
+#[test]
+fn findings_outside_the_package_show_no_local_path() {
+    let mut r = report("hot", 1, &[Level::Warning]);
+    r.findings[0].path = PathBuf::from("/home/me/target/debug/build/hot-1/out/bindings.rs");
+    let text = render_findings(&[r]);
+    assert!(
+        text.contains("  warning  <outside the package>/bindings.rs:1:1  [san::box_from_raw]"),
+        "{text}"
+    );
+    assert!(!text.contains("/home/me"), "{text}");
 }

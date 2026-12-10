@@ -258,13 +258,17 @@ then by unsafe usage, followed by every finding grouped by dependency:
 san: analyzed 4 dependencies; unsafe counts by cargo-geiger's scanner (used code, tests excluded); build scripts are not analyzed
 
 #  crate       version  kind    unsafe  fn  expr  impl  trait  method  findings  error  warn  note  notes
-1  unsafe-dep  0.1.0    normal       6   0     6     0      0       0         2      0     2     0
+1  unsafe-dep  0.1.0    normal       6   0     6     0      0       0         3      0     3     0
 2  inner-dep   0.3.0    normal       4   0     4     0      0       0         1      0     1     0
 3  pm          0.1.0    build        1   0     1     0      0       0         1      0     1     0  proc-macro
 1 more with no unsafe code and no findings: safe-dep 1.0.0 (forbids unsafe)
 
 unsafe-dep 0.1.0 (path dependency):
+  warning  <outside the package>/gen.rs:2:14  [san::box_from_raw] `Box::from_raw` — pointer must ...
+  warning  src/lib.rs:2:15  [san::slice_get_unchecked] `get_unchecked` — index must be strictly ...
   warning  src/lib.rs:7:14  [san::box_from_raw] `Box::from_raw` — pointer must come from ...
+...
+warning: dependency build scripts and proc macros ran during this audit and can forge or hide its results; treat it as a guide, not proof (see the README)
 ```
 
 - **unsafe**, **fn** … **method**: unsafe usage counted by
@@ -285,7 +289,8 @@ unsafe-dep 0.1.0 (path dependency):
   need `--all-targets`.
 - `--direct` limits the audit to direct dependencies of the workspace
   members; `--dep NAME` or `--dep NAME@VERSION` (repeatable) to named
-  crates. Both can be combined.
+  crates. Both can be combined, in which case every named crate must be a
+  direct dependency. A `--dep` that selects nothing is an error.
 
 ### What gets analyzed
 
@@ -293,8 +298,13 @@ unsafe-dep 0.1.0 (path dependency):
   crates (listed with kind `build` and a `proc-macro` note), are analyzed.
 - **Build scripts** (`build.rs`) of dependencies are compiled and run, as in
   any build, but never analyzed: they are not part of your program.
-  Findings in code a build script generates and the crate `include!`s are
-  reported, with that file's path, but cannot be located inside the package.
+- **Generated code** that a build script writes into `OUT_DIR` and the crate
+  `include!`s (bindgen output in `-sys` crates, prost, ...) is **not counted**
+  in the unsafe columns, so such crates can look less unsafe than they are.
+  san's checkers do run on it (it is part of the crate), but those findings
+  have no location inside the package: they are listed as
+  `<outside the package>/<file>` and appear in the SARIF log without a
+  location.
 - **Your workspace crates** are compiled normally and not analyzed; run
   plain `cargo san` for them.
 - **The standard library** is never re-analyzed: cargo does not compile it
@@ -313,9 +323,14 @@ cached results.
 
 ### Environment and network
 
-- `cargo metadata` runs first with your normal environment. It resolves the
-  dependency graph and downloads the packages (so private registries and git
-  credentials work) but does not run any of their code.
+- `cargo metadata` runs first with your full environment and with the
+  audited project's own cargo configuration (`.cargo/config.toml`) and
+  toolchain selection (`rust-toolchain.toml`). It resolves the dependency
+  graph and downloads the packages (so private registries and git
+  credentials work) but does not run any of the dependencies' code. It does
+  trust the project itself: the audit is for the dependencies of a project
+  you trust, not for a project you don't (a hostile `rust-toolchain.toml`
+  or cargo config can run code before any sandboxing by san).
 - The build then runs `--offline`, with an environment reduced to an
   allowlist: `PATH`, `HOME`, locale and temp-dir variables, toolchain
   selection (`RUSTUP_*`, `CARGO_HOME`, the library path the nightly needs),
@@ -327,7 +342,9 @@ cached results.
 - This keeps secrets in your *environment* away from the build. It does not
   stop build scripts reading files your user can read (`~/.ssh`,
   `~/.cargo/credentials.toml`, ...), opening network connections, or
-  tampering with the results; hence the sandbox.
+  tampering with the results; hence the sandbox. san's own settings
+  (`SAN_SARIF_DIR`, `SAN_DEPS_SELECT`) cannot be hidden from build scripts
+  either, since cargo passes its environment on to them.
 
 ### Dependency SARIF
 
@@ -344,8 +361,9 @@ tools:
   crates.io packages resolve to their source on docs.rs
   (`https://docs.rs/crate/<name>/<version>/source/`); other sources carry
   only a description (`path dependency`, `git <url> <commit>`, `registry
-  <url>`, with credentials removed from URLs). The log contains no local
-  paths. A finding outside its package (in build-script output) has no
+  <url>`; URLs lose credentials and query strings, and local `file:`
+  registries and repositories are shown as `(local)`). The log contains no
+  local paths. A finding outside its package (in build-script output) has no
   location;
 - each result has `properties.dependency` (`name@version`) and
   `properties.dependencyKind`;
@@ -353,12 +371,20 @@ tools:
   dependency its rank, name, version, source, kind, geiger counts and
   finding counts.
 
-`cargo san --deps` exits non-zero if the build fails or if a selected
-dependency was compiled but left no findings record (for example because
-the build environment overrode san's settings); the log is then marked
-`executionSuccessful: false`. A malicious build script or proc macro can
-still forge or hide results: treat the audit as a guide to where to look,
-not as proof that a dependency is sound.
+`cargo san --deps` exits non-zero if the build fails, if a selected
+dependency was compiled but left no findings record, if a record was written
+under different settings than cargo san passed (e.g. a `.cargo/config.toml`
+`[env]` override), or if the selection file changed during the build; the
+log is then marked `executionSuccessful: false`.
+
+**These checks catch lost records and configuration mistakes; they are not
+tamper detection, and a clean run is not proof of integrity.** Dependency
+build scripts and proc macros run as your user while the audit is in
+progress and can forge or hide its results: write records that look
+complete, edit the selection and put it back, or change files san reads.
+Every run prints a warning saying so (also recorded in the SARIF log). Treat
+the audit as a guide to where to look, not as proof that a dependency is
+sound.
 
 ## Layout
 

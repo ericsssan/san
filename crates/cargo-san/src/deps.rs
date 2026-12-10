@@ -242,13 +242,32 @@ pub fn select<'g>(
             ));
         }
     }
+    let used = |p: &&Package| kinds.contains_key(&p.id) && !g.members.contains(&p.id);
     let mut selected: Vec<&Package> = g
         .packages
         .iter()
-        .filter(|p| kinds.contains_key(&p.id) && !g.members.contains(&p.id))
+        .filter(used)
         .filter(|p| !args.direct || direct.contains(p.id.as_str()))
         .filter(|p| args.only.is_empty() || args.only.iter().any(|s| matches(s, p)))
         .collect();
+    // Every `--dep` must select something, like an unmatched name.
+    for spec in &args.only {
+        if selected.iter().any(|p| matches(spec, p)) {
+            continue;
+        }
+        let used_anywhere = g.packages.iter().filter(used).any(|p| matches(spec, p));
+        return Err(if args.direct && used_anywhere {
+            format!(
+                "`--dep {spec}` is not a direct dependency of a workspace member; drop \
+                 --direct to analyze it"
+            )
+        } else {
+            format!(
+                "`--dep {spec}` is in the lockfile but not used by the workspace (e.g. only \
+                 a dev-dependency of another dependency)"
+            )
+        });
+    }
     selected.sort_by(|a, b| (&a.name, &a.version, &a.id).cmp(&(&b.name, &b.version, &b.id)));
     Ok(selected)
 }
@@ -277,6 +296,8 @@ fn metadata_args(cargo_args: &[String]) -> Vec<String> {
         } else if WITH_VALUE
             .iter()
             .any(|f| f.starts_with("--") && a.starts_with(&format!("{f}=")))
+            // Attached short forms: `-Fextra`, `-Zbuild-std`.
+            || ((a.starts_with("-F") || a.starts_with("-Z")) && a.len() > 2)
         {
             out.push(a.clone());
         }
@@ -646,9 +667,7 @@ pub fn render_findings(reports: &[DepReport]) -> String {
             source_description(&r.package)
         ));
         for f in &r.findings {
-            let path = r
-                .relative(f)
-                .unwrap_or_else(|| f.path.display().to_string());
+            let path = r.relative(f).unwrap_or_else(|| outside_package(&f.path));
             out.push_str(&format!(
                 "  {:<7}  {}:{}:{}  [san::{}] {}\n",
                 f.level.as_sarif(),
@@ -663,6 +682,16 @@ pub fn render_findings(reports: &[DepReport]) -> String {
     out
 }
 
+/// How a finding outside its package (e.g. in code a build script generated
+/// into `OUT_DIR`) is shown: its file name only, not the local path.
+fn outside_package(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    format!("<outside the package>/{name}")
+}
+
 const CRATES_IO: &[&str] = &[
     "registry+https://github.com/rust-lang/crates.io-index",
     "sparse+https://index.crates.io/",
@@ -673,37 +702,40 @@ fn source_description(p: &Package) -> String {
     match p.source.as_deref() {
         None => "path dependency".to_string(),
         Some(s) if CRATES_IO.contains(&s) => "crates.io".to_string(),
-        Some(s) if s.starts_with("registry+") || s.starts_with("sparse+") => {
-            format!(
-                "registry {}",
-                strip_userinfo(s.split_once('+').map_or(s, |x| x.1))
-            )
-        }
-        Some(s) => match s.strip_prefix("git+") {
-            Some(git) => {
-                let (url, commit) = git.split_once('#').unwrap_or((git, ""));
-                let url = url.split('?').next().unwrap_or(url);
-                format!("git {} {commit}", strip_userinfo(url))
-                    .trim_end()
-                    .to_string()
+        Some(s) => {
+            let (kind, rest) = s.split_once('+').unwrap_or(("", s));
+            let (url, fragment) = rest.split_once('#').unwrap_or((rest, ""));
+            let url = public_url(url).unwrap_or_else(|| "(local)".to_string());
+            match kind {
+                "registry" | "sparse" => format!("registry {url}"),
+                // The fragment of a git source is the locked commit.
+                "git" => format!("git {url} {fragment}").trim_end().to_string(),
+                _ => "other source".to_string(),
             }
-            None => "other source".to_string(),
-        },
+        }
     }
 }
 
-/// `https://user:token@host/x` → `https://host/x`.
-fn strip_userinfo(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return url.to_string();
-    };
-    let (authority, path) = rest.split_once('/').map_or((rest, ""), |(a, p)| (a, p));
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    if path.is_empty() && !rest.contains('/') {
-        format!("{scheme}://{host}")
-    } else {
-        format!("{scheme}://{host}/{path}")
+/// `url` without credentials, query string or fragment, or `None` for a
+/// local (`file:`) or unparseable URL, so no local path or secret ends up in
+/// the report.
+fn public_url(url: &str) -> Option<String> {
+    let url = url.split(['?', '#']).next().unwrap_or(url);
+    let (scheme, rest) = url.split_once("://")?;
+    if scheme.eq_ignore_ascii_case("file") || rest.is_empty() {
+        return None;
     }
+    let (authority, path) = rest
+        .split_once('/')
+        .map_or((rest, None), |(a, p)| (a, Some(p)));
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    if host.is_empty() {
+        return None;
+    }
+    Some(match path {
+        Some(path) => format!("{scheme}://{host}/{path}"),
+        None => format!("{scheme}://{host}"),
+    })
 }
 
 /// Render the dependency SARIF log (see the README for its layout).
@@ -862,6 +894,11 @@ pub fn render_sarif(reports: &[DepReport], ok: bool, notes: &[(Level, String)]) 
 // Driver
 // ---------------------------------------------------------------------------
 
+/// Printed with every audit (and recorded in the SARIF log): the checks
+/// above are not tamper detection.
+const TAMPER_WARNING: &str = "dependency build scripts and proc macros ran during this audit \
+    and can forge or hide its results; treat it as a guide, not proof (see the README)";
+
 /// "1 dependency", "2 dependencies".
 fn dependencies(n: usize) -> String {
     format!("{n} {}", if n == 1 { "dependency" } else { "dependencies" })
@@ -928,10 +965,15 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
         })
         .collect();
     let select_file = dir.0.join("selection");
-    if let Err(e) = san_sarif::deps::write_selection(&select_file, &selection) {
-        eprintln!("error: failed to write {}: {e}", select_file.display());
-        return 1;
-    }
+    let written_selection = san_sarif::deps::write_selection(&select_file, &selection)
+        .and_then(|()| fs::read(&select_file));
+    let written_selection = match written_selection {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            eprintln!("error: failed to write {}: {e}", select_file.display());
+            return 1;
+        }
+    };
 
     // A separate target directory: running everything through the driver
     // changes every crate's fingerprint, and the user's normal build cache
@@ -1077,8 +1119,14 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
     let mut code = status.code().unwrap_or(1);
 
     // 5. Completeness: every compiled unit of a selected package must have
-    //    left a record file, written under the settings cargo san passed.
-    let mut notes: Vec<(Level, String)> = Vec::new();
+    //    left a record file, written under the settings cargo san passed,
+    //    and the selection file must be unchanged. This catches lost records
+    //    and configuration overrides (e.g. a `.cargo/config.toml` `[env]`
+    //    entry), not deliberate tampering: build scripts and proc macros run
+    //    as the same user, see the same environment variables (cargo passes
+    //    them on; they cannot be hidden from build scripts), and can forge
+    //    records or edit the selection and restore it before the build ends.
+    let mut notes: Vec<(Level, String)> = vec![(Level::Warning, TAMPER_WARNING.to_string())];
     let mut ok = status.success();
     if !ok {
         notes.push((
@@ -1086,6 +1134,15 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
             "the build failed; results cover only the dependencies compiled before it stopped"
                 .into(),
         ));
+    }
+    if fs::read(&select_file).ok().as_ref() != Some(&written_selection) {
+        notes.push((
+            Level::Error,
+            "the dependency selection file changed during the build; something in the \
+             build modified it, so these results are incomplete or altered"
+                .into(),
+        ));
+        ok = false;
     }
     let expected_env = san_sarif::EnvStamp::new(Some(dir.0.as_os_str()), None, None);
     match san_sarif::list_record_files(&dir.0) {
@@ -1117,7 +1174,7 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
                     format!(
                         "san-driver saw different SAN_SARIF_* settings than cargo san set for \
                          {} record file(s); the build environment overrides them, so these \
-                         results cannot be trusted",
+                         results are incomplete or altered",
                         tampered.len()
                     ),
                 ));
