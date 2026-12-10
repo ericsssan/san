@@ -484,3 +484,40 @@ fn scope_env_round_trip() {
     assert_eq!(dirs, vec![root.join("target")]);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn exclusions_containing_the_root_are_ignored() {
+    let root = temp_dir("exroot");
+    let file = root.join("src/lib.rs");
+    for ex in [
+        root.clone(),
+        root.parent().unwrap().to_path_buf(),
+        PathBuf::from("/"),
+    ] {
+        let scope = SourceScope::new(&root).exclude(&ex);
+        assert_eq!(
+            scope.relative(&file).as_deref(),
+            Some("src/lib.rs"),
+            "{ex:?}"
+        );
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn tracked_files_are_never_excluded() {
+    // e.g. `.cargo/config.toml` with `build.target-dir = "src"`.
+    let root = temp_dir("tracked");
+    let scope = SourceScope::new(&root)
+        .exclude(&root.join("src"))
+        .keep_tracked(["src/lib.rs".to_string()]);
+    assert_eq!(
+        scope.relative(&root.join("src/lib.rs")).as_deref(),
+        Some("src/lib.rs")
+    );
+    assert_eq!(
+        scope.relative(&root.join("src/debug/build/x/out/gen.rs")),
+        None
+    );
+    fs::remove_dir_all(&root).unwrap();
+}

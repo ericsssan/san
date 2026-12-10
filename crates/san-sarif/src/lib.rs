@@ -303,6 +303,9 @@ fn canonical(p: &Path) -> PathBuf {
 pub struct SourceScope {
     root: PathBuf,
     excluded: Vec<PathBuf>,
+    /// Git-tracked paths (relative, forward slashes). These are always in
+    /// scope, even inside an excluded directory.
+    tracked: Option<std::collections::HashSet<String>>,
 }
 
 impl SourceScope {
@@ -311,10 +314,23 @@ impl SourceScope {
         SourceScope {
             root: canonical(root),
             excluded: Vec::new(),
+            tracked: None,
         }
     }
 
-    /// Exclude `dir` (and everything below it).
+    /// Never exclude these git-tracked files (paths relative to the root).
+    ///
+    /// The target directory can be configured by the analyzed repository
+    /// itself (`.cargo/config.toml` `build.target-dir`), so excluding it
+    /// alone would let a change hide findings in real sources by pointing
+    /// the target dir at them. Exclusion only ever drops untracked files.
+    pub fn keep_tracked(mut self, tracked: impl IntoIterator<Item = String>) -> SourceScope {
+        self.tracked = Some(tracked.into_iter().collect());
+        self
+    }
+
+    /// Exclude `dir` (and everything below it). A `dir` that is the root or
+    /// contains it is ignored rather than excluding everything.
     pub fn exclude(mut self, dir: &Path) -> SourceScope {
         self.excluded.push(canonical(dir));
         self
@@ -347,11 +363,16 @@ impl SourceScope {
     /// repository that points outside it counts as outside.
     pub fn relative(&self, path: &Path) -> Option<String> {
         let path = canonical(path);
-        if self.excluded.iter().any(|ex| path.starts_with(ex)) {
+        let s = slashes(path.strip_prefix(&self.root).ok()?);
+        if s.is_empty() {
             return None;
         }
-        let s = slashes(path.strip_prefix(&self.root).ok()?);
-        (!s.is_empty()).then_some(s)
+        let excluded = self
+            .excluded
+            .iter()
+            .any(|ex| !self.root.starts_with(ex) && path.starts_with(ex));
+        let tracked = self.tracked.as_ref().is_some_and(|t| t.contains(&s));
+        (!excluded || tracked).then_some(s)
     }
 }
 

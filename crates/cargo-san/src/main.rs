@@ -94,30 +94,34 @@ fn manifest_path(cargo_args: &[String]) -> Option<&str> {
     cargo_flag(cargo_args, "--manifest-path")
 }
 
-/// Read a top-level string field from cargo's JSON output without a JSON
-/// dependency. Handles the escapes `serde_json` emits for paths.
-fn json_string_field(json: &str, key: &str) -> Option<String> {
-    let start = json.find(&format!("\"{key}\":\""))? + key.len() + 4;
-    let mut out = String::new();
-    let mut chars = json[start..].chars();
-    loop {
-        match chars.next()? {
-            '"' => return Some(out),
-            '\\' => match chars.next()? {
-                'u' => {
-                    let hex: String = chars.by_ref().take(4).collect();
-                    out.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
-                }
-                'n' => out.push('\n'),
-                't' => out.push('\t'),
-                'r' => out.push('\r'),
-                'b' => out.push('\u{8}'),
-                'f' => out.push('\u{c}'),
-                c => out.push(c), // `\"`, `\\`, `\/`
-            },
-            c => out.push(c),
-        }
+/// Top-level `target_directory` from `cargo metadata` JSON. Parsed with a
+/// real JSON parser: package metadata (`[package.metadata]`) appears earlier
+/// in the output and may itself contain a `target_directory` key.
+fn target_dir_from_metadata(json: &str) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    value.get("target_directory")?.as_str().map(PathBuf::from)
+}
+
+/// Git-tracked files under `root` (relative, forward slashes), if `root` is
+/// inside a git work tree.
+fn git_tracked_files(root: &Path) -> Option<Vec<String>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--full-name"])
+        .stderr(process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
     }
+    let list = String::from_utf8(out.stdout).ok()?;
+    Some(
+        list.split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
 }
 
 /// Cargo's target directory for this invocation: `--target-dir` if given,
@@ -138,8 +142,7 @@ fn target_dir(cargo_args: &[String]) -> Option<PathBuf> {
     if let Some(mp) = manifest_path(cargo_args) {
         metadata.args(["--manifest-path", mp]);
     }
-    let json = command_stdout(&mut metadata)?;
-    json_string_field(&json, "target_directory").map(PathBuf::from)
+    target_dir_from_metadata(&command_stdout(&mut metadata)?)
 }
 
 fn command_stdout(cmd: &mut Command) -> Option<String> {
@@ -311,6 +314,9 @@ fn run(args: &Args) -> i32 {
         if let Some(target) = target {
             scope = scope.exclude(target);
         }
+        if let Some(tracked) = git_tracked_files(root) {
+            scope = scope.keep_tracked(tracked);
+        }
         match write_sarif(&dir.0, out, &scope) {
             Ok(summary) => {
                 eprintln!(
@@ -417,17 +423,15 @@ mod tests {
     }
 
     #[test]
-    fn json_string_fields_are_read() {
-        let json = r#"{"packages":[],"target_directory":"C:\\work\\a \"b\"\/target","version":1}"#;
+    fn metadata_target_dir_is_the_top_level_key() {
+        // Package metadata comes first and can contain the same key.
+        let json = r#"{"packages":[{"name":"x","metadata":{"target_directory":"/"}}],
+            "target_directory":"/repo/target","version":1}"#;
         assert_eq!(
-            json_string_field(json, "target_directory").as_deref(),
-            Some(r#"C:\work\a "b"/target"#)
+            target_dir_from_metadata(json),
+            Some(PathBuf::from("/repo/target"))
         );
-        assert_eq!(
-            json_string_field(r#"{"x":"caf\u00e9"}"#, "x").as_deref(),
-            Some("café")
-        );
-        assert_eq!(json_string_field("{}", "target_directory"), None);
-        assert_eq!(json_string_field(r#"{"x":"unterminated"#, "x"), None);
+        assert_eq!(target_dir_from_metadata(r#"{"packages":[]}"#), None);
+        assert_eq!(target_dir_from_metadata("not json"), None);
     }
 }

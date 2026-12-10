@@ -12,6 +12,4 @@ path = "src/main.rs"
 
 [dependencies]
 san-sarif = { workspace = true }
-
-[dev-dependencies]
 serde_json = "1"
