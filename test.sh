@@ -1,12 +1,29 @@
 #!/usr/bin/env bash
 # Smoke-test runner: builds each fixture with san-driver and checks that
-# the expected [san::rule_id] warning appears at least once.
-# Usage: ./test.sh [fixture_name ...]  (no args = run all)
+# the expected [san::rule_id] warning appears at least once, and that every
+# fixture's findings match the snapshot in fixtures/findings.snap exactly.
+# Usage: ./test.sh [--update-snapshot] [fixture_name ...]  (no names = run all)
+#   --update-snapshot  rewrite the snapshot lines of the fixtures that ran
+#                      instead of comparing against them
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")" && pwd)"
 DRIVER="$REPO/target/debug/san-driver"
 FIXTURES_DIR="$REPO/fixtures"
+
+# Every finding of every fixture, one `<fixture> <rule>@<file>:<line>` line per
+# finding, sorted (LC_ALL=C), duplicates kept: two findings of one rule on one
+# line are two lines. A fixture with no findings has no lines. Any change to a
+# fixture's findings, a new one, a lost one, or a moved one, fails the run
+# until the snapshot is updated, so a refactor cannot change findings silently.
+SNAPSHOT="$FIXTURES_DIR/findings.snap"
+UPDATE_SNAPSHOT=false
+if [[ ${1-} == --update-snapshot ]]; then
+    UPDATE_SNAPSHOT=true
+    shift
+fi
+SNAPSHOT_NEW="$(mktemp)"
+trap 'rm -f "$SNAPSHOT_NEW"' EXIT
 
 # Map fixture directory name → expected rule id(s) (space-separated).
 # Add a row here whenever a new checker gains a fixture.
@@ -466,6 +483,25 @@ inc() { eval "$1=$(( ${!1} + 1 ))"; }
 # (or head closing the pipe early) must not abort the run under pipefail.
 show() { grep -E "$1" <<<"$2" | head -3 | sed 's/^/    /' || true; }
 
+# Compare a fixture's findings ($2, sorted, one per line) with its snapshot
+# lines. Prints nothing when they match, else " +added -removed" entries.
+# In --update-snapshot mode it records the findings instead.
+snapshot_diff() {
+    local name="$1" actual="$2" expected
+    if $UPDATE_SNAPSHOT; then
+        [[ -n $actual ]] && sed "s/^/$name /" <<<"$actual" >>"$SNAPSHOT_NEW"
+        return 0
+    fi
+    expected=$(awk -v n="$name" '$1 == n { print $2 }' "$SNAPSHOT" 2>/dev/null || true)
+    [[ $actual == "$expected" ]] && return 0
+    local f
+    while IFS= read -r f; do [[ -n $f ]] && printf ' +%s' "$f"; done \
+        < <(LC_ALL=C comm -13 <(printf '%s\n' "$expected" | sed '/^$/d') <(printf '%s\n' "$actual" | sed '/^$/d'))
+    while IFS= read -r f; do [[ -n $f ]] && printf ' -%s' "$f"; done \
+        < <(LC_ALL=C comm -23 <(printf '%s\n' "$expected" | sed '/^$/d') <(printf '%s\n' "$actual" | sed '/^$/d'))
+    return 0
+}
+
 # Read ANSI-stripped build output on stdin; print one rule@file:line per san
 # finding, taken from the `-->` location line that follows each [san::rule]
 # line. Pure bash, so it does not depend on the awk flavour (mawk vs BSD awk).
@@ -521,6 +557,9 @@ run_fixture() {
     # LC_ALL=C: the escape byte must match as a byte whatever the locale.
     output=$(LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' <<<"$output")
 
+    local snap
+    snap=$(snapshot_diff "$name" "$(san_findings <<<"$output" | LC_ALL=C sort)")
+
     if [[ -z "$expected" ]]; then
         # Fixture is expected to produce zero san findings. "No findings" only
         # counts if the build succeeded: a driver crash, ICE or compile error
@@ -541,6 +580,9 @@ run_fixture() {
             inc fail
         elif [[ -n $fixed ]]; then
             echo "  XPASS $name  (no longer reports:$fixed; update KNOWN_FP)"
+            inc fail
+        elif [[ -n $snap ]]; then
+            echo "  FAIL  $name  (findings differ from fixtures/findings.snap:$snap)"
             inc fail
         elif [[ -n ${KNOWN_FP[$name]-} ]]; then
             echo "  XFAIL $name  (known false positive: ${KNOWN_FP[$name]})"
@@ -569,6 +611,10 @@ run_fixture() {
             echo "  FAIL  $name  (missing san finding:$missing)"
             all_ok=false
         fi
+    fi
+    if [[ -n $snap ]]; then
+        echo "  FAIL  $name  (findings differ from fixtures/findings.snap:$snap)"
+        all_ok=false
     fi
 
     if $all_ok; then
@@ -618,14 +664,43 @@ for name in "${!MUST_FIND[@]}"; do
 done
 
 if [[ $# -gt 0 ]]; then
-    for name in "$@"; do
-        run_fixture "$name"
-    done
+    ran=("$@")
 else
+    ran=()
     for dir in "$FIXTURES_DIR"/*/; do
-        name="$(basename "$dir")"
-        run_fixture "$name"
+        ran+=("$(basename "$dir")")
     done
+fi
+for name in "${ran[@]}"; do
+    run_fixture "$name"
+done
+
+if $UPDATE_SNAPSHOT; then
+    # Keep the lines of fixtures that did not run and still exist; replace
+    # the lines of those that ran.
+    {
+        if [[ -f $SNAPSHOT ]]; then
+            awk -v ran=" ${ran[*]} " 'index(ran, " " $1 " ") == 0 { print }' "$SNAPSHOT" |
+                while IFS=' ' read -r fx f; do
+                    if [[ -d $FIXTURES_DIR/$fx ]]; then echo "$fx $f"; fi
+                done
+        fi
+        cat "$SNAPSHOT_NEW"
+    } | LC_ALL=C sort >"$SNAPSHOT.tmp"
+    mv "$SNAPSHOT.tmp" "$SNAPSHOT"
+    echo ""
+    echo "Updated $SNAPSHOT"
+elif [[ ! -f $SNAPSHOT ]]; then
+    echo "  FAIL  (no $SNAPSHOT; run ./test.sh --update-snapshot)"
+    inc fail
+else
+    # A snapshot line whose fixture is gone would never be compared again.
+    while read -r fx; do
+        echo "  FAIL  $fx  (in fixtures/findings.snap but no such fixture; run ./test.sh --update-snapshot)"
+        inc fail
+    done < <(awk '{ print $1 }' "$SNAPSHOT" | sort -u | while read -r fx; do
+        [[ -d $FIXTURES_DIR/$fx ]] || echo "$fx"
+    done)
 fi
 
 echo ""
