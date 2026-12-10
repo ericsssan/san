@@ -29,7 +29,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn parse(records: &[Record], root: &Path) -> Value {
-    let (text, summary) = render_sarif(records, &SourceScope::new(root));
+    let (text, summary) = render_sarif(records, &SourceScope::new(root), &RunInfo::default());
     assert_eq!(summary.written + summary.omitted, records.len());
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid JSON ({e}):\n{text}"))
 }
@@ -161,7 +161,7 @@ fn sarif_log_shape() {
     // No absolute local paths anywhere in the log.
     assert!(run.get("originalUriBaseIds").is_none());
     assert!(
-        !render_sarif(&records, &SourceScope::new(&root))
+        !render_sarif(&records, &SourceScope::new(&root), &RunInfo::default())
             .0
             .contains(root.to_str().unwrap())
     );
@@ -207,7 +207,7 @@ fn paths_outside_root_are_omitted() {
         rec(&other.join("lib.rs"), 1, "ptr_read", Level::Warning, "m"),
         rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
     ];
-    let (text, summary) = render_sarif(&records, &SourceScope::new(&root));
+    let (text, summary) = render_sarif(&records, &SourceScope::new(&root), &RunInfo::default());
     assert_eq!(
         summary,
         Summary {
@@ -445,7 +445,7 @@ fn target_dir_files_are_omitted() {
         ),
     ];
     let scope = SourceScope::new(&root).exclude(&root.join("app/target"));
-    let (text, summary) = render_sarif(&records, &scope);
+    let (text, summary) = render_sarif(&records, &scope, &RunInfo::default());
     assert_eq!(
         summary,
         Summary {
@@ -520,4 +520,98 @@ fn tracked_files_are_never_excluded() {
         None
     );
     fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn invocation_reports_success_and_left_out_findings() {
+    let root = temp_dir("invocation");
+    let other = temp_dir("invocation-other");
+    let records = [
+        rec(&other.join("x.rs"), 1, "ptr_read", Level::Warning, "m"),
+        rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
+    ];
+    let (text, _) = render_sarif(&records, &SourceScope::new(&root), &RunInfo::default());
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let inv = &v["runs"][0]["invocations"][0];
+    assert_eq!(inv["executionSuccessful"], true);
+    let notes = inv["toolExecutionNotifications"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["level"], "warning");
+    assert!(
+        notes[0]["message"]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("1 finding(s) were left out")
+    );
+
+    // Nothing left out and nothing to report: no notifications array.
+    let (text, _) = render_sarif(&records[1..], &SourceScope::new(&root), &RunInfo::default());
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert!(
+        v["runs"][0]["invocations"][0]
+            .get("toolExecutionNotifications")
+            .is_none()
+    );
+
+    // An incomplete run is marked as such.
+    let info = RunInfo {
+        execution_successful: false,
+        notifications: vec![(Level::Error, "crate `x` was not analyzed".into())],
+    };
+    let (text, _) = render_sarif(&[], &SourceScope::new(&root), &info);
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let inv = &v["runs"][0]["invocations"][0];
+    assert_eq!(inv["executionSuccessful"], false);
+    assert_eq!(inv["toolExecutionNotifications"][0]["level"], "error");
+    fs::remove_dir_all(&root).unwrap();
+    fs::remove_dir_all(&other).unwrap();
+}
+
+#[test]
+fn record_files_are_listed_with_their_env_stamp() {
+    let dir = temp_dir("listing");
+    write_records(
+        &dir,
+        "my_app",
+        &[rec(
+            Path::new("/r/a.rs"),
+            1,
+            "ptr_read",
+            Level::Warning,
+            "m",
+        )],
+    )
+    .unwrap();
+    write_records(&dir, "my_app", &[]).unwrap();
+    write_records(&dir, "odd-name", &[]).unwrap();
+    fs::write(dir.join("unrelated.txt"), "").unwrap();
+    fs::write(
+        dir.join(format!("forged-1-0.{RECORD_FILE_EXT}")),
+        "no header\n",
+    )
+    .unwrap();
+    let files = list_record_files(&dir).unwrap();
+    let stems: Vec<_> = files.iter().map(|f| f.stem.as_str()).collect();
+    assert_eq!(stems, ["forged", "my_app", "my_app", "odd-name"]);
+    // This test process has no SAN_SARIF_* set: an all-empty stamp.
+    let empty = EnvStamp::new(None, None, None);
+    assert_eq!(files[0].env, None);
+    assert!(files[1..].iter().all(|f| f.env.as_ref() == Some(&empty)));
+    // The header line is not mistaken for a finding.
+    assert_eq!(collect_records(&dir).unwrap().len(), 1);
+    assert_eq!(record_stem("a.b"), "a_b");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn env_stamp_round_trip() {
+    use std::ffi::OsStr;
+    let stamp = EnvStamp::new(
+        Some(OsStr::new("/tmp/d\tx")),
+        Some(OsStr::new("/repo")),
+        None,
+    );
+    assert_eq!(EnvStamp::from_line(&stamp.to_line()), Some(stamp));
+    assert_eq!(EnvStamp::from_line("#san-env\ta\tb"), None);
+    assert_eq!(EnvStamp::from_line("box_from_raw\twarning"), None);
 }

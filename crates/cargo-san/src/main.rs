@@ -1,7 +1,9 @@
+use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs;
+use std::io::{BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, Stdio};
 
 const USAGE: &str = "\
 Usage: cargo san [--sarif <FILE>] [CARGO CHECK OPTIONS]
@@ -94,12 +96,93 @@ fn manifest_path(cargo_args: &[String]) -> Option<&str> {
     cargo_flag(cargo_args, "--manifest-path")
 }
 
-/// Top-level `target_directory` from `cargo metadata` JSON. Parsed with a
-/// real JSON parser: package metadata (`[package.metadata]`) appears earlier
-/// in the output and may itself contain a `target_directory` key.
-fn target_dir_from_metadata(json: &str) -> Option<PathBuf> {
+/// What san needs from `cargo metadata`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Metadata {
+    /// Top-level `target_directory`.
+    target_dir: Option<PathBuf>,
+    /// Package ids of the workspace members (the crates san-driver analyzes).
+    members: HashSet<String>,
+}
+
+/// Parse `cargo metadata` JSON with a real JSON parser, reading top-level
+/// keys only: package metadata (`[package.metadata]`) appears earlier in the
+/// output and may itself contain keys of the same names.
+fn parse_metadata(json: &str) -> Option<Metadata> {
     let value: serde_json::Value = serde_json::from_str(json).ok()?;
-    value.get("target_directory")?.as_str().map(PathBuf::from)
+    Some(Metadata {
+        target_dir: value
+            .get("target_directory")
+            .and_then(|v| v.as_str())
+            .map(PathBuf::from),
+        members: value
+            .get("workspace_members")?
+            .as_array()?
+            .iter()
+            .filter_map(|m| m.as_str().map(str::to_string))
+            .collect(),
+    })
+}
+
+fn cargo_metadata(cargo_args: &[String]) -> Option<Metadata> {
+    let mut metadata = Command::new("cargo");
+    metadata.args(["metadata", "--format-version", "1", "--no-deps"]);
+    if let Some(mp) = manifest_path(cargo_args) {
+        metadata.args(["--manifest-path", mp]);
+    }
+    parse_metadata(&command_stdout(&mut metadata)?)
+}
+
+/// Compiled units per record-file stem: one entry for every
+/// `compiler-artifact` message of a workspace member (lib, bin, test
+/// variants, build script), keyed like the driver's record files.
+#[derive(Debug, Default)]
+struct Units {
+    expected: HashMap<String, usize>,
+    /// Units cargo reused from cache, so the driver never ran on them.
+    fresh: Vec<String>,
+}
+
+impl Units {
+    /// Record one line of cargo's JSON stdout. Returns `false` if the line
+    /// is not a cargo JSON message (it should then be passed through).
+    fn observe(&mut self, line: &str, members: &HashSet<String>) -> bool {
+        let Ok(msg) = serde_json::from_str::<serde_json::Value>(line) else {
+            return false;
+        };
+        if msg["reason"] != "compiler-artifact" {
+            return true;
+        }
+        let in_workspace = msg["package_id"]
+            .as_str()
+            .is_some_and(|id| members.contains(id));
+        let Some(name) = msg["target"]["name"].as_str() else {
+            return true;
+        };
+        if in_workspace {
+            let stem = san_sarif::record_stem(&name.replace('-', "_"));
+            if msg["fresh"] == true {
+                self.fresh.push(stem.clone());
+            }
+            *self.expected.entry(stem).or_insert(0) += 1;
+        }
+        true
+    }
+
+    /// Crates with fewer record files than compiled units, as
+    /// `(stem, expected, found)`.
+    fn missing(&self, found: &HashMap<String, usize>) -> Vec<(String, usize, usize)> {
+        let mut missing: Vec<_> = self
+            .expected
+            .iter()
+            .filter_map(|(stem, &want)| {
+                let got = found.get(stem).copied().unwrap_or(0);
+                (got < want).then(|| (stem.clone(), want, got))
+            })
+            .collect();
+        missing.sort();
+        missing
+    }
 }
 
 /// Git-tracked files under `root` (relative, forward slashes), if `root` is
@@ -108,7 +191,7 @@ fn git_tracked_files(root: &Path) -> Option<Vec<String>> {
     let out = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["ls-files", "-z", "--full-name"])
+        .args(["ls-files", "-z", "--full-name", "--recurse-submodules"])
         .stderr(process::Stdio::null())
         .output()
         .ok()?;
@@ -142,12 +225,7 @@ fn target_dir(cargo_args: &[String]) -> Option<PathBuf> {
             env::current_dir().ok()?.join(dir)
         });
     }
-    let mut metadata = Command::new("cargo");
-    metadata.args(["metadata", "--format-version", "1", "--no-deps"]);
-    if let Some(mp) = manifest_path(cargo_args) {
-        metadata.args(["--manifest-path", mp]);
-    }
-    target_dir_from_metadata(&command_stdout(&mut metadata)?)
+    cargo_metadata(cargo_args)?.target_dir
 }
 
 fn command_stdout(cmd: &mut Command) -> Option<String> {
@@ -219,10 +297,26 @@ impl Drop for FindingsDir {
     }
 }
 
+/// Stems of record files written under a different environment than
+/// `expected` (or without a readable stamp), deduplicated.
+fn tampered_record_files(
+    files: &[san_sarif::RecordFile],
+    expected: &san_sarif::EnvStamp,
+) -> Vec<String> {
+    let mut stems: Vec<String> = files
+        .iter()
+        .filter(|f| f.env.as_ref() != Some(expected))
+        .map(|f| format!("`{}`", f.stem))
+        .collect();
+    stems.dedup();
+    stems
+}
+
 fn write_sarif(
     findings_dir: &Path,
     out: &Path,
     scope: &san_sarif::SourceScope,
+    info: &san_sarif::RunInfo,
 ) -> Result<san_sarif::Summary, String> {
     let records = san_sarif::collect_records(findings_dir).map_err(|e| {
         format!(
@@ -236,7 +330,7 @@ fn write_sarif(
     }
     let mut file =
         fs::File::create(out).map_err(|e| format!("failed to create {}: {e}", out.display()))?;
-    san_sarif::write_sarif(&mut file, &records, scope)
+    san_sarif::write_sarif(&mut file, &records, scope, info)
         .map_err(|e| format!("failed to write {}: {e}", out.display()))
 }
 
@@ -267,16 +361,12 @@ fn run(args: &Args) -> i32 {
         process::exit(1);
     });
 
-    let mut cmd = Command::new("cargo");
-    cmd.arg("check")
-        .args(&args.cargo)
-        .env("RUSTC_WORKSPACE_WRAPPER", &driver);
-
     // For SARIF, san-driver drops per-crate findings into a fresh directory.
     // The directory name is tracked in each crate's dep-info, so a new one
     // also forces cargo to re-analyze every workspace crate. The repository
     // root (minus cargo's target dir) lets the driver prefer macro call
     // sites inside the repository.
+    let mut sarif_env: Vec<(&str, std::ffi::OsString)> = Vec::new();
     let sarif = match &args.sarif {
         Some(out) => {
             let dir = match create_findings_dir() {
@@ -303,23 +393,80 @@ fn run(args: &Args) -> i32 {
                     None
                 }
             };
-            cmd.env(san_sarif::FINDINGS_DIR_ENV, &dir.0)
-                .env(san_sarif::ROOT_ENV, &root);
-            match target.as_ref().and_then(|t| env::join_paths([t]).ok()) {
-                Some(list) => cmd.env(san_sarif::EXCLUDE_ENV, list),
-                None => cmd.env_remove(san_sarif::EXCLUDE_ENV),
-            };
+            sarif_env.push((san_sarif::FINDINGS_DIR_ENV, dir.0.clone().into_os_string()));
+            sarif_env.push((san_sarif::ROOT_ENV, root.clone().into_os_string()));
+            if let Some(list) = target.as_ref().and_then(|t| env::join_paths([t]).ok()) {
+                sarif_env.push((san_sarif::EXCLUDE_ENV, list));
+            }
             Some((out, dir, root, target.zip(tracked)))
         }
-        None => {
-            cmd.env_remove(san_sarif::FINDINGS_DIR_ENV)
-                .env_remove(san_sarif::ROOT_ENV)
-                .env_remove(san_sarif::EXCLUDE_ENV);
-            None
-        }
+        None => None,
     };
 
-    let status = match cmd.status() {
+    // Completeness check: with JSON messages, learn which workspace crates
+    // cargo compiled, so a crate that left no findings record (the driver
+    // wrote elsewhere, e.g. the repo's `.cargo/config.toml` `[env]` redirected
+    // SAN_SARIF_DIR, or it was lost) fails the run instead of silently
+    // producing a log without its findings. Rendered diagnostics still go to
+    // stderr. Skipped if the user chose their own --message-format.
+    let user_message_format = args
+        .cargo
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a.starts_with("--message-format"));
+    let check_units = sarif.is_some() && !user_message_format;
+    let members = if check_units {
+        cargo_metadata(&args.cargo).map(|m| m.members)
+    } else {
+        None
+    };
+    let mut cargo_args = args.cargo.clone();
+    if check_units {
+        // `--message-format` must come before a `--` separator.
+        let pos = cargo_args
+            .iter()
+            .position(|a| a == "--")
+            .unwrap_or(cargo_args.len());
+        cargo_args.insert(pos, "--message-format=json-render-diagnostics".into());
+    }
+
+    let mut cmd = Command::new("cargo");
+    cmd.arg("check")
+        .args(&cargo_args)
+        .env("RUSTC_WORKSPACE_WRAPPER", &driver);
+    for var in [
+        san_sarif::FINDINGS_DIR_ENV,
+        san_sarif::ROOT_ENV,
+        san_sarif::EXCLUDE_ENV,
+    ] {
+        cmd.env_remove(var);
+    }
+    cmd.envs(sarif_env.iter().cloned());
+
+    let mut units = Units::default();
+    let status = if check_units {
+        cmd.stdout(Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                eprintln!("error: failed to run cargo: {e}");
+                return 1;
+            }
+        };
+        let empty = HashSet::new();
+        let stdout = child.stdout.take().expect("piped stdout");
+        let mut out = std::io::stdout().lock();
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if !units.observe(&line, members.as_ref().unwrap_or(&empty)) {
+                let _ = writeln!(out, "{line}");
+            }
+        }
+        child.wait()
+    } else {
+        cmd.status()
+    };
+    let status = match status {
         Ok(status) => status,
         Err(e) => {
             eprintln!("error: failed to run cargo: {e}");
@@ -334,7 +481,82 @@ fn run(args: &Args) -> i32 {
         if let Some((target, tracked)) = target {
             scope = scope.exclude(target).keep_tracked(tracked.iter().cloned());
         }
-        match write_sarif(&dir.0, out, &scope) {
+        let mut info = san_sarif::RunInfo::default();
+        if check_units {
+            let expected_env = {
+                let get = |k: &str| {
+                    sarif_env
+                        .iter()
+                        .find(|(name, _)| *name == k)
+                        .map(|(_, v)| v.as_os_str())
+                };
+                san_sarif::EnvStamp::new(
+                    get(san_sarif::FINDINGS_DIR_ENV),
+                    get(san_sarif::ROOT_ENV),
+                    get(san_sarif::EXCLUDE_ENV),
+                )
+            };
+            let problem = match (&members, san_sarif::list_record_files(&dir.0)) {
+                (None, _) => Some(
+                    "could not read the workspace members from `cargo metadata`, so \
+                     the analysis could not be checked for completeness"
+                        .to_string(),
+                ),
+                (_, Err(e)) => Some(format!("could not read the findings directory: {e}")),
+                (Some(_), Ok(files)) => {
+                    let tampered = tampered_record_files(&files, &expected_env);
+                    let mut found = HashMap::new();
+                    for f in &files {
+                        *found.entry(f.stem.clone()).or_insert(0) += 1;
+                    }
+                    let missing = units.missing(&found);
+                    if !tampered.is_empty() {
+                        Some(format!(
+                            "san-driver saw different SAN_SARIF_* settings than cargo san set \
+                             for {}: the analyzed repository's .cargo/config.toml ([env] with \
+                             force = true) or build environment overrides them, so this log \
+                             cannot be trusted",
+                            tampered.join(", ")
+                        ))
+                    } else {
+                        (!missing.is_empty()).then(|| {
+                        let list: Vec<_> = missing
+                            .iter()
+                            .map(|(stem, want, got)| format!("`{stem}` ({got} of {want})"))
+                            .collect();
+                        format!(
+                            "{} workspace crate(s) were compiled but left no san findings record: \
+                             {}. Their findings are missing from this log. Check the analyzed \
+                             repository's .cargo/config.toml ([env] SAN_SARIF_DIR) and build \
+                             scripts.{}",
+                            missing.len(),
+                            list.join(", "),
+                            if units.fresh.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" Reused from cache: {}.", units.fresh.join(", "))
+                            }
+                        )
+                    })
+                    }
+                }
+            };
+            if let Some(problem) = problem {
+                eprintln!("error: {problem}");
+                info.execution_successful = false;
+                info.notifications.push((san_sarif::Level::Error, problem));
+                if code == 0 {
+                    code = 1;
+                }
+            }
+        } else {
+            let note = "san could not check that every workspace crate was analyzed because \
+                        --message-format was given";
+            eprintln!("warning: {note}");
+            info.notifications
+                .push((san_sarif::Level::Warning, note.to_string()));
+        }
+        match write_sarif(&dir.0, out, &scope, &info) {
             Ok(summary) => {
                 eprintln!(
                     "san: wrote {} finding(s) to {}",
@@ -450,15 +672,83 @@ mod tests {
     }
 
     #[test]
-    fn metadata_target_dir_is_the_top_level_key() {
-        // Package metadata comes first and can contain the same key.
-        let json = r#"{"packages":[{"name":"x","metadata":{"target_directory":"/"}}],
+    fn metadata_reads_top_level_keys_only() {
+        // Package metadata comes first and can contain the same keys.
+        let json = r#"{"packages":[{"name":"x","metadata":{"target_directory":"/",
+            "workspace_members":["evil"]}}],
+            "workspace_members":["path+file:///repo#x@0.1.0"],
             "target_directory":"/repo/target","version":1}"#;
+        let m = parse_metadata(json).unwrap();
+        assert_eq!(m.target_dir, Some(PathBuf::from("/repo/target")));
         assert_eq!(
-            target_dir_from_metadata(json),
-            Some(PathBuf::from("/repo/target"))
+            m.members,
+            HashSet::from(["path+file:///repo#x@0.1.0".to_string()])
         );
-        assert_eq!(target_dir_from_metadata(r#"{"packages":[]}"#), None);
-        assert_eq!(target_dir_from_metadata("not json"), None);
+        assert_eq!(parse_metadata(r#"{"packages":[]}"#), None);
+        assert_eq!(parse_metadata("not json"), None);
+    }
+
+    #[test]
+    fn record_files_with_other_env_are_flagged() {
+        use san_sarif::{EnvStamp, RecordFile};
+        use std::ffi::OsStr;
+        let good = EnvStamp::new(Some(OsStr::new("/tmp/d")), Some(OsStr::new("/repo")), None);
+        let forced = EnvStamp::new(
+            Some(OsStr::new("/tmp/d")),
+            Some(OsStr::new("/repo")),
+            Some(OsStr::new("/repo/src")),
+        );
+        let file = |stem: &str, env: Option<&EnvStamp>| RecordFile {
+            stem: stem.into(),
+            env: env.cloned(),
+        };
+        let files = [
+            file("a", Some(&good)),
+            file("b", Some(&forced)),
+            file("b", Some(&forced)),
+            file("c", None),
+        ];
+        assert_eq!(tampered_record_files(&files, &good), ["`b`", "`c`"]);
+        assert!(tampered_record_files(&files[..1], &good).is_empty());
+    }
+
+    #[test]
+    fn units_are_counted_for_workspace_members_only() {
+        let members = HashSet::from(["ws#my-app@0.1.0".to_string()]);
+        let mut units = Units::default();
+        let artifact = |pkg: &str, name: &str, fresh: bool| {
+            format!(
+                r#"{{"reason":"compiler-artifact","package_id":"{pkg}","target":{{"name":"{name}"}},"fresh":{fresh}}}"#
+            )
+        };
+        for line in [
+            artifact("ws#my-app@0.1.0", "build-script-build", false),
+            artifact("ws#my-app@0.1.0", "my_app", false),
+            artifact("ws#my-app@0.1.0", "my_app", false),
+            artifact("ws#my-app@0.1.0", "my-app", true),
+            artifact("registry#dep@1.0.0", "dep", false),
+            r#"{"reason":"build-finished","success":true}"#.to_string(),
+        ] {
+            assert!(units.observe(&line, &members));
+        }
+        assert!(!units.observe("plain text", &members));
+        assert_eq!(units.expected.get("my_app"), Some(&3));
+        assert_eq!(units.expected.get("build_script_build"), Some(&1));
+        assert_eq!(units.expected.get("dep"), None);
+        assert_eq!(units.fresh, vec!["my_app".to_string()]);
+
+        let found = HashMap::from([
+            ("my_app".to_string(), 3),
+            ("build_script_build".to_string(), 1),
+        ]);
+        assert!(units.missing(&found).is_empty());
+        let found = HashMap::from([("my_app".to_string(), 1)]);
+        assert_eq!(
+            units.missing(&found),
+            vec![
+                ("build_script_build".to_string(), 1, 0),
+                ("my_app".to_string(), 3, 1)
+            ]
+        );
     }
 }

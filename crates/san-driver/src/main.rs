@@ -136,6 +136,11 @@ fn locate(
         return None;
     }
     let in_root = |path: &Path| scope.is_none_or(|scope| scope.relative(path).is_some());
+    // Fallbacks, in order: the first span under the root ignoring
+    // exclusions (the target dir can be chosen by the analyzed repo, and
+    // cargo san keeps git-tracked files even inside it), then the first span
+    // in any real file.
+    let mut under_root = None;
     let mut fallback = None;
     let mut cur = Some(span);
     while let Some(s) = cur {
@@ -143,13 +148,17 @@ fn locate(
             if in_root(&path) {
                 return Some((path, s));
             }
+            if under_root.is_none() && scope.is_some_and(|scope| scope.under_root(&path)) {
+                under_root = Some((path.clone(), s));
+            }
             fallback.get_or_insert((path, s));
         }
         cur = s.parent_callsite();
     }
-    // Nothing inside the root: report where it is (cargo san leaves such
-    // findings out of the SARIF log rather than leak local paths).
-    fallback
+    // Nothing in scope: report the best location we have (cargo san leaves
+    // findings outside the repository out of the SARIF log rather than leak
+    // local paths).
+    under_root.or(fallback)
 }
 
 fn detect_sysroot() -> Option<String> {

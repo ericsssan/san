@@ -175,23 +175,89 @@ impl Record {
     }
 }
 
-/// Write `records` to a fresh file in `dir`. `stem` should identify the
-/// invocation (e.g. crate name); the process id is appended so parallel
-/// compilations never collide.
+/// The `SAN_SARIF_*` values a process saw. The driver stamps them into each
+/// record file so `cargo san` can tell when the analyzed repository forced
+/// different values on rustc (cargo's `.cargo/config.toml` `[env]` table
+/// with `force = true`), e.g. to exclude its own sources.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvStamp {
+    pub findings_dir: String,
+    pub root: String,
+    pub exclude: String,
+}
+
+impl EnvStamp {
+    /// Values as passed (missing variables are empty).
+    pub fn new(
+        findings_dir: Option<&std::ffi::OsStr>,
+        root: Option<&std::ffi::OsStr>,
+        exclude: Option<&std::ffi::OsStr>,
+    ) -> EnvStamp {
+        let s = |v: Option<&std::ffi::OsStr>| {
+            v.map(|v| v.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        };
+        EnvStamp {
+            findings_dir: s(findings_dir),
+            root: s(root),
+            exclude: s(exclude),
+        }
+    }
+
+    /// Values in this process's environment.
+    pub fn current() -> EnvStamp {
+        let v = |k| std::env::var_os(k);
+        EnvStamp::new(
+            v(FINDINGS_DIR_ENV).as_deref(),
+            v(ROOT_ENV).as_deref(),
+            v(EXCLUDE_ENV).as_deref(),
+        )
+    }
+
+    fn to_line(&self) -> String {
+        format!(
+            "{ENV_HEADER}\t{}\t{}\t{}",
+            escape_field(&self.findings_dir),
+            escape_field(&self.root),
+            escape_field(&self.exclude)
+        )
+    }
+
+    fn from_line(line: &str) -> Option<EnvStamp> {
+        let mut it = line
+            .strip_prefix(ENV_HEADER)?
+            .strip_prefix('\t')?
+            .split('\t');
+        let stamp = EnvStamp {
+            findings_dir: unescape_field(it.next()?)?,
+            root: unescape_field(it.next()?)?,
+            exclude: unescape_field(it.next()?)?,
+        };
+        it.next().is_none().then_some(stamp)
+    }
+}
+
+/// First line of every record file: the [`EnvStamp`] the driver saw.
+const ENV_HEADER: &str = "#san-env";
+
+/// One record file found in the findings directory.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordFile {
+    /// Crate stem (see [`record_stem`]).
+    pub stem: String,
+    /// The environment the writing driver saw; `None` if the header is
+    /// missing or malformed.
+    pub env: Option<EnvStamp>,
+}
+
+/// Write `records` to a fresh file in `dir`, preceded by the current
+/// [`EnvStamp`]. `stem` should identify the invocation (e.g. crate name); the
+/// process id is appended so parallel compilations never collide.
 ///
 /// `dir` must already exist: it is created (privately) by `cargo san`, and
 /// the driver deliberately never creates it itself.
 pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<PathBuf> {
-    let stem: String = stem
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let stem = record_stem(stem);
     let mut n = 0u32;
     loop {
         let path = dir.join(format!(
@@ -204,7 +270,8 @@ pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<P
             .open(&path)
         {
             Ok(mut f) => {
-                let mut buf = String::new();
+                let mut buf = EnvStamp::current().to_line();
+                buf.push('\n');
                 for r in records {
                     buf.push_str(&r.to_line());
                     buf.push('\n');
@@ -216,6 +283,48 @@ pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<P
             Err(e) => return Err(e),
         }
     }
+}
+
+/// File-name stem used for a crate's record files: the crate name with
+/// anything but ASCII alphanumerics, `-` and `_` replaced by `_`.
+pub fn record_stem(crate_name: &str) -> String {
+    crate_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// Every record file in `dir` (one per compiler invocation that ran the
+/// analysis, even with zero findings), with the environment it was written
+/// under.
+pub fn list_record_files(dir: &Path) -> io::Result<Vec<RecordFile>> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(base) = name.strip_suffix(&format!(".{RECORD_FILE_EXT}")) else {
+            continue;
+        };
+        // `<stem>-<pid>-<n>`
+        let mut parts = base.rsplitn(3, '-');
+        let (Some(_n), Some(_pid), Some(stem)) = (parts.next(), parts.next(), parts.next()) else {
+            continue;
+        };
+        let text = fs::read_to_string(entry.path())?;
+        files.push(RecordFile {
+            stem: stem.to_string(),
+            env: text.lines().next().and_then(EnvStamp::from_line),
+        });
+    }
+    files.sort_by(|a, b| a.stem.cmp(&b.stem));
+    Ok(files)
 }
 
 /// Read every record file in `dir`. Malformed lines are skipped. The result
@@ -358,6 +467,12 @@ impl SourceScope {
         &self.root
     }
 
+    /// Whether `path` (symlinks resolved) is under the root, ignoring
+    /// exclusions and the tracked-file list.
+    pub fn under_root(&self, path: &Path) -> bool {
+        canonical(path).starts_with(&self.root)
+    }
+
     /// `path` relative to the root, in forward-slash form, or `None` if it is
     /// outside the scope. Symlinks are resolved first, so a link inside the
     /// repository that points outside it counts as outside.
@@ -380,6 +495,25 @@ impl SourceScope {
 // SARIF writer
 // ---------------------------------------------------------------------------
 
+/// Run-level outcome recorded in the log's `invocations[0]`.
+#[derive(Debug, Clone)]
+pub struct RunInfo {
+    /// `executionSuccessful`: false when the analysis is known to be
+    /// incomplete (e.g. a crate left no findings record).
+    pub execution_successful: bool,
+    /// Extra `toolExecutionNotifications` (level, message).
+    pub notifications: Vec<(Level, String)>,
+}
+
+impl Default for RunInfo {
+    fn default() -> Self {
+        RunInfo {
+            execution_successful: true,
+            notifications: Vec::new(),
+        }
+    }
+}
+
 /// How many records [`write_sarif`] wrote as results and how many it left out.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Summary {
@@ -397,18 +531,22 @@ pub struct Summary {
 /// root, so GitHub can map results onto files). Records in files outside the
 /// scope are left out (see [`Summary::omitted`]). The log contains no
 /// absolute paths.
+///
+/// The run's `invocations[0]` carries `info`, plus a warning notification
+/// with the number of left-out findings when there are any.
 pub fn write_sarif(
     out: &mut dyn Write,
     records: &[Record],
     scope: &SourceScope,
+    info: &RunInfo,
 ) -> io::Result<Summary> {
-    let (json, summary) = render_sarif(records, scope);
+    let (json, summary) = render_sarif(records, scope, info);
     out.write_all(json.as_bytes())?;
     Ok(summary)
 }
 
 /// Render the SARIF log as a string. See [`write_sarif`].
-pub fn render_sarif(records: &[Record], scope: &SourceScope) -> (String, Summary) {
+pub fn render_sarif(records: &[Record], scope: &SourceScope, info: &RunInfo) -> (String, Summary) {
     let located: Vec<(&Record, String)> = records
         .iter()
         .filter_map(|r| scope.relative(&r.path).map(|rel| (r, rel)))
@@ -469,6 +607,39 @@ pub fn render_sarif(records: &[Record], scope: &SourceScope) -> (String, Summary
     // would put the absolute local checkout path into the log. Consumers
     // (GitHub included) resolve it to the repository root.
     s.push_str("      \"columnKind\": \"unicodeCodePoints\",\n");
+
+    // invocation: success flag and notifications (incl. left-out findings)
+    let mut notes = info.notifications.clone();
+    if summary.omitted > 0 {
+        notes.push((
+            Level::Warning,
+            format!(
+                "{} finding(s) were left out of this log because their files are outside \
+                 the repository or in cargo's target directory (e.g. build-script output).",
+                summary.omitted
+            ),
+        ));
+    }
+    s.push_str("      \"invocations\": [\n        {\n");
+    let _ = write!(
+        s,
+        "          \"executionSuccessful\": {}",
+        info.execution_successful
+    );
+    if !notes.is_empty() {
+        s.push_str(",\n          \"toolExecutionNotifications\": [");
+        for (i, (level, text)) in notes.iter().enumerate() {
+            s.push_str(if i == 0 { "\n" } else { ",\n" });
+            let _ = write!(
+                s,
+                "            {{ \"level\": {}, \"message\": {{ \"text\": {} }} }}",
+                json_str(level.as_sarif()),
+                json_str(text)
+            );
+        }
+        s.push_str("\n          ]");
+    }
+    s.push_str("\n        }\n      ],\n");
 
     // results
     s.push_str("      \"results\": [");

@@ -107,12 +107,22 @@ The log has a single run with:
   points at the macro's call site in your code.
 
 The log contains no absolute paths. A finding that cannot be placed in a
-repository file is left out of the log (it is still printed, and `cargo san`
-reports how many were left out). That includes code a build script generates
-into cargo's target directory (e.g. bindgen or prost output pulled in with
-`include!`), since it is not in git. Files git tracks are never left out, and
-outside a git checkout nothing in the target directory is left out either.
-Symlinks are resolved first.
+repository file is left out of the log. It is still printed, and the number
+left out is reported on stderr and as a warning in the log's
+`invocations[0].toolExecutionNotifications`. That includes code a build script
+generates into cargo's target directory (e.g. bindgen or prost output pulled in
+with `include!`), since it is not in git. Files git tracks are never left out
+(except a tracked symlink whose target is untracked: symlinks are resolved
+first), and outside a git checkout nothing in the target directory is left out
+either.
+
+`cargo san --sarif` also checks that the analysis is complete: every workspace
+crate cargo compiled must have left its findings record, written under the
+`SAN_SARIF_*` settings `cargo san` passed. If not (for example because the
+repository's `.cargo/config.toml` overrides them with an `[env]` entry), it
+exits non-zero, prints why, and marks the log `executionSuccessful: false`.
+This check is skipped, with a warning, when you pass your own
+`--message-format`.
 
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
@@ -122,6 +132,13 @@ cargo's cached build, so the log is complete even when nothing changed.
 > **`cargo san` executes the analyzed code's build scripts and proc macros**,
 > exactly like `cargo check` does. Treat a run as executing the repository's
 > code, and keep the job that runs it unprivileged.
+>
+> **The SARIF log is only as trustworthy as the code the build runs.** The
+> analyzed repository's `.cargo/config.toml` (`[env]`, `rustflags`, target
+> settings), build scripts and proc macros run as the same user as san and can
+> change or suppress its results. The completeness check above catches some of
+> this, not all of it. On untrusted pull requests (including from forks),
+> review changes to those files rather than trusting "no new alerts".
 
 The sample below therefore uses two jobs:
 
