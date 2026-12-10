@@ -218,13 +218,19 @@ run_fixture() {
     # Clean target to force a fresh analysis (cargo caches compiled output).
     cargo clean --manifest-path "$dir/Cargo.toml" -q 2>/dev/null || true
 
-    local output
+    local output status=0
     output=$(RUSTC_WORKSPACE_WRAPPER="$DRIVER" \
-        cargo build --manifest-path "$dir/Cargo.toml" 2>&1) || true
+        cargo build --manifest-path "$dir/Cargo.toml" 2>&1) || status=$?
 
     if [[ -z "$expected" ]]; then
-        # Fixture is expected to produce zero san findings.
-        if echo "$output" | grep -q "\[san::"; then
+        # Fixture is expected to produce zero san findings. "No findings" only
+        # counts if the build succeeded: a driver crash, ICE or compile error
+        # also produces no [san:: lines and must not read as a pass.
+        if [[ $status -ne 0 ]]; then
+            echo "  FAIL  $name  (build failed with exit $status; no analysis to trust)"
+            echo "$output" | grep -E "^(error|thread .* panicked)" | head -3 | sed 's/^/    /'
+            inc fail
+        elif echo "$output" | grep -q "\[san::"; then
             echo "  FAIL  $name  (unexpected san warning)"
             echo "$output" | grep "\[san::" | head -3 | sed 's/^/    /'
             inc fail

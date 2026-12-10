@@ -1,5 +1,6 @@
 //! Negative fixture: san must emit ZERO findings.
 //! These cases are suppressed by value/type semantic analysis — no runtime guards.
+#![feature(ascii_char)]
 use std::num::{NonZeroU32, NonZeroUsize};
 
 // ── Constant propagation ──────────────────────────────────────────────────────
