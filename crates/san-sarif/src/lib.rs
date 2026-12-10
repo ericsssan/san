@@ -14,7 +14,8 @@
 //! one run per tool, `tool.driver.rules` with descriptions, results with a
 //! `ruleId`/`ruleIndex`, `level`, `message.text`, and a physical location
 //! whose `artifactLocation.uri` is relative to the repository root
-//! (`uriBaseId: "%SRCROOT%"`) with a 1-based line/column `region`.
+//! (`uriBaseId: "%SRCROOT%"`) with a 1-based line/column `region`. The log
+//! never contains absolute local paths.
 
 pub mod rules;
 
@@ -27,6 +28,10 @@ use std::path::{Path, PathBuf};
 /// Directory `san-driver` writes per-crate finding records into.
 /// Set by `cargo san --sarif`; not intended to be set by hand.
 pub const FINDINGS_DIR_ENV: &str = "SAN_SARIF_DIR";
+
+/// Repository root, passed to `san-driver` so it can prefer macro call sites
+/// inside the repository. Set by `cargo san --sarif`.
+pub const ROOT_ENV: &str = "SAN_SARIF_ROOT";
 
 /// Extension of the per-invocation record files inside [`FINDINGS_DIR_ENV`].
 pub const RECORD_FILE_EXT: &str = "san-findings";
@@ -282,19 +287,6 @@ fn slashes(p: &Path) -> String {
     }
 }
 
-/// Absolute `file://` URI for a directory or file path.
-fn file_uri(p: &Path, trailing_slash: bool) -> String {
-    let mut s = slashes(p);
-    if !s.starts_with('/') {
-        // Windows drive path, e.g. C:/repo → file:///C:/repo
-        s.insert(0, '/');
-    }
-    if trailing_slash && !s.ends_with('/') {
-        s.push('/');
-    }
-    format!("file://{}", encode_uri_path(&s))
-}
-
 fn canonical(p: &Path) -> PathBuf {
     fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
@@ -315,24 +307,45 @@ fn relative_to(path: &Path, root: &Path) -> Option<String> {
 // SARIF writer
 // ---------------------------------------------------------------------------
 
+/// How many records [`write_sarif`] wrote as results and how many it left out.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Summary {
+    pub written: usize,
+    /// Records whose file lies outside the root. They are left out because
+    /// GitHub requires a location on every result, and an absolute path
+    /// would leak the local file system layout into the log.
+    pub omitted: usize,
+}
+
 /// Write a SARIF 2.1.0 log containing `records` as a single run.
 ///
 /// `root` is the directory artifact URIs are made relative to (normally the
-/// repository root, so GitHub can map results onto files). Files outside
-/// `root` keep an absolute `file://` URI.
-pub fn write_sarif(out: &mut dyn Write, records: &[Record], root: &Path) -> io::Result<()> {
-    out.write_all(render_sarif(records, root).as_bytes())
+/// repository root, so GitHub can map results onto files). Records in files
+/// outside `root` are left out (see [`Summary::omitted`]). The log contains
+/// no absolute paths.
+pub fn write_sarif(out: &mut dyn Write, records: &[Record], root: &Path) -> io::Result<Summary> {
+    let (json, summary) = render_sarif(records, root);
+    out.write_all(json.as_bytes())?;
+    Ok(summary)
 }
 
 /// Render the SARIF log as a string. See [`write_sarif`].
-pub fn render_sarif(records: &[Record], root: &Path) -> String {
+pub fn render_sarif(records: &[Record], root: &Path) -> (String, Summary) {
     let root = canonical(root);
+    let located: Vec<(&Record, String)> = records
+        .iter()
+        .filter_map(|r| relative_to(&r.path, &root).map(|rel| (r, rel)))
+        .collect();
+    let summary = Summary {
+        written: located.len(),
+        omitted: records.len() - located.len(),
+    };
 
     // Rules: the full catalog, plus any id we somehow do not know about so
     // every result's `ruleIndex` stays valid.
     let mut rule_ids: Vec<&str> = rules::RULES.iter().map(|r| r.id).collect();
     let mut extra: BTreeSet<&str> = BTreeSet::new();
-    for r in records {
+    for (r, _) in &located {
         if rules::find(&r.rule_id).is_none() {
             extra.insert(&r.rule_id);
         }
@@ -375,32 +388,26 @@ pub fn render_sarif(records: &[Record], root: &Path) -> String {
     });
     s.push_str("        }\n      },\n");
 
-    // base URI for relative artifact locations
-    s.push_str("      \"originalUriBaseIds\": {\n");
-    let _ = writeln!(
-        s,
-        "        {}: {{ \"uri\": {} }}",
-        json_str(SRCROOT),
-        json_str(&file_uri(&root, true))
-    );
-    s.push_str("      },\n");
+    // `%SRCROOT%` is deliberately not defined in `originalUriBaseIds`: that
+    // would put the absolute local checkout path into the log. Consumers
+    // (GitHub included) resolve it to the repository root.
     s.push_str("      \"columnKind\": \"unicodeCodePoints\",\n");
 
     // results
     s.push_str("      \"results\": [");
-    for (i, r) in records.iter().enumerate() {
+    for (i, (r, rel)) in located.iter().enumerate() {
         s.push_str(if i == 0 { "\n" } else { ",\n" });
         let rule_index = rule_ids.iter().position(|id| *id == r.rule_id).unwrap_or(0);
-        push_result(&mut s, r, rule_index, &root);
+        push_result(&mut s, r, rule_index, rel);
     }
-    s.push_str(if records.is_empty() {
+    s.push_str(if located.is_empty() {
         "]\n"
     } else {
         "\n      ]\n"
     });
 
     s.push_str("    }\n  ]\n}\n");
-    s
+    (s, summary)
 }
 
 fn push_rule(s: &mut String, id: &str) {
@@ -453,15 +460,12 @@ fn push_rule(s: &mut String, id: &str) {
     s.push_str("            }");
 }
 
-fn push_result(s: &mut String, r: &Record, rule_index: usize, root: &Path) {
-    let artifact = match relative_to(&r.path, root) {
-        Some(rel) => format!(
-            "{{ \"uri\": {}, \"uriBaseId\": {} }}",
-            json_str(&encode_uri_path(&rel)),
-            json_str(SRCROOT)
-        ),
-        None => format!("{{ \"uri\": {} }}", json_str(&file_uri(&r.path, false))),
-    };
+fn push_result(s: &mut String, r: &Record, rule_index: usize, rel_path: &str) {
+    let artifact = format!(
+        "{{ \"uri\": {}, \"uriBaseId\": {} }}",
+        json_str(&encode_uri_path(rel_path)),
+        json_str(SRCROOT)
+    );
     // SARIF requires positive line/column numbers; clamp defensively.
     let start_line = r.start_line.max(1);
     let start_column = r.start_column.max(1);

@@ -11,7 +11,7 @@ Options:
                      (for GitHub code scanning). Paths in the log are
                      relative to the git repository root.
 
-All other options are forwarded to `cargo check`.";
+All other options are forwarded to `cargo check`; see `cargo check --help`.";
 
 fn find_san_driver() -> Option<PathBuf> {
     // When installed, san-driver lives next to cargo-san.
@@ -143,7 +143,18 @@ fn create_findings_dir() -> std::io::Result<PathBuf> {
     Err(last_err.unwrap_or_else(|| std::io::Error::other("no free directory name")))
 }
 
-fn write_sarif(findings_dir: &Path, out: &Path, root: &Path) -> Result<usize, String> {
+/// Removes the findings directory when dropped, so it does not linger in the
+/// temp dir after an error or panic. (A process killed outright still leaves
+/// it behind; it only ever holds finding records.)
+struct FindingsDir(PathBuf);
+
+impl Drop for FindingsDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn write_sarif(findings_dir: &Path, out: &Path, root: &Path) -> Result<san_sarif::Summary, String> {
     let records = san_sarif::collect_records(findings_dir).map_err(|e| {
         format!(
             "failed to read findings from {}: {e}",
@@ -157,8 +168,7 @@ fn write_sarif(findings_dir: &Path, out: &Path, root: &Path) -> Result<usize, St
     let mut file =
         fs::File::create(out).map_err(|e| format!("failed to create {}: {e}", out.display()))?;
     san_sarif::write_sarif(&mut file, &records, root)
-        .map_err(|e| format!("failed to write {}: {e}", out.display()))?;
-    Ok(records.len())
+        .map_err(|e| format!("failed to write {}: {e}", out.display()))
 }
 
 fn main() {
@@ -174,9 +184,15 @@ fn main() {
         process::exit(2);
     });
     if args.help {
-        println!("{USAGE}\n");
+        println!("{USAGE}");
+        return;
     }
+    // Run in a helper so the findings-dir guard is dropped before exiting.
+    let code = run(&args);
+    process::exit(code);
+}
 
+fn run(args: &Args) -> i32 {
     let driver = find_san_driver().unwrap_or_else(|| {
         eprintln!("error: san-driver not found next to cargo-san or on PATH");
         process::exit(1);
@@ -189,28 +205,55 @@ fn main() {
 
     // For SARIF, san-driver drops per-crate findings into a fresh directory.
     // The directory name is tracked in each crate's dep-info, so a new one
-    // also forces cargo to re-analyze every workspace crate.
-    let findings_dir = args.sarif.as_ref().map(|_| {
-        create_findings_dir().unwrap_or_else(|e| {
-            eprintln!("error: failed to create a temporary findings directory: {e}");
-            process::exit(1);
-        })
-    });
-    match &findings_dir {
-        Some(dir) => cmd.env(san_sarif::FINDINGS_DIR_ENV, dir),
-        None => cmd.env_remove(san_sarif::FINDINGS_DIR_ENV),
+    // also forces cargo to re-analyze every workspace crate. The repository
+    // root lets the driver prefer macro call sites inside the repository.
+    let sarif = match &args.sarif {
+        Some(out) => {
+            let dir = match create_findings_dir() {
+                Ok(dir) => FindingsDir(dir),
+                Err(e) => {
+                    eprintln!("error: failed to create a temporary findings directory: {e}");
+                    return 1;
+                }
+            };
+            let root = source_root(&args.cargo);
+            cmd.env(san_sarif::FINDINGS_DIR_ENV, &dir.0)
+                .env(san_sarif::ROOT_ENV, &root);
+            Some((out, dir, root))
+        }
+        None => {
+            cmd.env_remove(san_sarif::FINDINGS_DIR_ENV)
+                .env_remove(san_sarif::ROOT_ENV);
+            None
+        }
     };
 
-    let status = cmd.status().unwrap_or_else(|e| {
-        eprintln!("error: failed to run cargo: {e}");
-        process::exit(1);
-    });
+    let status = match cmd.status() {
+        Ok(status) => status,
+        Err(e) => {
+            eprintln!("error: failed to run cargo: {e}");
+            return 1;
+        }
+    };
     let mut code = status.code().unwrap_or(1);
 
-    if let (Some(out), Some(dir)) = (&args.sarif, &findings_dir) {
-        let root = source_root(&args.cargo);
-        match write_sarif(dir, out, &root) {
-            Ok(n) => eprintln!("san: wrote {n} finding(s) to {}", out.display()),
+    if let Some((out, dir, root)) = &sarif {
+        match write_sarif(&dir.0, out, root) {
+            Ok(summary) => {
+                eprintln!(
+                    "san: wrote {} finding(s) to {}",
+                    summary.written,
+                    out.display()
+                );
+                if summary.omitted > 0 {
+                    eprintln!(
+                        "san: left {} finding(s) in files outside {} out of the SARIF log \
+                         (they are still printed above)",
+                        summary.omitted,
+                        root.display()
+                    );
+                }
+            }
             Err(e) => {
                 eprintln!("error: {e}");
                 if code == 0 {
@@ -218,10 +261,8 @@ fn main() {
                 }
             }
         }
-        let _ = fs::remove_dir_all(dir);
     }
-
-    process::exit(code);
+    code
 }
 
 #[cfg(test)]
@@ -270,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn help_is_detected_and_forwarded() {
+    fn help_is_detected() {
         let a = parse_args(&s(&["--help"])).unwrap();
         assert!(a.help);
         assert_eq!(a.cargo, s(&["--help"]));

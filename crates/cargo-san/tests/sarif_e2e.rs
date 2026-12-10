@@ -24,6 +24,21 @@ pub fn from_stack_ptr() -> Box<i32> {
 pub fn via_macro(p: *mut u8) -> Box<u8> {
     reclaim!(p)
 }
+
+pub fn via_dep_macro(p: *mut u16) -> Box<u16> {
+    outside_dep::ext_reclaim!(p)
+}
+"#;
+
+/// A path dependency that lives outside the git repository and exports a
+/// macro whose expansion contains the flagged call.
+const DEP_LIB_RS: &str = r#"
+#[macro_export]
+macro_rules! ext_reclaim {
+    ($p:expr) => {
+        unsafe { Box::from_raw($p) }
+    };
+}
 "#;
 
 fn san_driver() -> Option<PathBuf> {
@@ -61,12 +76,22 @@ fn sarif_output_end_to_end() {
         return;
     }
 
-    let repo = temp_dir();
+    let base = temp_dir();
+    let repo = base.join("repo");
+    let dep = base.join("outside_dep");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname = \"outside_dep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("src/lib.rs"), DEP_LIB_RS).unwrap();
     let krate = repo.join("crates/demo");
     fs::create_dir_all(krate.join("src")).unwrap();
     fs::write(
         krate.join("Cargo.toml"),
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [dependencies]\noutside_dep = { path = \"../../../outside_dep\" }\n\n[workspace]\n",
     )
     .unwrap();
     fs::write(krate.join("src/lib.rs"), LIB_RS).unwrap();
@@ -102,8 +127,9 @@ fn sarif_output_end_to_end() {
         ));
     }
     lines.sort();
-    // `Box::from_raw` in the macro body (line 4) and in `from_stack_ptr`
-    // (line 10, column 14 = just after `    unsafe { `).
+    // `Box::from_raw` in the local macro body (line 4), in `from_stack_ptr`
+    // (line 10, column 14 = just after `    unsafe { `), and the dependency
+    // macro mapped back to its call site inside the repo (line 18).
     assert!(
         lines.contains(&(10, 14)),
         "box_from_raw locations: {lines:?}"
@@ -112,10 +138,18 @@ fn sarif_output_end_to_end() {
         lines.iter().any(|&(l, _)| l == 4),
         "macro finding missing: {lines:?}"
     );
+    assert!(
+        lines.contains(&(18, 5)),
+        "dependency macro not mapped to its call site: {lines:?}"
+    );
+    // No absolute local paths in the log.
+    let text = fs::read_to_string(repo.join("reports/san.sarif")).unwrap();
+    assert!(!text.contains(base.to_str().unwrap()), "local path leaked");
+    assert!(!text.contains("file://"), "absolute URI in log");
 
     // A second run must re-analyze instead of reusing cargo's cache.
     let again = run_sarif(&repo, &repo.join("reports/again.sarif"));
     assert_eq!(again["runs"][0]["results"], run["results"]);
 
-    fs::remove_dir_all(&repo).unwrap();
+    fs::remove_dir_all(&base).unwrap();
 }

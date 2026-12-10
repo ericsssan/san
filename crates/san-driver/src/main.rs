@@ -98,9 +98,13 @@ fn write_sarif_records(tcx: TyCtxt<'_>, findings: &[san::Finding], dir: &Path) {
     }
 }
 
-/// Map a span to a location in a real source file. Spans inside macros
-/// defined outside the local file system (e.g. std's, whose paths are
-/// remapped to `/rustc/<hash>/...`) are moved to their outermost call site.
+/// Map a span to a location in a real source file.
+///
+/// Walks from the span out through its macro call sites and picks the first
+/// one in a file under the repository root (`SAN_SARIF_ROOT`, set by
+/// `cargo san --sarif`), so findings inside macros defined in dependencies or
+/// std land on the call site in the analyzed code. Without a root, the first
+/// span in a real local file wins.
 fn locate(tcx: TyCtxt<'_>, span: Span, cwd: &Path) -> Option<(PathBuf, Span)> {
     let sm = tcx.sess.source_map();
     let file_of = |span: Span| -> Option<PathBuf> {
@@ -119,11 +123,29 @@ fn locate(tcx: TyCtxt<'_>, span: Span, cwd: &Path) -> Option<(PathBuf, Span)> {
     if span.is_dummy() {
         return None;
     }
-    if let Some(path) = file_of(span) {
-        return Some((path, span));
+    let root = env::var_os(san_sarif::ROOT_ENV)
+        .map(PathBuf::from)
+        .map(|r| std::fs::canonicalize(&r).unwrap_or(r));
+    let in_root = |path: &Path| match &root {
+        Some(root) => std::fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .starts_with(root),
+        None => true,
+    };
+    let mut fallback = None;
+    let mut cur = Some(span);
+    while let Some(s) = cur {
+        if let Some(path) = file_of(s) {
+            if in_root(&path) {
+                return Some((path, s));
+            }
+            fallback.get_or_insert((path, s));
+        }
+        cur = s.parent_callsite();
     }
-    let callsite = span.source_callsite();
-    file_of(callsite).map(|path| (path, callsite))
+    // Nothing inside the root: report where it is (cargo san leaves such
+    // findings out of the SARIF log rather than leak local paths).
+    fallback
 }
 
 fn detect_sysroot() -> Option<String> {

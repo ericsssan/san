@@ -101,19 +101,38 @@ The log has a single run with:
   level, and a link to the checker's source),
 - one result per finding, with `level` `error` / `warning` / `note`
   (san's Error / Warning / Info),
-- file paths relative to the git repository root (`uriBaseId: %SRCROOT%`;
-  files outside the repository keep an absolute `file://` URI) and a 1-based
-  `startLine`/`startColumn`/`endLine`/`endColumn` region (columns count
-  Unicode code points).
+- file paths relative to the git repository root (`uriBaseId: %SRCROOT%`) and
+  a 1-based `startLine`/`startColumn`/`endLine`/`endColumn` region (columns
+  count Unicode code points). A finding inside a macro from a dependency or std
+  points at the macro's call site in your code.
+
+The log contains no absolute paths. A finding that cannot be placed in a file
+inside the repository is left out of the log (it is still printed, and
+`cargo san` reports how many were left out).
 
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
 
-To show findings as code scanning alerts, upload the log with
-[`upload-sarif`](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github).
-`san-driver` must run on the exact nightly it was built with, so the workflow
-installs san with its pinned toolchain and keeps that toolchain selected via
-`RUSTUP_TOOLCHAIN`:
+### Running it in GitHub Actions
+
+> **`cargo san` executes the analyzed code's build scripts and proc macros**,
+> exactly like `cargo check` does. Treat a run as executing the repository's
+> code, and keep the job that runs it unprivileged.
+
+The sample below therefore uses two jobs:
+
+- `analyze` has only `contents: read`. It runs san and uploads `san.sarif` as a
+  workflow artifact.
+- `upload` runs no repository code and is the only job with
+  `security-events: write`. It sends the artifact to
+  [code scanning](https://docs.github.com/en/code-security/code-scanning/integrating-with-code-scanning/uploading-a-sarif-file-to-github).
+
+san is installed from a pinned commit (`SAN_REV`). Set it to a full commit SHA
+of [ericsssan/san](https://github.com/ericsssan/san/commits/main) that includes
+`--sarif`, and bump it deliberately after reviewing the changes. Don't track a
+branch. `san-driver` must run on the exact nightly it was built with, so the
+install step reads the nightly from san's `rust-toolchain.toml` at that commit
+and keeps it selected via `RUSTUP_TOOLCHAIN`.
 
 ```yaml
 name: san
@@ -122,20 +141,27 @@ on:
     branches: [main]
   pull_request:
 
-permissions:
-  contents: read
-  security-events: write   # required to upload code scanning results
+permissions: {}
 
 jobs:
-  san:
+  analyze:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      # Full commit SHA of ericsssan/san to install. Bump deliberately.
+      SAN_REV: <full-commit-sha>
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install san
         run: |
-          git clone --depth 1 https://github.com/ericsssan/san "$RUNNER_TEMP/san"
+          git init -q "$RUNNER_TEMP/san"
           cd "$RUNNER_TEMP/san"
+          git fetch -q --depth 1 https://github.com/ericsssan/san "$SAN_REV"
+          git checkout -q FETCH_HEAD
           toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
           rustup toolchain install "$toolchain" --profile minimal \
             --component rustc-dev,llvm-tools-preview,rust-src
@@ -146,6 +172,23 @@ jobs:
       - name: Run san
         run: cargo san --workspace --all-targets --sarif san.sarif
 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: san-sarif
+          path: san.sarif
+
+  upload:
+    needs: analyze
+    runs-on: ubuntu-latest
+    permissions:
+      security-events: write   # upload code scanning results
+      actions: read            # needed by upload-sarif on private repositories
+      contents: read           # needed by upload-sarif on private repositories
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: san-sarif
+
       - name: Upload SARIF
         uses: github/codeql-action/upload-sarif@v4
         with:
@@ -154,7 +197,9 @@ jobs:
 ```
 
 Findings are warnings, so `cargo san` exits non-zero only if the build itself
-fails. Code scanning on private repositories requires GitHub Code Security.
+fails. Pull requests from forks get a read-only token, so the `upload` job can
+only publish results for branches in the repository itself. Code scanning on
+private repositories requires GitHub Code Security.
 
 ## Layout
 

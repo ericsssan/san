@@ -29,7 +29,8 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn parse(records: &[Record], root: &Path) -> Value {
-    let text = render_sarif(records, root);
+    let (text, summary) = render_sarif(records, root);
+    assert_eq!(summary.written + summary.omitted, records.len());
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid JSON ({e}):\n{text}"))
 }
 
@@ -157,10 +158,12 @@ fn sarif_log_shape() {
         assert!(["error", "warning", "note"].contains(&level));
     }
 
-    let base = run["originalUriBaseIds"][SRCROOT]["uri"].as_str().unwrap();
+    // No absolute local paths anywhere in the log.
+    assert!(run.get("originalUriBaseIds").is_none());
     assert!(
-        base.starts_with("file:///") && base.ends_with('/'),
-        "{base}"
+        !render_sarif(&records, &root)
+            .0
+            .contains(root.to_str().unwrap())
     );
     assert_eq!(run["columnKind"], "unicodeCodePoints");
 
@@ -197,25 +200,31 @@ fn sarif_log_shape() {
 }
 
 #[test]
-fn paths_outside_root_stay_absolute() {
+fn paths_outside_root_are_omitted() {
     let root = temp_dir("root");
     let other = temp_dir("other");
-    let v = parse(
-        &[rec(
-            &other.join("lib.rs"),
-            1,
-            "ptr_read",
-            Level::Warning,
-            "m",
-        )],
-        &root,
+    let records = [
+        rec(&other.join("lib.rs"), 1, "ptr_read", Level::Warning, "m"),
+        rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
+    ];
+    let (text, summary) = render_sarif(&records, &root);
+    assert_eq!(
+        summary,
+        Summary {
+            written: 1,
+            omitted: 1
+        }
     );
-    let loc = &v["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"];
-    assert!(loc.get("uriBaseId").is_none());
-    let uri = loc["uri"].as_str().unwrap();
     assert!(
-        uri.starts_with("file:///") && uri.ends_with("/lib.rs"),
-        "{uri}"
+        !text.contains(other.to_str().unwrap()),
+        "outside path leaked"
+    );
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let results = v["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(
+        results[0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+        "src/lib.rs"
     );
     fs::remove_dir_all(&root).unwrap();
     fs::remove_dir_all(&other).unwrap();
