@@ -615,3 +615,21 @@ fn env_stamp_round_trip() {
     assert_eq!(EnvStamp::from_line("#san-env\ta\tb"), None);
     assert_eq!(EnvStamp::from_line("box_from_raw\twarning"), None);
 }
+
+#[test]
+fn records_are_grouped_by_stem() {
+    let dir = temp_dir("by-stem");
+    let a = rec(&dir.join("a.rs"), 1, "box_from_raw", Level::Error, "m");
+    let b = rec(&dir.join("b.rs"), 2, "ptr_read", Level::Warning, "m");
+    // Same package compiled twice (e.g. for host and target), plus a
+    // crate name with dashes in its stem.
+    write_records(&dir, "d0_serde", &[a.clone()]).unwrap();
+    write_records(&dir, "d0_serde", &[a.clone(), b.clone()]).unwrap();
+    write_records(&dir, "d1-odd-name", &[]).unwrap();
+    fs::write(dir.join("selection"), "not a record file\n").unwrap();
+    let groups = collect_records_by_stem(&dir).unwrap();
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups["d0_serde"], vec![a, b]);
+    assert!(groups["d1-odd-name"].is_empty());
+    fs::remove_dir_all(&dir).unwrap();
+}

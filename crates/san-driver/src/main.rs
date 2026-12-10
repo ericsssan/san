@@ -15,7 +15,21 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-struct SanCallbacks;
+/// What the driver does with the crate it is compiling.
+#[derive(Default)]
+struct SanCallbacks {
+    /// Set in dependency mode (`cargo san --deps`) for a selected package:
+    /// the record-file stem cargo san assigned to it and its manifest dir.
+    dep: Option<SelectedDep>,
+    /// Compile without analysis (dependency mode, crate not selected, and
+    /// the driver was run as rustc itself rather than as a wrapper).
+    skip: bool,
+}
+
+struct SelectedDep {
+    stem: String,
+    manifest_dir: PathBuf,
+}
 
 impl Callbacks for SanCallbacks {
     fn config(&mut self, config: &mut interface::Config) {
@@ -37,6 +51,9 @@ impl Callbacks for SanCallbacks {
         if env::var("SAN_DEBUG_PATHS").is_ok() {
             san::debug_print_all_paths(tcx);
         }
+        if self.skip {
+            return Compilation::Continue;
+        }
         let findings = san::run_checks(tcx);
         // Emit via span_warn for IDE / normal builds (workspace members).
         // Also emit directly to stderr so findings are visible when cargo
@@ -45,7 +62,10 @@ impl Callbacks for SanCallbacks {
             && env::var_os("RUSTC_WRAPPER").is_some();
         let dcx = tcx.dcx();
         let sm = tcx.sess.source_map();
-        for f in &findings {
+        // In dependency mode cargo san prints the findings itself, per
+        // dependency, from the records written below.
+        let quiet = self.dep.is_some();
+        for f in findings.iter().filter(|_| !quiet) {
             if cap_lints {
                 // span_warn is silenced for deps; print directly instead.
                 let loc = sm.span_to_diagnostic_string(f.span);
@@ -56,27 +76,51 @@ impl Callbacks for SanCallbacks {
             }
         }
         if let Some(dir) = env::var_os(san_sarif::FINDINGS_DIR_ENV) {
-            write_sarif_records(tcx, &findings, PathBuf::from(dir).as_path());
+            let dir = PathBuf::from(dir);
+            match &self.dep {
+                // A dependency: prefer locations inside its own package, and
+                // file the records under the stem cargo san assigned to it.
+                Some(dep) => {
+                    let scope = with_out_dir(san_sarif::SourceScope::new(&dep.manifest_dir));
+                    write_sarif_records(tcx, &findings, &dir, &dep.stem, Some(&scope));
+                }
+                None => {
+                    // Repository root minus cargo's target dir; this crate's
+                    // OUT_DIR (where its build script writes generated code)
+                    // is excluded too, in case the target dir is somewhere
+                    // unusual.
+                    let scope = san_sarif::SourceScope::from_env().map(with_out_dir);
+                    let stem = tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).to_string();
+                    write_sarif_records(tcx, &findings, &dir, &stem, scope.as_ref());
+                }
+            }
         }
         Compilation::Continue
     }
 }
 
-/// Resolve each finding to an absolute file + 1-based region and append them
-/// to a record file in `dir` for `cargo san --sarif` to merge.
-fn write_sarif_records(tcx: TyCtxt<'_>, findings: &[san::Finding], dir: &Path) {
-    let cwd = env::current_dir().unwrap_or_default();
-    // Repository root minus cargo's target dir; this crate's OUT_DIR (where
-    // its build script writes generated code) is excluded too, in case the
-    // target dir is somewhere unusual.
-    let scope = san_sarif::SourceScope::from_env().map(|scope| match env::var_os("OUT_DIR") {
+/// `scope` minus this crate's `OUT_DIR`, if it has one.
+fn with_out_dir(scope: san_sarif::SourceScope) -> san_sarif::SourceScope {
+    match env::var_os("OUT_DIR") {
         Some(out_dir) => scope.exclude(Path::new(&out_dir)),
         None => scope,
-    });
+    }
+}
+
+/// Resolve each finding to an absolute file + 1-based region and append them
+/// to a record file in `dir` (named after `stem`) for `cargo san` to merge.
+fn write_sarif_records(
+    tcx: TyCtxt<'_>,
+    findings: &[san::Finding],
+    dir: &Path,
+    stem: &str,
+    scope: Option<&san_sarif::SourceScope>,
+) {
+    let cwd = env::current_dir().unwrap_or_default();
     let records: Vec<_> = findings
         .iter()
         .filter_map(|f| {
-            let (path, span) = locate(tcx, f.span, &cwd, scope.as_ref())?;
+            let (path, span) = locate(tcx, f.span, &cwd, scope)?;
             let sm = tcx.sess.source_map();
             let lo = sm.lookup_char_pos(span.lo());
             let hi = sm.lookup_char_pos(span.hi());
@@ -96,8 +140,7 @@ fn write_sarif_records(tcx: TyCtxt<'_>, findings: &[san::Finding], dir: &Path) {
             })
         })
         .collect();
-    let stem = tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).to_string();
-    if let Err(e) = san_sarif::write_records(dir, &stem, &records) {
+    if let Err(e) = san_sarif::write_records(dir, stem, &records) {
         eprintln!(
             "san: failed to write SARIF findings to {}: {e}",
             dir.display()
@@ -161,6 +204,60 @@ fn locate(
     under_root.or(fallback)
 }
 
+/// Dependency mode (`cargo san --deps` sets [`san_sarif::deps::SELECT_ENV`]):
+/// decide whether to analyze the crate being compiled.
+///
+/// Returns `None` outside dependency mode. Otherwise `Some(Some(dep))` for a
+/// selected package and `Some(None)` for everything else (workspace members,
+/// unselected dependencies, build scripts), which is compiled by the real
+/// rustc without analysis. An unreadable selection file analyzes nothing;
+/// cargo san then reports the selected packages as missing.
+fn dependency_mode(args: &[String]) -> Option<Option<SelectedDep>> {
+    let file = env::var_os(san_sarif::deps::SELECT_ENV)?;
+    let crate_name = args
+        .iter()
+        .position(|a| a == "--crate-name")
+        .and_then(|i| args.get(i + 1))
+        .map(String::as_str)
+        .or_else(|| args.iter().find_map(|a| a.strip_prefix("--crate-name=")))
+        .unwrap_or_default();
+    if san_sarif::deps::is_build_script(crate_name) {
+        return Some(None);
+    }
+    let Some(manifest_dir) = env::var_os("CARGO_MANIFEST_DIR").map(PathBuf::from) else {
+        return Some(None);
+    };
+    let selected = match std::fs::read_to_string(&file) {
+        Ok(text) => san_sarif::deps::parse_selection(&text),
+        Err(e) => {
+            eprintln!(
+                "san: cannot read the dependency selection {}: {e}",
+                Path::new(&file).display()
+            );
+            return Some(None);
+        }
+    };
+    Some(
+        san_sarif::deps::lookup(&selected, &manifest_dir).map(|stem| SelectedDep {
+            stem: stem.to_string(),
+            manifest_dir,
+        }),
+    )
+}
+
+/// Run `args` (`rustc ...`) as is and return its exit code.
+fn passthrough(args: &[String]) -> ExitCode {
+    let status = std::process::Command::new(&args[0])
+        .args(&args[1..])
+        .status()
+        .unwrap_or_else(|e| panic!("failed to run rustc: {e}"));
+    match status.code() {
+        Some(0) => ExitCode::SUCCESS,
+        Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        None => ExitCode::FAILURE,
+    }
+}
+
 fn detect_sysroot() -> Option<String> {
     if let Ok(s) = env::var("SYSROOT") {
         return Some(s);
@@ -196,15 +293,16 @@ fn main() -> ExitCode {
         .iter()
         .any(|a| a.starts_with("--print=") || a == "--print");
     if is_version_probe || is_print_only {
-        let status = std::process::Command::new(&args[0])
-            .args(&args[1..])
-            .status()
-            .unwrap_or_else(|e| panic!("failed to run rustc: {e}"));
-        return if status.success() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+        return passthrough(&args);
+    }
+
+    let mut callbacks = SanCallbacks::default();
+    match dependency_mode(&args) {
+        // Not selected for analysis: plain rustc.
+        Some(None) if wrapper_mode => return passthrough(&args),
+        Some(None) => callbacks.skip = true,
+        Some(dep) => callbacks.dep = dep,
+        None => {}
     }
 
     let has_sysroot = args
@@ -216,7 +314,6 @@ fn main() -> ExitCode {
         }
     }
 
-    let mut callbacks = SanCallbacks;
     rustc_driver::catch_with_exit_code(|| {
         rustc_driver::compiler_entrypoint(&args, &mut callbacks);
     })

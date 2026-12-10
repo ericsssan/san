@@ -17,6 +17,7 @@
 //! (`uriBaseId: "%SRCROOT%"`) with a 1-based line/column `region`. The log
 //! never contains absolute local paths.
 
+pub mod deps;
 pub mod rules;
 
 use std::collections::BTreeSet;
@@ -309,12 +310,7 @@ pub fn list_record_files(dir: &Path) -> io::Result<Vec<RecordFile>> {
         let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        let Some(base) = name.strip_suffix(&format!(".{RECORD_FILE_EXT}")) else {
-            continue;
-        };
-        // `<stem>-<pid>-<n>`
-        let mut parts = base.rsplitn(3, '-');
-        let (Some(_n), Some(_pid), Some(stem)) = (parts.next(), parts.next(), parts.next()) else {
+        let Some(stem) = record_file_stem(name) else {
             continue;
         };
         let text = fs::read_to_string(entry.path())?;
@@ -325,6 +321,43 @@ pub fn list_record_files(dir: &Path) -> io::Result<Vec<RecordFile>> {
     }
     files.sort_by(|a, b| a.stem.cmp(&b.stem));
     Ok(files)
+}
+
+/// The stem of a record file name `<stem>-<pid>-<n>.san-findings`.
+fn record_file_stem(name: &str) -> Option<&str> {
+    let base = name.strip_suffix(RECORD_FILE_EXT)?.strip_suffix('.')?;
+    let mut parts = base.rsplitn(3, '-');
+    let (Some(_n), Some(_pid), Some(stem)) = (parts.next(), parts.next(), parts.next()) else {
+        return None;
+    };
+    Some(stem)
+}
+
+/// Read every record file in `dir`, grouped by stem. Malformed lines are
+/// skipped; each group is sorted and de-duplicated like
+/// [`collect_records`]. Used by dependency mode, where the stem identifies
+/// the package.
+pub fn collect_records_by_stem(
+    dir: &Path,
+) -> io::Result<std::collections::BTreeMap<String, Vec<Record>>> {
+    let mut groups: std::collections::BTreeMap<String, BTreeSet<Record>> = Default::default();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(stem) = name.to_str().and_then(record_file_stem) else {
+            continue;
+        };
+        let set = groups.entry(stem.to_string()).or_default();
+        for line in fs::read_to_string(entry.path())?.lines() {
+            if let Some(r) = Record::from_line(line) {
+                set.insert(r);
+            }
+        }
+    }
+    Ok(groups
+        .into_iter()
+        .map(|(stem, set)| (stem, set.into_iter().collect()))
+        .collect())
 }
 
 /// Read every record file in `dir`. Malformed lines are skipped. The result
@@ -378,7 +411,7 @@ fn json_str(s: &str) -> String {
 
 /// Percent-encode a path for use in a URI reference, keeping `/` separators
 /// and RFC 3986 unreserved characters as-is.
-fn encode_uri_path(path: &str) -> String {
+pub fn encode_uri_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for b in path.bytes() {
         let keep = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~' | b'/');
@@ -658,13 +691,18 @@ pub fn render_sarif(records: &[Record], scope: &SourceScope, info: &RunInfo) -> 
     (s, summary)
 }
 
+/// Link to the checker source of `rule` (SARIF `helpUri`).
+pub fn rule_help_uri(rule: &rules::Rule) -> String {
+    format!("{RULE_HELP_BASE}{}", rule.source)
+}
+
 fn push_rule(s: &mut String, id: &str) {
     let (short, full, level, help_uri) = match rules::find(id) {
         Some(r) => (
             r.short.to_string(),
             r.full.to_string(),
             r.default_level,
-            Some(format!("{RULE_HELP_BASE}{}", r.source)),
+            Some(rule_help_uri(r)),
         ),
         None => (
             format!("san rule `{id}`."),

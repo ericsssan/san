@@ -232,11 +232,139 @@ fails. Pull requests from forks get a read-only token, so the `upload` job can
 only publish results for branches in the repository itself. Code scanning on
 private repositories requires GitHub Code Security.
 
+## Auditing dependencies (`cargo san --deps`)
+
+`cargo san --deps` points san at the code you did not write: it finds which of
+the project's dependencies contain `unsafe` code and how much, runs san's
+checkers on them, and ranks them.
+
+> **Run it in a sandbox with no credentials.** An audit compiles every
+> dependency, which runs their build scripts and proc macros: arbitrary
+> third-party code, executing as your user. Use a throwaway container or VM
+> (or a CI job) that has no SSH keys, cloud or registry credentials, tokens,
+> or access to anything you would not hand to the dependencies' authors.
+
+```sh
+cargo san --deps                                # every dependency that gets compiled
+cargo san --deps --direct                       # only direct dependencies
+cargo san --dep smallvec --dep bytes@1.10.1     # only these crates
+cargo san --deps --all-targets --sarif deps.sarif
+```
+
+The output is a table ranked by san's findings (errors first, then total),
+then by unsafe usage, followed by every finding grouped by dependency:
+
+```
+san: analyzed 4 dependencies; unsafe counts by cargo-geiger's scanner (used code, tests excluded); build scripts are not analyzed
+
+#  crate       version  kind    unsafe  fn  expr  impl  trait  method  findings  error  warn  note  notes
+1  unsafe-dep  0.1.0    normal       6   0     6     0      0       0         2      0     2     0
+2  inner-dep   0.3.0    normal       4   0     4     0      0       0         1      0     1     0
+3  pm          0.1.0    build        1   0     1     0      0       0         1      0     1     0  proc-macro
+1 more with no unsafe code and no findings: safe-dep 1.0.0 (forbids unsafe)
+
+unsafe-dep 0.1.0 (path dependency):
+  warning  src/lib.rs:7:14  [san::box_from_raw] `Box::from_raw` — pointer must come from ...
+```
+
+- **unsafe**, **fn** … **method**: unsafe usage counted by
+  [cargo-geiger](https://github.com/rust-secure-code/cargo-geiger)'s scanner
+  (the `geiger` crate): unsafe functions, expressions inside unsafe blocks,
+  unsafe impls, unsafe traits and unsafe methods. Like `cargo geiger`'s
+  "used" counts, only the files the compiler actually read for this build
+  are scanned (from rustc's dep-info), and `#[cfg(test)]` code is skipped.
+  Files outside the package (build-script output in `OUT_DIR`) are not
+  counted. *forbids unsafe* means the crate root has
+  `#![forbid(unsafe_code)]`.
+- **kind**: `normal` (linked into your program), `build` (runs only at build
+  time: build-dependencies, proc macros and their dependencies) or `dev`
+  (dev-dependencies, compiled with `--all-targets`/`--tests`).
+- Other arguments go to `cargo check` as usual (`--features`,
+  `--all-targets`, `--target`, `-p`, ...). Only dependencies that this
+  build compiles are analyzed and listed; for example dev-dependencies
+  need `--all-targets`.
+- `--direct` limits the audit to direct dependencies of the workspace
+  members; `--dep NAME` or `--dep NAME@VERSION` (repeatable) to named
+  crates. Both can be combined.
+
+### What gets analyzed
+
+- **Library targets** of the selected dependencies, including proc-macro
+  crates (listed with kind `build` and a `proc-macro` note), are analyzed.
+- **Build scripts** (`build.rs`) of dependencies are compiled and run, as in
+  any build, but never analyzed: they are not part of your program.
+  Findings in code a build script generates and the crate `include!`s are
+  reported, with that file's path, but cannot be located inside the package.
+- **Your workspace crates** are compiled normally and not analyzed; run
+  plain `cargo san` for them.
+- **The standard library** is never re-analyzed: cargo does not compile it
+  (it ships prebuilt), and with `-Zbuild-std` its crates are not selected.
+
+How: `cargo san` normally sets `RUSTC_WORKSPACE_WRAPPER`, which cargo
+applies to workspace members only, so dependencies never reach san. In
+dependency mode it sets `RUSTC_WRAPPER` instead, so every crate cargo
+compiles goes through `san-driver`, and passes the driver a list of the
+selected packages (by manifest directory). The driver analyzes those and
+hands every other crate straight to the real `rustc`. The audit builds in
+its own target directory (`target/san-deps`, unless you pass
+`--target-dir`), so it does not invalidate your normal build cache, and
+re-analyzes the selected dependencies on every run instead of reusing
+cached results.
+
+### Environment and network
+
+- `cargo metadata` runs first with your normal environment. It resolves the
+  dependency graph and downloads the packages (so private registries and git
+  credentials work) but does not run any of their code.
+- The build then runs `--offline`, with an environment reduced to an
+  allowlist: `PATH`, `HOME`, locale and temp-dir variables, toolchain
+  selection (`RUSTUP_*`, `CARGO_HOME`, the library path the nightly needs),
+  and build settings such as `RUSTFLAGS`, `CARGO_BUILD_*`,
+  `CARGO_PROFILE_*`, `CC`/`CFLAGS`. Everything else, such as `GITHUB_TOKEN`,
+  `AWS_*`, `SSH_AUTH_SOCK`, `CARGO_REGISTRY_TOKEN`, `CARGO_REGISTRIES_*` and
+  proxy settings, is withheld. Pass `--keep-env VAR` for a variable a
+  dependency's build genuinely needs.
+- This keeps secrets in your *environment* away from the build. It does not
+  stop build scripts reading files your user can read (`~/.ssh`,
+  `~/.cargo/credentials.toml`, ...), opening network connections, or
+  tampering with the results; hence the sandbox.
+
+### Dependency SARIF
+
+With `--deps`, `--sarif <FILE>` writes a **separate** SARIF 2.1.0 log for the
+dependency findings. Dependency sources are not in your repository, so the
+log is not meant for GitHub code scanning (whose alerts must point at
+repository files) but for archiving, diffing between audits, or other SARIF
+tools:
+
+- the run has `automationDetails.id` `san-deps/`, and `rules` lists the rules
+  that have results;
+- each result's location is relative to its package root, through a
+  per-package `uriBaseId` (`<name>-<version>`). In `originalUriBaseIds`,
+  crates.io packages resolve to their source on docs.rs
+  (`https://docs.rs/crate/<name>/<version>/source/`); other sources carry
+  only a description (`path dependency`, `git <url> <commit>`, `registry
+  <url>`, with credentials removed from URLs). The log contains no local
+  paths. A finding outside its package (in build-script output) has no
+  location;
+- each result has `properties.dependency` (`name@version`) and
+  `properties.dependencyKind`;
+- `runs[0].properties.dependencies` holds the ranked table: for each
+  dependency its rank, name, version, source, kind, geiger counts and
+  finding counts.
+
+`cargo san --deps` exits non-zero if the build fails or if a selected
+dependency was compiled but left no findings record (for example because
+the build environment overrode san's settings); the log is then marked
+`executionSuccessful: false`. A malicious build script or proc macro can
+still forge or hide results: treat the audit as a guide to where to look,
+not as proof that a dependency is sound.
+
 ## Layout
 
 ```
 crates/
-  cargo-san/     `cargo san` subcommand entry point
+  cargo-san/     `cargo san` subcommand entry point (+ `--deps` audit mode)
   san-sarif/     SARIF 2.1.0 writer + rule catalog (no rustc dependencies)
   san-driver/    rustc driver — runs the compiler, invokes the analysis
   san/           analysis engine + the 132 checkers

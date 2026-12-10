@@ -5,13 +5,28 @@ use std::io::{BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 
+mod deps;
+
 const USAGE: &str = "\
 Usage: cargo san [--sarif <FILE>] [CARGO CHECK OPTIONS]
+       cargo san --deps [--direct] [--dep <SPEC>]... [--keep-env <VAR>]...
+                 [--sarif <FILE>] [CARGO CHECK OPTIONS]
 
 Options:
-    --sarif <FILE>   Also write findings as a SARIF 2.1.0 log to FILE
-                     (for GitHub code scanning). Paths in the log are
-                     relative to the git repository root.
+    --sarif <FILE>     Also write findings as a SARIF 2.1.0 log to FILE
+                       (for GitHub code scanning). Paths in the log are
+                       relative to the git repository root. With --deps,
+                       a separate log of dependency findings (see README).
+
+Dependency audit (builds third-party code: run it in a sandbox):
+    --deps             Analyze the project's dependencies instead of its
+                       workspace crates, and rank them by san findings and
+                       unsafe usage (counted with cargo-geiger's scanner)
+    --direct           Only direct dependencies of the workspace members
+    --dep <SPEC>       Only this dependency, NAME or NAME@VERSION
+                       (repeatable; implies --deps)
+    --keep-env <VAR>   Pass VAR through to the build (repeatable). The build
+                       otherwise sees only a fixed allowlist of variables.
 
 All other options are forwarded to `cargo check`; see `cargo check --help`.";
 
@@ -38,12 +53,36 @@ fn find_san_driver() -> Option<PathBuf> {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
     sarif: Option<PathBuf>,
+    /// Dependency mode (`--deps`, `--dep`).
+    deps: Option<deps::DepsArgs>,
     help: bool,
     cargo: Vec<String>,
 }
 
+/// Value of san option `flag` at `arg` (`--flag value` or `--flag=value`),
+/// taking the value from `it` in the first form. A value starting with `-`
+/// is rejected, so the next flag is never swallowed as a value.
+fn option_value<'a>(
+    flag: &str,
+    arg: &'a str,
+    it: &mut impl Iterator<Item = &'a String>,
+) -> Option<Result<&'a str, String>> {
+    let value = if arg == flag {
+        it.next().map(String::as_str).unwrap_or("")
+    } else {
+        arg.strip_prefix(flag)?.strip_prefix('=')?
+    };
+    Some(if value.is_empty() || value.starts_with('-') {
+        Err(format!("`{flag}` requires a value"))
+    } else {
+        Ok(value)
+    })
+}
+
 fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut out = Args::default();
+    let mut deps = deps::DepsArgs::default();
+    let (mut deps_mode, mut deps_options) = (false, false);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         if arg == "--" {
@@ -51,6 +90,25 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             out.cargo.push(arg.clone());
             out.cargo.extend(it.by_ref().cloned());
             break;
+        }
+        if arg == "--deps" {
+            deps_mode = true;
+            continue;
+        }
+        if arg == "--direct" {
+            deps.direct = true;
+            deps_options = true;
+            continue;
+        }
+        if let Some(spec) = option_value("--dep", arg, &mut it) {
+            deps.only.push(spec?.to_string());
+            deps_mode = true;
+            continue;
+        }
+        if let Some(var) = option_value("--keep-env", arg, &mut it) {
+            deps.keep_env.push(var?.to_string());
+            deps_options = true;
+            continue;
         }
         let sarif = if arg == "--sarif" {
             Some(it.next().map(String::as_str).unwrap_or(""))
@@ -71,6 +129,10 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             out.cargo.push(arg.clone());
         }
     }
+    if deps_options && !deps_mode {
+        return Err("`--direct` and `--keep-env` require `--deps`".into());
+    }
+    out.deps = deps_mode.then_some(deps);
     Ok(out)
 }
 
@@ -360,6 +422,9 @@ fn run(args: &Args) -> i32 {
         eprintln!("error: san-driver not found next to cargo-san or on PATH");
         process::exit(1);
     });
+    if let Some(deps) = &args.deps {
+        return deps::run(&args.cargo, args.sarif.as_deref(), deps, &driver);
+    }
 
     // For SARIF, san-driver drops per-crate findings into a fresh directory.
     // The directory name is tracked in each crate's dep-info, so a new one
@@ -598,6 +663,7 @@ mod tests {
             a,
             Args {
                 sarif: None,
+                deps: None,
                 help: false,
                 cargo: s(&["--all-targets", "-p", "foo"])
             }
