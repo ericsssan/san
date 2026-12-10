@@ -17,6 +17,13 @@ FIXTURES_DIR="$REPO/fixtures"
 # fixture's findings, a new one, a lost one, or a moved one, fails the run
 # until the snapshot is updated, so a refactor cannot change findings silently.
 SNAPSHOT="$FIXTURES_DIR/findings.snap"
+# Fixtures whose findings depend on the target (code under
+# #[cfg(target_arch = ..)]). Their snapshot lines are keyed
+# `<fixture>@<host triple>`, recorded per platform; a platform with no lines
+# for such a fixture is not compared. A platform whose run found nothing
+# records `<fixture>@<triple> (none)`.
+TARGET_DEPENDENT=" arch_intrinsic naked_fn target_feature_call "
+HOST="$(cd "$REPO" && rustc -vV | sed -n 's/^host: //p')"
 UPDATE_SNAPSHOT=false
 if [[ ${1-} == --update-snapshot ]]; then
     UPDATE_SNAPSHOT=true
@@ -497,13 +504,25 @@ show() { grep -E "$1" <<<"$2" | head -3 | sed 's/^/    /' || true; }
 # Compare a fixture's findings ($2, sorted, one per line) with its snapshot
 # lines. Prints nothing when they match, else " +added -removed" entries.
 # In --update-snapshot mode it records the findings instead.
+snapshot_key() {
+    if [[ $TARGET_DEPENDENT == *" $1 "* ]]; then echo "$1@$HOST"; else echo "$1"; fi
+}
+
 snapshot_diff() {
-    local name="$1" actual="$2" expected
+    local name="$1" actual="$2" expected key
+    key=$(snapshot_key "$name")
     if $UPDATE_SNAPSHOT; then
-        [[ -n $actual ]] && sed "s/^/$name /" <<<"$actual" >>"$SNAPSHOT_NEW"
+        if [[ -n $actual ]]; then
+            sed "s/^/$key /" <<<"$actual" >>"$SNAPSHOT_NEW"
+        elif [[ $key != "$name" ]]; then
+            echo "$key (none)" >>"$SNAPSHOT_NEW"
+        fi
         return 0
     fi
-    expected=$(awk -v n="$name" '$1 == n { print $2 }' "$SNAPSHOT" 2>/dev/null || true)
+    if [[ $key != "$name" ]] && ! awk -v n="$key" '$1 == n { f = 1 } END { exit !f }' "$SNAPSHOT" 2>/dev/null; then
+        return 0 # not recorded for this platform
+    fi
+    expected=$(awk -v n="$key" '$1 == n && $2 != "(none)" { print $2 }' "$SNAPSHOT" 2>/dev/null || true)
     [[ $actual == "$expected" ]] && return 0
     local f
     while IFS= read -r f; do [[ -n $f ]] && printf ' +%s' "$f"; done \
@@ -691,9 +710,11 @@ if $UPDATE_SNAPSHOT; then
     # the lines of those that ran.
     {
         if [[ -f $SNAPSHOT ]]; then
-            awk -v ran=" ${ran[*]} " 'index(ran, " " $1 " ") == 0 { print }' "$SNAPSHOT" |
+            keys=" ${ran[*]} "
+            for name in "${ran[@]}"; do keys+="$(snapshot_key "$name") "; done
+            awk -v ran="$keys" 'index(ran, " " $1 " ") == 0 { print }' "$SNAPSHOT" |
                 while IFS=' ' read -r fx f; do
-                    if [[ -d $FIXTURES_DIR/$fx ]]; then echo "$fx $f"; fi
+                    if [[ -d $FIXTURES_DIR/${fx%@*} ]]; then echo "$fx $f"; fi
                 done
         fi
         cat "$SNAPSHOT_NEW"
@@ -710,7 +731,7 @@ else
         echo "  FAIL  $fx  (in fixtures/findings.snap but no such fixture; run ./test.sh --update-snapshot)"
         inc fail
     done < <(awk '{ print $1 }' "$SNAPSHOT" | sort -u | while read -r fx; do
-        [[ -d $FIXTURES_DIR/$fx ]] || echo "$fx"
+        [[ -d $FIXTURES_DIR/${fx%@*} ]] || echo "$fx"
     done)
 fi
 

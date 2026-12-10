@@ -486,6 +486,8 @@ fixtures/        317 crates exercising the checkers (the test corpus)
   finding fails the run, so a refactor can't change findings silently. After
   an intended change, `./test.sh --update-snapshot [fixture ...]` rewrites the
   lines of the fixtures that ran; review the diff before committing it.
+  Fixtures with target-specific code (`TARGET_DEPENDENT` in `test.sh`) are
+  keyed by host triple, and are compared only on platforms that recorded them.
 
 ## Caveats
 
