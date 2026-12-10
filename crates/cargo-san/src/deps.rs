@@ -1148,7 +1148,8 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
             findings: records.remove(&stems[i]).unwrap_or_default(),
         });
     }
-    if not_compiled > 0 {
+    // After a failed build, "not compiled" says nothing about the graph.
+    if not_compiled > 0 && status.success() {
         notes.push((
             Level::Note,
             format!(
