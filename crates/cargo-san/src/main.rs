@@ -1,6 +1,19 @@
+use std::collections::{HashMap, HashSet};
 use std::env;
-use std::path::PathBuf;
-use std::process::{self, Command};
+use std::fs;
+use std::io::{BufRead, BufReader, Write as _};
+use std::path::{Path, PathBuf};
+use std::process::{self, Command, Stdio};
+
+const USAGE: &str = "\
+Usage: cargo san [--sarif <FILE>] [CARGO CHECK OPTIONS]
+
+Options:
+    --sarif <FILE>   Also write findings as a SARIF 2.1.0 log to FILE
+                     (for GitHub code scanning). Paths in the log are
+                     relative to the git repository root.
+
+All other options are forwarded to `cargo check`; see `cargo check --help`.";
 
 fn find_san_driver() -> Option<PathBuf> {
     // When installed, san-driver lives next to cargo-san.
@@ -20,6 +33,307 @@ fn find_san_driver() -> Option<PathBuf> {
     })
 }
 
+/// Arguments after `cargo san`, split into san's own options and the rest,
+/// which are forwarded to `cargo check`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Args {
+    sarif: Option<PathBuf>,
+    help: bool,
+    cargo: Vec<String>,
+}
+
+fn parse_args(args: &[String]) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        if arg == "--" {
+            // Everything after `--` belongs to cargo untouched.
+            out.cargo.push(arg.clone());
+            out.cargo.extend(it.by_ref().cloned());
+            break;
+        }
+        let sarif = if arg == "--sarif" {
+            Some(it.next().map(String::as_str).unwrap_or(""))
+        } else {
+            arg.strip_prefix("--sarif=")
+        };
+        if let Some(path) = sarif {
+            // Don't swallow the next flag (`--sarif --all-targets`) as a file
+            // name; `./-file` still works for the odd name starting with `-`.
+            if path.is_empty() || path.starts_with('-') {
+                return Err("`--sarif` requires a file path".into());
+            }
+            out.sarif = Some(PathBuf::from(path));
+        } else {
+            if arg == "-h" || arg == "--help" {
+                out.help = true;
+            }
+            out.cargo.push(arg.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// Value of `flag` (e.g. `--manifest-path`) among the forwarded cargo
+/// arguments, if any.
+fn cargo_flag<'a>(cargo_args: &'a [String], flag: &str) -> Option<&'a str> {
+    let mut it = cargo_args.iter();
+    while let Some(a) = it.next() {
+        if a == "--" {
+            break;
+        }
+        if a == flag {
+            return it.next().map(String::as_str);
+        }
+        if let Some(p) = a.strip_prefix(flag).and_then(|r| r.strip_prefix('=')) {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn manifest_path(cargo_args: &[String]) -> Option<&str> {
+    cargo_flag(cargo_args, "--manifest-path")
+}
+
+/// What san needs from `cargo metadata`.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Metadata {
+    /// Top-level `target_directory`.
+    target_dir: Option<PathBuf>,
+    /// Package ids of the workspace members (the crates san-driver analyzes).
+    members: HashSet<String>,
+}
+
+/// Parse `cargo metadata` JSON with a real JSON parser, reading top-level
+/// keys only: package metadata (`[package.metadata]`) appears earlier in the
+/// output and may itself contain keys of the same names.
+fn parse_metadata(json: &str) -> Option<Metadata> {
+    let value: serde_json::Value = serde_json::from_str(json).ok()?;
+    Some(Metadata {
+        target_dir: value
+            .get("target_directory")
+            .and_then(|v| v.as_str())
+            .map(PathBuf::from),
+        members: value
+            .get("workspace_members")?
+            .as_array()?
+            .iter()
+            .filter_map(|m| m.as_str().map(str::to_string))
+            .collect(),
+    })
+}
+
+fn cargo_metadata(cargo_args: &[String]) -> Option<Metadata> {
+    let mut metadata = Command::new("cargo");
+    metadata.args(["metadata", "--format-version", "1", "--no-deps"]);
+    if let Some(mp) = manifest_path(cargo_args) {
+        metadata.args(["--manifest-path", mp]);
+    }
+    parse_metadata(&command_stdout(&mut metadata)?)
+}
+
+/// Compiled units per record-file stem: one entry for every
+/// `compiler-artifact` message of a workspace member (lib, bin, test
+/// variants, build script), keyed like the driver's record files.
+#[derive(Debug, Default)]
+struct Units {
+    expected: HashMap<String, usize>,
+    /// Units cargo reused from cache, so the driver never ran on them.
+    fresh: Vec<String>,
+}
+
+impl Units {
+    /// Record one line of cargo's JSON stdout. Returns `false` if the line
+    /// is not a cargo JSON message (it should then be passed through).
+    fn observe(&mut self, line: &str, members: &HashSet<String>) -> bool {
+        let Ok(msg) = serde_json::from_str::<serde_json::Value>(line) else {
+            return false;
+        };
+        if msg["reason"] != "compiler-artifact" {
+            return true;
+        }
+        let in_workspace = msg["package_id"]
+            .as_str()
+            .is_some_and(|id| members.contains(id));
+        let Some(name) = msg["target"]["name"].as_str() else {
+            return true;
+        };
+        if in_workspace {
+            let stem = san_sarif::record_stem(&name.replace('-', "_"));
+            if msg["fresh"] == true {
+                self.fresh.push(stem.clone());
+            }
+            *self.expected.entry(stem).or_insert(0) += 1;
+        }
+        true
+    }
+
+    /// Crates with fewer record files than compiled units, as
+    /// `(stem, expected, found)`.
+    fn missing(&self, found: &HashMap<String, usize>) -> Vec<(String, usize, usize)> {
+        let mut missing: Vec<_> = self
+            .expected
+            .iter()
+            .filter_map(|(stem, &want)| {
+                let got = found.get(stem).copied().unwrap_or(0);
+                (got < want).then(|| (stem.clone(), want, got))
+            })
+            .collect();
+        missing.sort();
+        missing
+    }
+}
+
+/// Git-tracked files under `root` (relative, forward slashes), if `root` is
+/// inside a git work tree.
+fn git_tracked_files(root: &Path) -> Option<Vec<String>> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--full-name", "--recurse-submodules"])
+        .stderr(process::Stdio::null())
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(parse_ls_files(&out.stdout))
+}
+
+/// Split `git ls-files -z` output. Each name is converted on its own (lossy,
+/// like the paths it is compared against), so one non-UTF-8 file name
+/// cannot discard the whole list.
+fn parse_ls_files(stdout: &[u8]) -> Vec<String> {
+    stdout
+        .split(|&b| b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect()
+}
+
+/// Cargo's target directory for this invocation: `--target-dir` if given,
+/// otherwise what `cargo metadata` reports (which honours
+/// `CARGO_TARGET_DIR` and `build.target-dir`). Build scripts write generated
+/// code there, so it is excluded from the repository in SARIF output.
+fn target_dir(cargo_args: &[String]) -> Option<PathBuf> {
+    if let Some(dir) = cargo_flag(cargo_args, "--target-dir") {
+        let dir = PathBuf::from(dir);
+        return Some(if dir.is_absolute() {
+            dir
+        } else {
+            env::current_dir().ok()?.join(dir)
+        });
+    }
+    cargo_metadata(cargo_args)?.target_dir
+}
+
+fn command_stdout(cmd: &mut Command) -> Option<String> {
+    let out = cmd.stderr(process::Stdio::null()).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let s = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+/// Directory SARIF artifact paths are made relative to: the git repository
+/// containing the analyzed workspace (what GitHub code scanning expects),
+/// falling back to the cargo workspace root, then the current directory.
+fn source_root(cargo_args: &[String]) -> PathBuf {
+    let mut locate = Command::new("cargo");
+    locate.args(["locate-project", "--workspace", "--message-format", "plain"]);
+    if let Some(mp) = manifest_path(cargo_args) {
+        locate.args(["--manifest-path", mp]);
+    }
+    let workspace = command_stdout(&mut locate)
+        .and_then(|manifest| PathBuf::from(manifest).parent().map(Path::to_path_buf))
+        .or_else(|| env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    command_stdout(
+        Command::new("git")
+            .arg("-C")
+            .arg(&workspace)
+            .args(["rev-parse", "--show-toplevel"]),
+    )
+    .map(PathBuf::from)
+    .unwrap_or(workspace)
+}
+
+/// Create a new, private directory for san-driver's per-crate findings.
+///
+/// The directory is created here (never by the driver) with `create_dir`,
+/// which fails if the path already exists, and is owner-only on Unix, so on
+/// a shared temp dir another user cannot pre-create it or plant findings.
+fn create_findings_dir() -> std::io::Result<PathBuf> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    let base = env::temp_dir();
+    let mut last_err = None;
+    for attempt in 0..100u32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let dir = base.join(format!("san-sarif-{}-{nanos}-{attempt}", process::id()));
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last_err = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_err.unwrap_or_else(|| std::io::Error::other("no free directory name")))
+}
+
+/// Removes the findings directory when dropped, so it does not linger in the
+/// temp dir after an error or panic. (A process killed outright still leaves
+/// it behind; it only ever holds finding records.)
+struct FindingsDir(PathBuf);
+
+impl Drop for FindingsDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Stems of record files written under a different environment than
+/// `expected` (or without a readable stamp), deduplicated.
+fn tampered_record_files(
+    files: &[san_sarif::RecordFile],
+    expected: &san_sarif::EnvStamp,
+) -> Vec<String> {
+    let mut stems: Vec<String> = files
+        .iter()
+        .filter(|f| f.env.as_ref() != Some(expected))
+        .map(|f| format!("`{}`", f.stem))
+        .collect();
+    stems.dedup();
+    stems
+}
+
+fn write_sarif(
+    findings_dir: &Path,
+    out: &Path,
+    scope: &san_sarif::SourceScope,
+    info: &san_sarif::RunInfo,
+) -> Result<san_sarif::Summary, String> {
+    let records = san_sarif::collect_records(findings_dir).map_err(|e| {
+        format!(
+            "failed to read findings from {}: {e}",
+            findings_dir.display()
+        )
+    })?;
+    if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+    }
+    let mut file =
+        fs::File::create(out).map_err(|e| format!("failed to create {}: {e}", out.display()))?;
+    san_sarif::write_sarif(&mut file, &records, scope, info)
+        .map_err(|e| format!("failed to write {}: {e}", out.display()))
+}
+
 fn main() {
     let mut args: Vec<String> = env::args().collect();
 
@@ -28,22 +342,413 @@ fn main() {
     if args.get(1).is_some_and(|a| a == "san") {
         args.remove(1);
     }
-    let extra_args = &args[1..]; // everything the user typed after `cargo san`
+    let args = parse_args(&args[1..]).unwrap_or_else(|e| {
+        eprintln!("error: {e}\n\n{USAGE}");
+        process::exit(2);
+    });
+    if args.help {
+        println!("{USAGE}");
+        return;
+    }
+    // Run in a helper so the findings-dir guard is dropped before exiting.
+    let code = run(&args);
+    process::exit(code);
+}
 
+fn run(args: &Args) -> i32 {
     let driver = find_san_driver().unwrap_or_else(|| {
         eprintln!("error: san-driver not found next to cargo-san or on PATH");
         process::exit(1);
     });
 
-    let status = Command::new("cargo")
-        .arg("check")
-        .args(extra_args)
-        .env("RUSTC_WORKSPACE_WRAPPER", &driver)
-        .status()
-        .unwrap_or_else(|e| {
-            eprintln!("error: failed to run cargo: {e}");
-            process::exit(1);
-        });
+    // For SARIF, san-driver drops per-crate findings into a fresh directory.
+    // The directory name is tracked in each crate's dep-info, so a new one
+    // also forces cargo to re-analyze every workspace crate. The repository
+    // root (minus cargo's target dir) lets the driver prefer macro call
+    // sites inside the repository.
+    let mut sarif_env: Vec<(&str, std::ffi::OsString)> = Vec::new();
+    let sarif = match &args.sarif {
+        Some(out) => {
+            let dir = match create_findings_dir() {
+                Ok(dir) => FindingsDir(dir),
+                Err(e) => {
+                    eprintln!("error: failed to create a temporary findings directory: {e}");
+                    return 1;
+                }
+            };
+            let root = source_root(&args.cargo);
+            // Cargo's target dir is excluded only together with the list of
+            // git-tracked files, which are never excluded. Without that list
+            // (not a git checkout, git failed) nothing is excluded: fail
+            // closed rather than let a repo-chosen target dir hide sources.
+            let tracked = git_tracked_files(&root);
+            let target = match tracked {
+                Some(_) => target_dir(&args.cargo),
+                None => {
+                    eprintln!(
+                        "san: {} is not a git checkout; keeping findings in cargo's target \
+                         directory in the SARIF log",
+                        root.display()
+                    );
+                    None
+                }
+            };
+            sarif_env.push((san_sarif::FINDINGS_DIR_ENV, dir.0.clone().into_os_string()));
+            sarif_env.push((san_sarif::ROOT_ENV, root.clone().into_os_string()));
+            if let Some(list) = target.as_ref().and_then(|t| env::join_paths([t]).ok()) {
+                sarif_env.push((san_sarif::EXCLUDE_ENV, list));
+            }
+            Some((out, dir, root, target.zip(tracked)))
+        }
+        None => None,
+    };
 
-    process::exit(status.code().unwrap_or(1));
+    // Completeness check: with JSON messages, learn which workspace crates
+    // cargo compiled, so a crate that left no findings record (the driver
+    // wrote elsewhere, e.g. the repo's `.cargo/config.toml` `[env]` redirected
+    // SAN_SARIF_DIR, or it was lost) fails the run instead of silently
+    // producing a log without its findings. Rendered diagnostics still go to
+    // stderr. Skipped if the user chose their own --message-format.
+    let user_message_format = args
+        .cargo
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a.starts_with("--message-format"));
+    let check_units = sarif.is_some() && !user_message_format;
+    let members = if check_units {
+        cargo_metadata(&args.cargo).map(|m| m.members)
+    } else {
+        None
+    };
+    let mut cargo_args = args.cargo.clone();
+    if check_units {
+        // `--message-format` must come before a `--` separator.
+        let pos = cargo_args
+            .iter()
+            .position(|a| a == "--")
+            .unwrap_or(cargo_args.len());
+        cargo_args.insert(pos, "--message-format=json-render-diagnostics".into());
+    }
+
+    let mut cmd = Command::new("cargo");
+    cmd.arg("check")
+        .args(&cargo_args)
+        .env("RUSTC_WORKSPACE_WRAPPER", &driver);
+    for var in [
+        san_sarif::FINDINGS_DIR_ENV,
+        san_sarif::ROOT_ENV,
+        san_sarif::EXCLUDE_ENV,
+    ] {
+        cmd.env_remove(var);
+    }
+    cmd.envs(sarif_env.iter().cloned());
+
+    let mut units = Units::default();
+    let status = if check_units {
+        cmd.stdout(Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                eprintln!("error: failed to run cargo: {e}");
+                return 1;
+            }
+        };
+        let empty = HashSet::new();
+        let stdout = child.stdout.take().expect("piped stdout");
+        let mut out = std::io::stdout().lock();
+        for line in BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            if !units.observe(&line, members.as_ref().unwrap_or(&empty)) {
+                let _ = writeln!(out, "{line}");
+            }
+        }
+        child.wait()
+    } else {
+        cmd.status()
+    };
+    let status = match status {
+        Ok(status) => status,
+        Err(e) => {
+            eprintln!("error: failed to run cargo: {e}");
+            return 1;
+        }
+    };
+    let mut code = status.code().unwrap_or(1);
+
+    if let Some((out, dir, root, target)) = &sarif {
+        // Built after cargo ran, so the target dir exists and canonicalizes.
+        let mut scope = san_sarif::SourceScope::new(root);
+        if let Some((target, tracked)) = target {
+            scope = scope.exclude(target).keep_tracked(tracked.iter().cloned());
+        }
+        let mut info = san_sarif::RunInfo::default();
+        if check_units {
+            let expected_env = {
+                let get = |k: &str| {
+                    sarif_env
+                        .iter()
+                        .find(|(name, _)| *name == k)
+                        .map(|(_, v)| v.as_os_str())
+                };
+                san_sarif::EnvStamp::new(
+                    get(san_sarif::FINDINGS_DIR_ENV),
+                    get(san_sarif::ROOT_ENV),
+                    get(san_sarif::EXCLUDE_ENV),
+                )
+            };
+            let problem = match (&members, san_sarif::list_record_files(&dir.0)) {
+                (None, _) => Some(
+                    "could not read the workspace members from `cargo metadata`, so \
+                     the analysis could not be checked for completeness"
+                        .to_string(),
+                ),
+                (_, Err(e)) => Some(format!("could not read the findings directory: {e}")),
+                (Some(_), Ok(files)) => {
+                    let tampered = tampered_record_files(&files, &expected_env);
+                    let mut found = HashMap::new();
+                    for f in &files {
+                        *found.entry(f.stem.clone()).or_insert(0) += 1;
+                    }
+                    let missing = units.missing(&found);
+                    if !tampered.is_empty() {
+                        Some(format!(
+                            "san-driver saw different SAN_SARIF_* settings than cargo san set \
+                             for {}: the analyzed repository's .cargo/config.toml ([env] with \
+                             force = true) or build environment overrides them, so this log \
+                             cannot be trusted",
+                            tampered.join(", ")
+                        ))
+                    } else {
+                        (!missing.is_empty()).then(|| {
+                        let list: Vec<_> = missing
+                            .iter()
+                            .map(|(stem, want, got)| format!("`{stem}` ({got} of {want})"))
+                            .collect();
+                        format!(
+                            "{} workspace crate(s) were compiled but left no san findings record: \
+                             {}. Their findings are missing from this log. Check the analyzed \
+                             repository's .cargo/config.toml ([env] SAN_SARIF_DIR) and build \
+                             scripts.{}",
+                            missing.len(),
+                            list.join(", "),
+                            if units.fresh.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" Reused from cache: {}.", units.fresh.join(", "))
+                            }
+                        )
+                    })
+                    }
+                }
+            };
+            if let Some(problem) = problem {
+                eprintln!("error: {problem}");
+                info.execution_successful = false;
+                info.notifications.push((san_sarif::Level::Error, problem));
+                if code == 0 {
+                    code = 1;
+                }
+            }
+        } else {
+            let note = "san could not check that every workspace crate was analyzed because \
+                        --message-format was given";
+            eprintln!("warning: {note}");
+            info.notifications
+                .push((san_sarif::Level::Warning, note.to_string()));
+        }
+        match write_sarif(&dir.0, out, &scope, &info) {
+            Ok(summary) => {
+                eprintln!(
+                    "san: wrote {} finding(s) to {}",
+                    summary.written,
+                    out.display()
+                );
+                if summary.omitted > 0 {
+                    eprintln!(
+                        "san: left {} finding(s) out of the SARIF log: their files are \
+                         outside {} or in cargo's target directory (they are still printed above)",
+                        summary.omitted,
+                        root.display()
+                    );
+                }
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                if code == 0 {
+                    code = 1;
+                }
+            }
+        }
+    }
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(v: &[&str]) -> Vec<String> {
+        v.iter().map(|a| a.to_string()).collect()
+    }
+
+    #[test]
+    fn plain_args_are_forwarded() {
+        let a = parse_args(&s(&["--all-targets", "-p", "foo"])).unwrap();
+        assert_eq!(
+            a,
+            Args {
+                sarif: None,
+                help: false,
+                cargo: s(&["--all-targets", "-p", "foo"])
+            }
+        );
+    }
+
+    #[test]
+    fn sarif_flag_is_consumed_in_both_forms() {
+        let a = parse_args(&s(&["--sarif", "out/san.sarif", "--workspace"])).unwrap();
+        assert_eq!(a.sarif, Some(PathBuf::from("out/san.sarif")));
+        assert_eq!(a.cargo, s(&["--workspace"]));
+
+        let a = parse_args(&s(&["-p", "x", "--sarif=san.sarif"])).unwrap();
+        assert_eq!(a.sarif, Some(PathBuf::from("san.sarif")));
+        assert_eq!(a.cargo, s(&["-p", "x"]));
+    }
+
+    #[test]
+    fn sarif_flag_requires_a_value() {
+        assert!(parse_args(&s(&["--sarif"])).is_err());
+        assert!(parse_args(&s(&["--sarif="])).is_err());
+        // The next flag is not taken as the file name.
+        assert!(parse_args(&s(&["--sarif", "--all-targets"])).is_err());
+        assert!(parse_args(&s(&["--sarif", "--help"])).is_err());
+        assert!(parse_args(&s(&["--sarif=-x"])).is_err());
+        let a = parse_args(&s(&["--sarif", "./-odd.sarif"])).unwrap();
+        assert_eq!(a.sarif, Some(PathBuf::from("./-odd.sarif")));
+    }
+
+    #[test]
+    fn args_after_double_dash_are_untouched() {
+        let a = parse_args(&s(&["--", "--sarif", "x"])).unwrap();
+        assert_eq!(a.sarif, None);
+        assert_eq!(a.cargo, s(&["--", "--sarif", "x"]));
+    }
+
+    #[test]
+    fn help_is_detected() {
+        let a = parse_args(&s(&["--help"])).unwrap();
+        assert!(a.help);
+        assert_eq!(a.cargo, s(&["--help"]));
+    }
+
+    #[test]
+    fn manifest_path_is_found() {
+        assert_eq!(
+            manifest_path(&s(&["--manifest-path", "a/Cargo.toml"])),
+            Some("a/Cargo.toml")
+        );
+        assert_eq!(
+            manifest_path(&s(&["--manifest-path=b/Cargo.toml"])),
+            Some("b/Cargo.toml")
+        );
+        assert_eq!(manifest_path(&s(&["--", "--manifest-path", "c"])), None);
+        assert_eq!(manifest_path(&s(&["-p", "x"])), None);
+        // A flag that merely starts with the same text is not a match.
+        assert_eq!(manifest_path(&s(&["--manifest-pathX=d"])), None);
+        assert_eq!(
+            cargo_flag(&s(&["--target-dir", "t"]), "--target-dir"),
+            Some("t")
+        );
+    }
+
+    #[test]
+    fn ls_files_output_survives_non_utf8_names() {
+        let out = b"src/lib.rs\0bad\xffname.rs\0src/main.rs\0";
+        let files = parse_ls_files(out);
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0], "src/lib.rs");
+        assert_eq!(files[2], "src/main.rs");
+        assert!(parse_ls_files(b"").is_empty());
+    }
+
+    #[test]
+    fn metadata_reads_top_level_keys_only() {
+        // Package metadata comes first and can contain the same keys.
+        let json = r#"{"packages":[{"name":"x","metadata":{"target_directory":"/",
+            "workspace_members":["evil"]}}],
+            "workspace_members":["path+file:///repo#x@0.1.0"],
+            "target_directory":"/repo/target","version":1}"#;
+        let m = parse_metadata(json).unwrap();
+        assert_eq!(m.target_dir, Some(PathBuf::from("/repo/target")));
+        assert_eq!(
+            m.members,
+            HashSet::from(["path+file:///repo#x@0.1.0".to_string()])
+        );
+        assert_eq!(parse_metadata(r#"{"packages":[]}"#), None);
+        assert_eq!(parse_metadata("not json"), None);
+    }
+
+    #[test]
+    fn record_files_with_other_env_are_flagged() {
+        use san_sarif::{EnvStamp, RecordFile};
+        use std::ffi::OsStr;
+        let good = EnvStamp::new(Some(OsStr::new("/tmp/d")), Some(OsStr::new("/repo")), None);
+        let forced = EnvStamp::new(
+            Some(OsStr::new("/tmp/d")),
+            Some(OsStr::new("/repo")),
+            Some(OsStr::new("/repo/src")),
+        );
+        let file = |stem: &str, env: Option<&EnvStamp>| RecordFile {
+            stem: stem.into(),
+            env: env.cloned(),
+        };
+        let files = [
+            file("a", Some(&good)),
+            file("b", Some(&forced)),
+            file("b", Some(&forced)),
+            file("c", None),
+        ];
+        assert_eq!(tampered_record_files(&files, &good), ["`b`", "`c`"]);
+        assert!(tampered_record_files(&files[..1], &good).is_empty());
+    }
+
+    #[test]
+    fn units_are_counted_for_workspace_members_only() {
+        let members = HashSet::from(["ws#my-app@0.1.0".to_string()]);
+        let mut units = Units::default();
+        let artifact = |pkg: &str, name: &str, fresh: bool| {
+            format!(
+                r#"{{"reason":"compiler-artifact","package_id":"{pkg}","target":{{"name":"{name}"}},"fresh":{fresh}}}"#
+            )
+        };
+        for line in [
+            artifact("ws#my-app@0.1.0", "build-script-build", false),
+            artifact("ws#my-app@0.1.0", "my_app", false),
+            artifact("ws#my-app@0.1.0", "my_app", false),
+            artifact("ws#my-app@0.1.0", "my-app", true),
+            artifact("registry#dep@1.0.0", "dep", false),
+            r#"{"reason":"build-finished","success":true}"#.to_string(),
+        ] {
+            assert!(units.observe(&line, &members));
+        }
+        assert!(!units.observe("plain text", &members));
+        assert_eq!(units.expected.get("my_app"), Some(&3));
+        assert_eq!(units.expected.get("build_script_build"), Some(&1));
+        assert_eq!(units.expected.get("dep"), None);
+        assert_eq!(units.fresh, vec!["my_app".to_string()]);
+
+        let found = HashMap::from([
+            ("my_app".to_string(), 3),
+            ("build_script_build".to_string(), 1),
+        ]);
+        assert!(units.missing(&found).is_empty());
+        let found = HashMap::from([("my_app".to_string(), 1)]);
+        assert_eq!(
+            units.missing(&found),
+            vec![
+                ("build_script_build".to_string(), 1, 0),
+                ("my_app".to_string(), 3, 1)
+            ]
+        );
+    }
 }

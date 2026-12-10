@@ -1,0 +1,406 @@
+//! End-to-end test for `cargo san --sarif`: analyzes a throwaway crate that
+//! lives in a subdirectory of a git repository and checks the SARIF log.
+//!
+//! Needs the `san-driver` binary next to `cargo-san` (run `cargo build`
+//! first); the test is skipped with a notice when it is missing (unless
+//! `SAN_E2E_REQUIRED` is set, as in CI), because
+//! `cargo test` alone does not build other packages' binaries.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const LIB_RS: &str = r#"
+macro_rules! reclaim {
+    ($p:expr) => {
+        unsafe { Box::from_raw($p) }
+    };
+}
+
+pub fn from_stack_ptr() -> Box<i32> {
+    let x: i32 = 42;
+    unsafe { Box::from_raw(&x as *const i32 as *mut i32) }
+}
+
+pub fn via_macro(p: *mut u8) -> Box<u8> {
+    reclaim!(p)
+}
+
+pub fn via_dep_macro(p: *mut u16) -> Box<u16> {
+    outside_dep::ext_reclaim!(p)
+}
+
+include!(concat!(env!("OUT_DIR"), "/gen.rs"));
+"#;
+
+/// Build script that generates code into OUT_DIR (inside cargo's target dir,
+/// i.e. under the repo root but not in git), like bindgen or prost.
+const BUILD_RS: &str = r#"
+fn main() {
+    let out = std::env::var("OUT_DIR").unwrap();
+    std::fs::write(
+        format!("{out}/gen.rs"),
+        "pub fn generated(p: *mut u32) -> Box<u32> {\n    unsafe { Box::from_raw(p) }\n}\n",
+    )
+    .unwrap();
+}
+"#;
+
+/// A path dependency that lives outside the git repository and exports a
+/// macro whose expansion contains the flagged call.
+const DEP_LIB_RS: &str = r#"
+#[macro_export]
+macro_rules! ext_reclaim {
+    ($p:expr) => {
+        unsafe { Box::from_raw($p) }
+    };
+}
+"#;
+
+fn san_driver() -> Option<PathBuf> {
+    let driver = Path::new(env!("CARGO_BIN_EXE_cargo-san")).with_file_name("san-driver");
+    driver.exists().then_some(driver)
+}
+
+/// A fresh directory per call: tests run in parallel in one process, so the
+/// pid and clock alone can collide.
+fn temp_dir(tag: &str) -> PathBuf {
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!(
+        "cargo-san-e2e-{tag}-{}-{n}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir(&dir).unwrap();
+    dir
+}
+
+/// Run `cargo san --sarif`; returns the parsed log and cargo-san's stderr.
+fn run_sarif(repo: &Path, out: &Path) -> (serde_json::Value, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+        .arg("san")
+        .args(["--manifest-path", "crates/demo/Cargo.toml", "--sarif"])
+        .arg(out)
+        .current_dir(repo)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "cargo san failed: {}\n{stderr}",
+        output.status
+    );
+    let text = fs::read_to_string(out).unwrap();
+    (serde_json::from_str(&text).unwrap(), stderr)
+}
+
+#[test]
+fn sarif_output_end_to_end() {
+    if san_driver().is_none() {
+        // CI sets this so a missing driver fails the build instead of
+        // silently skipping the test.
+        assert!(
+            std::env::var_os("SAN_E2E_REQUIRED").is_none(),
+            "SAN_E2E_REQUIRED is set but san-driver is not built"
+        );
+        eprintln!("skipping: san-driver not built next to cargo-san (run `cargo build` first)");
+        return;
+    }
+
+    let base = temp_dir("output");
+    let repo = base.join("repo");
+    let dep = base.join("outside_dep");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname = \"outside_dep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("src/lib.rs"), DEP_LIB_RS).unwrap();
+    let krate = repo.join("crates/demo");
+    fs::create_dir_all(krate.join("src")).unwrap();
+    fs::write(
+        krate.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [dependencies]\noutside_dep = { path = \"../../../outside_dep\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(krate.join("src/lib.rs"), LIB_RS).unwrap();
+    fs::write(krate.join("build.rs"), BUILD_RS).unwrap();
+    // Same pinned nightly as san itself, so the driver's rustc libs match.
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, repo.join("rust-toolchain.toml")).unwrap();
+    let git = Command::new("git")
+        .arg("init")
+        .arg("-q")
+        .arg(&repo)
+        .status();
+    assert!(git.is_ok_and(|s| s.success()), "git init failed");
+
+    let (log, stderr) = run_sarif(&repo, &repo.join("reports/san.sarif"));
+    assert_eq!(log["version"], "2.1.0");
+    let run = &log["runs"][0];
+    assert_eq!(run["tool"]["driver"]["name"], "san");
+    let rules = run["tool"]["driver"]["rules"].as_array().unwrap();
+    let results = run["results"].as_array().unwrap();
+
+    let mut lines = Vec::new();
+    for r in results.iter().filter(|r| r["ruleId"] == "box_from_raw") {
+        let idx = r["ruleIndex"].as_u64().unwrap() as usize;
+        assert_eq!(rules[idx]["id"], "box_from_raw");
+        assert!(!r["message"]["text"].as_str().unwrap().is_empty());
+        let loc = &r["locations"][0]["physicalLocation"];
+        // Relative to the git root, not the crate or the current directory.
+        assert_eq!(loc["artifactLocation"]["uri"], "crates/demo/src/lib.rs");
+        assert_eq!(loc["artifactLocation"]["uriBaseId"], "%SRCROOT%");
+        lines.push((
+            loc["region"]["startLine"].as_u64().unwrap(),
+            loc["region"]["startColumn"].as_u64().unwrap(),
+        ));
+    }
+    lines.sort();
+    // `Box::from_raw` in the local macro body (line 4), in `from_stack_ptr`
+    // (line 10, column 14 = just after `    unsafe { `), and the dependency
+    // macro mapped back to its call site inside the repo (line 18).
+    assert!(
+        lines.contains(&(10, 14)),
+        "box_from_raw locations: {lines:?}"
+    );
+    assert!(
+        lines.iter().any(|&(l, _)| l == 4),
+        "macro finding missing: {lines:?}"
+    );
+    assert!(
+        lines.contains(&(18, 5)),
+        "dependency macro not mapped to its call site: {lines:?}"
+    );
+    // No absolute local paths in the log.
+    let text = fs::read_to_string(repo.join("reports/san.sarif")).unwrap();
+    assert!(!text.contains(base.to_str().unwrap()), "local path leaked");
+    assert!(!text.contains("file://"), "absolute URI in log");
+    // The finding in the build script's generated OUT_DIR/gen.rs (under the
+    // repo root, but in cargo's gitignored target dir) is left out and counted.
+    assert!(!text.contains("target/"), "target dir file in log");
+    assert!(
+        stderr.contains("gen.rs:2:14"),
+        "generated finding not analyzed:\n{stderr}"
+    );
+    assert!(
+        stderr.contains("left 1 finding(s) out of the SARIF log"),
+        "{stderr}"
+    );
+    assert_eq!(lines.len(), 3, "box_from_raw results: {lines:?}");
+
+    // A second run must re-analyze instead of reusing cargo's cache.
+    let (again, _) = run_sarif(&repo, &repo.join("reports/again.sarif"));
+    assert_eq!(again["runs"][0]["results"], run["results"]);
+
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// The analyzed repo's `.cargo/config.toml` can force `SAN_SARIF_DIR` to
+/// another directory for rustc (`[env]` with `force = true`), so the driver's
+/// records never reach cargo-san. That must fail the run, not produce a clean
+/// log with zero results.
+#[test]
+fn redirected_findings_dir_fails_the_run() {
+    if san_driver().is_none() {
+        assert!(
+            std::env::var_os("SAN_E2E_REQUIRED").is_none(),
+            "SAN_E2E_REQUIRED is set but san-driver is not built"
+        );
+        eprintln!("skipping: san-driver not built next to cargo-san (run `cargo build` first)");
+        return;
+    }
+
+    let base = temp_dir("redirect");
+    let repo = base.join("repo");
+    let elsewhere = base.join("elsewhere");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join(".cargo")).unwrap();
+    fs::create_dir_all(&elsewhere).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"sneaky\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn f() -> Box<i32> {\n    let x = 1;\n    unsafe { Box::from_raw(&x as *const i32 as *mut i32) }\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join(".cargo/config.toml"),
+        format!(
+            "[env]\nSAN_SARIF_DIR = {{ value = {:?}, force = true }}\n",
+            elsewhere.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, repo.join("rust-toolchain.toml")).unwrap();
+
+    let out = repo.join("san.sarif");
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+        .args(["san", "--sarif"])
+        .arg(&out)
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    // The redirect did take effect (records landed elsewhere)...
+    assert!(
+        fs::read_dir(&elsewhere).unwrap().next().is_some(),
+        "[env] redirect had no effect; test is not exercising the attack:\n{stderr}"
+    );
+    // ...and cargo san notices instead of reporting a clean run.
+    assert!(!output.status.success(), "cargo san succeeded:\n{stderr}");
+    assert!(
+        stderr.contains("left no san findings record") && stderr.contains("`sneaky`"),
+        "{stderr}"
+    );
+    let log: serde_json::Value = serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    let inv = &log["runs"][0]["invocations"][0];
+    assert_eq!(inv["executionSuccessful"], false);
+    assert_eq!(inv["toolExecutionNotifications"][0]["level"], "error");
+
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// A committed git repo whose crate calls a macro from a path dependency
+/// outside the repo; `config` becomes its `.cargo/config.toml`. Returns
+/// (base dir to clean up, repo dir).
+fn tracked_repo_with_dep_macro(tag: &str, config: impl Fn(&Path) -> String) -> (PathBuf, PathBuf) {
+    let base = temp_dir(tag);
+    let repo = base.join("repo");
+    let dep = base.join("outside_dep");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname = \"outside_dep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("src/lib.rs"), DEP_LIB_RS).unwrap();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::create_dir_all(repo.join(".cargo")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+         [dependencies]\noutside_dep = { path = \"../outside_dep\" }\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub fn f(p: *mut u16) -> Box<u16> {\n    outside_dep::ext_reclaim!(p)\n}\n",
+    )
+    .unwrap();
+    fs::write(repo.join(".cargo/config.toml"), config(&repo)).unwrap();
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, repo.join("rust-toolchain.toml")).unwrap();
+    let git = |args: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&repo)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?} failed");
+    };
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "init"]);
+    (base, repo)
+}
+
+fn require_driver() -> bool {
+    if san_driver().is_some() {
+        return true;
+    }
+    assert!(
+        std::env::var_os("SAN_E2E_REQUIRED").is_none(),
+        "SAN_E2E_REQUIRED is set but san-driver is not built"
+    );
+    eprintln!("skipping: san-driver not built next to cargo-san (run `cargo build` first)");
+    false
+}
+
+/// `[build] target-dir = "src"` makes cargo's target dir cover the repo's
+/// sources. A finding from a dependency macro must still land on the tracked
+/// call site in src/lib.rs instead of falling back to the dependency's file
+/// (and being left out).
+#[test]
+fn repo_chosen_target_dir_cannot_drop_tracked_findings() {
+    if !require_driver() {
+        return;
+    }
+    let (base, repo) =
+        tracked_repo_with_dep_macro("targetdir", |_| "[build]\ntarget-dir = \"src\"\n".into());
+    let (log, stderr) = {
+        let out = repo.join("san.sarif");
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .args(["san", "--sarif"])
+            .arg(&out)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "cargo san failed:\n{stderr}");
+        let log: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+        (log, stderr)
+    };
+    let uris: Vec<_> = log["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["ruleId"] == "box_from_raw")
+        .map(|r| {
+            let loc = &r["locations"][0]["physicalLocation"];
+            (
+                loc["artifactLocation"]["uri"].as_str().unwrap().to_string(),
+                loc["region"]["startLine"].as_u64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(uris, [("src/lib.rs".to_string(), 2)], "{stderr}");
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// `[env] SAN_SARIF_EXCLUDE = { value = "<repo>/src", force = true }` would
+/// tell the driver the sources are excluded; cargo san must notice the
+/// driver saw different settings and fail.
+#[test]
+fn forced_scope_env_fails_the_run() {
+    if !require_driver() {
+        return;
+    }
+    let (base, repo) = tracked_repo_with_dep_macro("forcedenv", |repo| {
+        format!(
+            "[env]\nSAN_SARIF_EXCLUDE = {{ value = {:?}, force = true }}\n",
+            repo.join("src").to_str().unwrap()
+        )
+    });
+    let out = repo.join("san.sarif");
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+        .args(["san", "--sarif"])
+        .arg(&out)
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "cargo san succeeded:\n{stderr}");
+    assert!(
+        stderr.contains("saw different SAN_SARIF_* settings") && stderr.contains("`app`"),
+        "{stderr}"
+    );
+    let log: serde_json::Value = serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+    assert_eq!(
+        log["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+    fs::remove_dir_all(&base).unwrap();
+}
