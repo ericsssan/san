@@ -1,0 +1,101 @@
+rank,crate,version,downloads,status,reason,findings,total_s,analysis_s,plain_check_s,findings_by_rule
+1,hashbrown,0.17.2,3473828705,ok,,349,4.7,0.8,0.3,unsafe_fn_call=221 arch_intrinsic=19 target_feature_call=19 ptr_arith=15 raw_ptr_deref=14 unwrap_unchecked=10 nonnull_new_unchecked=8 nonzero_new_unchecked=8 ptr_copy=6 ptr_read=4 disjoint_unchecked_mut=4 missing_send_sync_bounds=3 hashbrown_map_unchecked=3 ptr_write=2 ptr_drop_in_place=2 nonnull_deref=2 mem_forget=2 allocator_methods=2 layout_unchecked=1 slice_from_raw_parts=1 ptr_swap=1 unsafe_fn_ptr=1 unsafecell_get=1
+2,syn,3.0.10,3435585906,ok,,33,6.1,2.4,0.4,ptr_arith=15 unsafe_fn_call=9 raw_ptr_deref=7 missing_send_sync_bounds=2
+3,getrandom,0.4.4,2958158768,ok,,19,1.0,0.7,0.5,mem_transmute=5 unsafe_fn_call=4 raw_ptr_deref=3 nonzero_new_unchecked=2 assume_init=2 slice_from_raw_parts=2 ptr_write=1
+4,bitflags,2.13.2,2512944297,ok,,0,0.7,0.4,0.1,
+5,rand_core,0.10.1,2469601768,ok,,0,0.4,0.3,0.1,
+6,rand,0.10.5,2446541483,ok,,12,1.1,0.6,0.3,raw_ptr_deref=4 unsafecell_get=4 str_mutation=2 char_from_u32_unchecked=1 slice_from_raw_parts=1
+7,base64,0.23.1,2208715443,ok,,88,0.8,1.1,0.1,arch_intrinsic=74 ptr_arith=5 target_feature_call=4 unsafe_fn_call=4 ptr_write=1
+8,libc,0.2.191,2182903915,ok,,17,1.4,0.7,0.7,raw_ptr_deref=14 unsafe_fn_call=1 ptr_arith=1 slice_from_raw_parts=1
+9,quote,1.0.47,2168855748,ok,,0,1.7,0.4,0.5,
+10,proc-macro2,1.0.107,2156986712,ok,,6,1.1,0.7,0.6,nonzero_new_unchecked=3 unsafe_fn_call=2 ptr_read=1
+11,windows-sys,0.101.0,2124537083,ok,,0,0.3,0.2,0.1,
+12,indexmap,2.14.2,2088969342,ok,,17,0.7,0.6,0.2,ptr_arith=6 raw_ptr_deref=6 vec_set_len=2 ptr_copy=2 ptr_read=1
+13,thiserror-impl,2.0.21,2078466014,ok,,0,1.8,0.9,0.2,
+14,thiserror,2.0.21,2078322355,ok,,0,1.7,0.4,0.5,
+15,itertools,0.15.0,2029199245,ok,,11,3.3,1.8,0.4,unreachable_unchecked=3 ptr_read=2 ptr_write=2 assume_init=1 unsafe_fn_call=1 ptr_drop_in_place=1 raw_ptr_deref=1
+16,cfg-if,1.0.5,1958069284,ok,,0,0.2,0.2,0.1,
+17,memchr,2.8.4,1936748793,ok,,503,0.5,0.5,0.2,unsafe_fn_call=227 ptr_arith=145 arch_intrinsic=60 ptr_read=27 target_feature_call=26 union_field=7 nonzero_new_unchecked=4 raw_ptr_deref=3 unsafe_fn_ptr=2 unreachable_unchecked=1 unwrap_unchecked=1
+18,unicode-ident,1.0.27,1908026712,ok,,2,0.2,0.2,0.1,slice_get_unchecked=2
+19,serde,1.0.230,1890835722,ok,,0,1.1,0.6,0.6,
+20,regex-syntax,0.8.12,1865542664,ok,,1,1.3,1.9,0.4,raw_ptr_deref=1
+21,rand_chacha,0.10.0,1833958564,ok,,0,1.2,0.3,0.1,
+22,itoa,1.0.19,1833781598,ok,,40,1.0,0.4,0.1,slice_get_unchecked=36 raw_ptr_deref=2 unreachable_unchecked=1 str_from_utf8_unchecked=1
+23,serde_derive,1.0.230,1800936929,ok,,0,5.4,4.3,0.4,
+24,serde_json,1.0.157,1799243185,ok,,22,1.7,0.8,0.6,ptr_write=7 str_from_utf8_unchecked=6 ptr_arith=6 raw_ptr_deref=1 unreachable_unchecked=1 vec_set_len=1
+25,autocfg,1.5.1,1717223467,ok,,0,0.3,0.2,0.1,
+26,heck,0.5.0,1715950903,ok,,0,0.2,1.8,0.1,
+27,log,0.4.35,1701513206,ok,,5,1.9,0.3,0.1,raw_ptr_deref=3 static_mut=1 mem_transmute=1
+28,once_cell,1.21.4,1696487627,ok,,36,0.3,1.0,0.1,raw_ptr_deref=12 unsafecell_get=6 unwrap_unchecked=5 slice_get_unchecked=4 nonzero_new_unchecked=2 box_from_raw=2 missing_send_sync_bounds=1 mem_transmute=1 ptr_arith=1 ptr_read=1 ptr_as_ref=1
+29,cc,1.13.0,1686320979,ok,,8,2.4,1.6,0.3,raw_ptr_deref=2 unsafecell_get=2 slice_get_unchecked=2 assume_init=1 unsafe_fn_call=1
+30,regex-automata,0.4.19,1659899253,ok,,87,4.4,3.3,0.6,nonzero_new_unchecked=30 precond_violation=20 from_bytes_unchecked=9 slice_from_raw_parts=9 slice_get_unchecked=6 raw_ptr_deref=5 unsafecell_get=3 unwrap_unchecked=2 missing_send_sync_bounds=1 vec_set_len=1 box_from_raw=1
+31,socket2,0.6.5,1643197438,ok,,83,0.8,0.3,0.1,unsafe_fn_call=58 raw_ptr_deref=12 raw_fd=6 slice_from_raw_parts=4 ptr_copy=1 ptr_arith=1 assume_init=1
+32,smallvec,1.16.6,1626096504,ok,,118,0.3,0.3,0.1,ptr_arith=34 unsafe_fn_call=15 ptr_copy=14 ptr_read=7 vec_set_len=6 mem_forget=6 ptr_write=6 slice_from_raw_parts=5 ptr_drop_in_place=5 raw_ptr_deref=5 raw_allocator=3 assume_init=2 nonnull_new_unchecked=2 nonzero_new_unchecked=2 vec_from_raw_parts=2 missing_send_sync_bounds=1 nonnull_deref=1 unreachable_unchecked=1 slice_get_unchecked=1
+33,digest,0.11.3,1569369590,ok,,0,1.0,0.2,0.1,
+34,rustix,1.1.6,1560232446,ok,,46,1.0,0.6,0.6,unsafe_fn_call=34 slice_from_raw_parts=3 mem_transmute_copy=2 raw_fd=2 assume_init=2 vec_set_len=1 unsafe_fn_ptr=1 ptr_read=1
+35,block-buffer,0.12.2,1537291857,ok,,28,0.8,0.2,0.1,unsafe_fn_call=10 ptr_arith=6 ptr_write=3 ptr_copy=3 ptr_read=2 assume_init=2 mem_forget=1 slice_from_raw_parts=1
+36,regex,1.13.2,1531501346,ok,,6,1.1,0.4,0.1,nonzero_new_unchecked=6
+37,aho-corasick,1.1.5,1531476676,ok,,278,1.0,0.8,0.2,unsafe_fn_call=161 ptr_arith=47 target_feature_call=17 arch_intrinsic=16 nonzero_new_unchecked=15 ptr_read=10 precond_violation=9 slice_get_unchecked=2 unwrap_unchecked=1
+38,cpufeatures,0.3.2,1497131619,ok,,1,0.6,0.4,0.5,unsafe_fn_call=1
+39,linux-raw-sys,0.12.1,1470153023,ok,,28,0.3,2.6,0.1,unsafe_fn_call=13 raw_ptr_deref=6 ptr_arith=5 slice_from_raw_parts=2 ptr_write=1 mem_transmute=1
+40,ryu,1.0.23,1459789077,ok,,135,0.3,0.3,0.1,ptr_arith=70 raw_ptr_deref=34 ptr_copy=15 unsafe_fn_call=4 assume_init=4 slice_get_unchecked=4 ptr_write=2 slice_from_raw_parts=1 str_from_utf8_unchecked=1
+41,clap,4.6.10,1450949873,ok,,0,3.1,0.3,0.1,
+42,parking_lot_core,0.10.0,1433871433,ok,,108,0.8,0.3,0.1,unsafe_fn_call=52 nonnull_deref=23 unsafecell_get=19 raw_ptr_deref=7 ptr_as_ref_unchecked=4 mem_forget=1 box_from_raw=1 unwrap_unchecked=1
+43,bytes,1.12.2,1420641421,ok,,172,0.5,0.5,0.2,unsafe_fn_call=60 raw_ptr_deref=26 ptr_arith=24 slice_from_raw_parts=14 ptr_copy=10 vec_set_len=8 ptr_write=7 unsafe_fn_ptr=5 box_from_raw=5 vec_from_raw_parts=5 raw_allocator=2 into_raw=2 ptr_read=2 bytes_buf=1 mem_forget=1
+44,windows_x86_64_msvc,0.53.1,1405775303,ok,,0,0.6,1.0,0.4,
+45,sha2,0.11.3,1403659272,ok,,213,1.2,0.3,0.1,arch_intrinsic=203 unsafe_fn_call=6 ptr_arith=2 target_feature_call=2
+46,pin-project-lite,0.2.19,1402684010,ok,,3,0.9,0.2,0.1,ptr_drop_in_place=1 ptr_read=1 ptr_write=1
+47,parking_lot,0.13.0,1399916181,ok,,52,0.8,0.3,0.1,unsafe_fn_call=39 parking_lot_core_park=6 raw_ptr_deref=3 unwrap_unchecked=2 mem_forget=2
+48,mio,1.2.5,1398750116,ok,,3,0.9,0.2,0.1,nonzero_new_unchecked=1 waker_from_raw=1 raw_ptr_deref=1
+49,http,1.6.0,1394890542,ok,,61,0.9,0.8,0.2,raw_ptr_deref=20 str_from_utf8_unchecked=19 unsafe_fn_call=11 ptr_arith=6 ptr_read=3 missing_send_sync_bounds=1 assume_init=1
+50,strsim,0.11.1,1387953850,ok,,0,0.3,0.3,0.1,
+51,num-traits,0.2.19,1374521215,ok,,1,1.4,0.7,0.7,float_to_int_unchecked=1
+52,version_check,0.9.5,1369858763,ok,,0,0.2,0.2,0.1,
+53,either,1.19.0,1359990863,ok,,6,0.3,0.3,0.1,pin_new_unchecked=3 nonzero_new_unchecked=2 slice_get_unchecked=1
+54,crypto-common,0.2.2,1356758699,ok,,0,1.1,0.4,0.2,
+55,windows_x86_64_gnu,0.53.1,1354254484,ok,,0,0.6,0.3,0.4,
+56,windows-targets,0.53.5,1348112304,ok,,0,0.2,0.2,0.1,
+57,windows_aarch64_msvc,0.53.1,1345318576,ok,,0,0.6,0.8,0.7,
+58,windows_i686_msvc,0.53.1,1342208046,ok,,0,0.8,4.9,0.5,
+59,windows_i686_gnu,0.53.1,1340045142,ok,,0,1.0,0.5,0.5,
+60,winnow,1.0.5,1332131298,ok,,22,5.4,0.9,0.5,slice_get_unchecked=12 unsafe_fn_call=8 mem_transmute=2
+61,semver,1.0.28,1326577094,ok,,51,0.7,0.8,0.6,unsafe_fn_call=10 nonzero_new_unchecked=7 ptr_arith=7 alloc_size_overflow=5 layout_unchecked=3 ptr_write=3 raw_allocator=3 ptr_copy=2 ptr_read=2 slice_from_raw_parts=2 str_from_utf8_unchecked=2 mem_transmute=1 mem_forget=1 nonnull_new_unchecked=1 raw_ptr_deref=1 vec_set_len=1
+62,tokio,1.54.1,1321684510,ok,,45,0.6,0.8,0.7,unsafe_fn_call=12 unsafecell_get=10 raw_ptr_deref=9 ptr_read=3 nonzero_new_unchecked=2 arc_from_raw=2 assume_init=1 ptr_write=1 ptr_copy=1 into_raw=1 triomphe_unchecked=1 arc_strong_count=1 mem_transmute=1
+63,lock_api,0.5.0,1310463936,ok,,240,1.1,0.9,0.2,unsafe_fn_call=72 manually_drop=33 unsafecell_get=32 mem_forget=26 ptr_as_ref_unchecked=26 ptr_read=22 lock_api_unsafe=16 raw_ptr_deref=5 ptr_write=4 missing_send_sync_bounds=3 nonnull_deref=1
+64,anyhow,1.0.105,1293983970,ok,,73,1.4,0.8,1.2,unsafe_fn_call=40 unsafe_fn_ptr=11 nonnull_new_unchecked=5 nonzero_new_unchecked=5 raw_ptr_deref=3 missing_send_sync_bounds=2 slice_from_raw_parts=1 str_from_utf8_unchecked=1 ptr_arith=1 ptr_copy=1 into_raw=1 box_from_raw=1 ptr_read=1
+65,lazy_static,1.5.1,1289085932,ok,,2,0.7,0.4,0.1,raw_ptr_deref=2
+66,windows_aarch64_gnullvm,0.53.1,1287915695,ok,,0,1.0,1.7,0.5,
+67,windows_x86_64_gnullvm,0.53.1,1287790562,ok,,0,0.8,0.8,0.9,
+68,zerocopy,0.8.66,1284552063,ok,,190,5.5,3.3,1.5,unsafe_fn_call=99 nonzero_new_unchecked=25 unreachable_unchecked=9 unchecked_int_arith=9 nonnull_new_unchecked=7 slice_from_raw_parts=5 split_at_unchecked=5 ptr_arith=4 ptr_read=3 slice_get_unchecked=3 ptr_write=3 missing_send_sync_bounds=2 mem_transmute=2 raw_ptr_deref=2 ptr_copy=2 nonnull_deref=2 transmute_lifetime=1 union_wrong_field=1 precond_violation=1 mem_size_of_val_raw=1 zerocopy_unchecked=1 manually_drop=1 assume_init=1 mem_zeroed_generic=1
+69,futures-core,0.3.34,1283017113,ok,,10,0.6,0.4,0.3,raw_ptr_deref=4 unsafecell_get=4 pin_new_unchecked=1 waker_from_raw=1
+70,toml,1.2.3+spec-1.1.0,1270698232,ok,,7,7.1,1.4,0.2,nonzero_new_unchecked=7
+71,idna,1.1.0,1270307333,ok,,16,5.8,0.7,0.1,str_from_utf8_unchecked=16
+72,futures-util,0.3.34,1267265242,ok,,189,3.5,1.1,0.7,raw_ptr_deref=65 unsafecell_get=36 pin_new_unchecked=19 unsafe_fn_call=14 nonzero_new_unchecked=12 slice_get_unchecked=11 arc_from_raw=8 triomphe_unchecked=8 missing_send_sync_bounds=7 mem_forget=4 waker_from_raw=3 ptr_read=1 ptr_as_ref=1
+73,slab,0.4.12,1264709115,ok,,12,0.9,0.3,0.1,ptr_arith=4 raw_ptr_deref=3 slice_get_unchecked=2 mem_forget=1 assume_init=1 ptr_write=1
+74,futures-task,0.3.34,1263998081,ok,,40,0.2,0.2,0.1,pin_new_unchecked=6 box_from_raw=6 slice_get_unchecked=5 unsafe_fn_call=4 arc_from_raw=4 triomphe_unchecked=4 into_raw=3 waker_from_raw=2 raw_ptr_deref=2 missing_send_sync_bounds=1 ptr_read=1 nonzero_new_unchecked=1 unsafe_fn_ptr=1
+75,scopeguard,1.2.0,1259142431,ok,,5,0.2,0.2,0.1,ptr_read=3 missing_send_sync_bounds=1 manually_drop=1
+76,typenum,1.20.1,1256978035,ok,,0,0.6,0.7,0.5,
+77,miniz_oxide,0.9.1,1253816682,ok,,0,1.1,2.6,0.1,
+78,shlex,2.0.1,1253663149,ok,,4,0.3,0.3,0.1,str_from_utf8_unchecked=4
+79,fastrand,2.5.0,1249939064,ok,,0,0.3,4.7,0.1,
+80,hyper,1.13.1,1248600009,ok,,13,2.3,0.3,0.1,raw_ptr_deref=4 pin_new_unchecked=3 ptr_copy=1 ptr_write=1 slice_get_unchecked=1 nonzero_new_unchecked=1 into_raw=1 arrayvec_unchecked=1
+81,rustls,0.23.48,1239335126,ok,,8,15.6,4.8,1.2,unsafe_fn_call=7 raw_ptr_deref=1
+82,crossbeam-utils,0.8.23,1230631124,ok,,67,0.9,0.6,0.6,raw_ptr_deref=21 unsafecell_get=12 mem_transmute_copy=7 ptr_read=5 mem_forget=4 ptr_write=4 missing_send_sync_bounds=3 unsafe_fn_call=3 slice_get_unchecked=2 union_wrong_field=1 ptr_drop_in_place=1 assume_init=1 into_raw=1 arc_from_raw=1 triomphe_unchecked=1
+83,percent-encoding,2.3.2,1228957792,ok,,4,0.2,0.5,0.2,str_from_utf8_unchecked=4
+84,generic-array,1.4.5,1220599852,ok,,146,2.3,0.5,0.2,ptr_read=27 unsafe_fn_call=24 ptr_arith=17 raw_ptr_deref=14 mem_transmute=11 slice_from_raw_parts=8 ptr_drop_in_place=7 ptr_write=7 slice_get_unchecked=6 assume_init=6 unreachable_unchecked=5 mem_forget=5 mem_transmute_copy=3 missing_send_sync_bounds=2 str_from_utf8_unchecked=2 unwrap_unchecked=1 ptr_copy=1
+85,equivalent,1.0.3,1207333094,ok,,0,0.3,0.2,0.1,
+86,http-body,1.1.0,1201555504,ok,,2,0.6,0.2,0.1,pin_new_unchecked=2
+87,futures-channel,0.3.34,1194112070,ok,,33,0.3,0.3,0.1,raw_ptr_deref=11 unsafe_fn_call=7 unsafecell_get=5 missing_send_sync_bounds=4 box_from_raw=2 waker_from_raw=2 into_raw=1 use_after_free=1
+88,futures-sink,0.3.34,1193660231,ok,,4,0.2,0.2,0.1,pin_new_unchecked=2 slice_get_unchecked=2
+89,errno,0.3.15,1188224774,ok,,7,0.8,0.2,0.1,unsafe_fn_call=2 raw_ptr_deref=2 foreign_fn=2 str_from_utf8_unchecked=1
+90,toml_datetime,1.1.3+spec-1.1.0,1186059422,ok,,0,0.3,0.3,0.1,
+91,url,2.5.9,1184543325,ok,,1,4.3,1.0,0.2,str_from_utf8_unchecked=1
+92,time,0.3.55,1180484650,ok,,198,1.7,0.6,0.2,nonzero_new_unchecked=61 precond_violation=37 unsafe_fn_call=26 ptr_arith=23 ptr_copy=17 unwrap_unchecked=13 hint_assert_unchecked=9 unreachable_unchecked=5 mem_transmute=4 slice_from_raw_parts=1 str_from_utf8_unchecked=1 raw_ptr_deref=1
+93,tracing-core,0.1.36,1179368246,ok,,17,0.4,0.5,0.2,raw_ptr_deref=7 unsafe_fn_call=6 static_mut=1 ptr_as_ref=1 into_raw=1 ownership_leak=1
+94,ppv-lite86,0.2.21,1174900105,ok,,43,1.8,0.3,0.2,unsafe_fn_call=27 union_field=16
+95,tracing,0.1.44,1169211204,ok,,11,2.8,0.3,0.1,pin_new_unchecked=3 nonzero_new_unchecked=2 slice_get_unchecked=2 ptr_read=2 manually_drop=1 str_from_utf8_unchecked=1
+96,clap_lex,1.1.2,1158583607,ok,,7,0.3,0.3,0.1,osstr_encoded_bytes=5 unsafe_fn_call=2
+97,rustc-hash,2.1.4,1151610231,ok,,0,0.3,0.2,0.1,
+98,toml_edit,0.25.21+spec-1.1.0,1146171645,ok,,21,1.2,0.6,0.2,nonzero_new_unchecked=21
+99,futures-io,0.3.34,1132123206,ok,,0,0.3,0.3,0.1,
+100,tempfile,3.27.0,1103997412,ok,,5,1.4,0.3,0.1,mem_forget=4 vec_set_len=1
