@@ -21,3 +21,11 @@ First release, planned as 0.1.0.
 - `cargo san --deps` / `--dep`: audit of dependencies that contain `unsafe`.
 - Fixture test suite (`test.sh`) with a findings snapshot and a list of known
   false positives.
+
+### Fixed
+
+- Contracts: `x.unchecked_cast::<u128>()` on a `u128` no longer warns;
+  `alloc_size_overflow` and `layout_unchecked` use the target's `isize::MAX`,
+  not the host's; contract type names are validated at the target's pointer
+  width; `test.sh` says when a target-dependent fixture has no snapshot for
+  the host instead of skipping it silently (#16).

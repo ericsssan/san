@@ -522,6 +522,7 @@ snapshot_diff() {
         return 0
     fi
     if [[ $key != "$name" ]] && ! awk -v n="$key" '$1 == n { f = 1 } END { exit !f }' "$SNAPSHOT" 2>/dev/null; then
+        echo "  NOTE  $name  (no snapshot lines for $HOST; findings not compared)" >&2
         return 0 # not recorded for this platform
     fi
     expected=$(awk -v n="$key" '$1 == n && $2 != "(none)" { print $2 }' "$SNAPSHOT" 2>/dev/null || true)
