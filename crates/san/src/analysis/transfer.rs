@@ -2758,5 +2758,22 @@ pub fn seed_param_type_facts<'tcx>(
 /// `isize::MAX` of the target being compiled for (not the host's): the
 /// largest valid allocation size. On a 32-bit target it is `2^31 - 1`.
 fn target_isize_max(tcx: TyCtxt<'_>) -> u128 {
-    tcx.data_layout.pointer_size().signed_int_max() as u128
+    isize_max_for_bits(tcx.data_layout.pointer_size().bits())
+}
+
+/// `isize::MAX` for a pointer width of `bits` bits.
+fn isize_max_for_bits(bits: u64) -> u128 {
+    (1u128 << (bits - 1)) - 1
+}
+
+#[cfg(test)]
+mod isize_max_tests {
+    use super::isize_max_for_bits;
+
+    #[test]
+    fn isize_max_follows_pointer_width() {
+        assert_eq!(isize_max_for_bits(16), i16::MAX as u128);
+        assert_eq!(isize_max_for_bits(32), (1u128 << 31) - 1);
+        assert_eq!(isize_max_for_bits(64), i64::MAX as u128);
+    }
 }

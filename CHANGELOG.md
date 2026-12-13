@@ -24,6 +24,8 @@ First release, planned as 0.1.0.
 
 ### Fixed
 
+- Unit test for the target-width `isize::MAX` bound used by
+  `alloc_size_overflow` and `layout_unchecked` (#19).
 - Contracts: `x.unchecked_cast::<u128>()` on a `u128` no longer warns;
   `alloc_size_overflow` and `layout_unchecked` use the target's `isize::MAX`,
   not the host's; contract type names are validated at the target's pointer
