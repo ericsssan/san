@@ -8,11 +8,11 @@ as a `rustc` driver, runs **MIR-level dataflow and typestate analysis** over you
 crate, and reports the unsound `unsafe` usage that borrow-checking and Miri don't
 catch statically.
 
-132 checkers, spanning the standard library's `unsafe` surface and the most
-common `unsafe`-heavy crates in the ecosystem.
+Its checkers cover the standard library's `unsafe` surface and a number of
+`unsafe`-heavy crates from the ecosystem.
 
-> ⚠️ Status: early, actively developed (v0.1). Expect rough edges and the
-> occasional false positive — see [Caveats](#caveats).
+> ⚠️ Status: early (0.1.0, not yet published to crates.io). Expect rough edges
+> and false positives — see [What it does not do](#what-it-does-not-do).
 
 ---
 
@@ -44,7 +44,7 @@ on this path) rather than syntactic patterns.
 
 ## What it catches
 
-The 132 checkers group into families:
+The checkers group into families:
 
 - **Uninitialized memory** — `MaybeUninit::assume_init` on partially-init values,
   `mem::uninitialized`, `mem::zeroed` on non-zeroable types, sub-field init tracking
@@ -112,9 +112,10 @@ dataflow state before the call, folding constant arguments:
 
 - **proven**: silent;
 - **violated**: the arguments provably break it (a constant `0` for
-  `x != 0`, a value proven to lie outside a required range). Reported as an
-  error, and the message names the requirement;
-- **unknown**: reported as a warning.
+  `x != 0`, a value proven to lie outside a required range). Reported with
+  san severity Error (SARIF level `error`), printed as a compiler warning;
+  the message names the requirement;
+- **unknown**: reported with san severity Warning.
 
 The predicates map onto facts the dataflow already tracks: `x != 0` onto
 non-zero facts (`if x != 0`, `x | 1`, `NonZero::get`), `i < c.len()` and
@@ -134,24 +135,78 @@ properties (non-null, aligned, valid for reads), inferred contracts and
 contracts for third-party crates are planned; see
 [#9](https://github.com/ericsssan/san/issues/9).
 
+## What it does not do
+
+Known limits, all visible in the test suite (`KNOWN_FP` in `test.sh`):
+
+- **False positives are common.** Many checkers flag every call to their API
+  and do not yet use the surrounding guard: `unwrap_unchecked` under
+  `is_some()`, `unchecked_sub` under `a >= b`, `from_utf8_unchecked` after a
+  successful `from_utf8`, `transmute::<u32, f32>`, `ptr::read(&x)`, `asm!("nop")`,
+  `mem::forget`, `env::set_var` in a single-threaded `main`, and more. Every
+  such case in the fixtures is listed in `KNOWN_FP` with the reason.
+- **No interprocedural precondition reasoning.** A private helper that makes
+  an unchecked call is flagged even when every caller passes proven
+  arguments; facts are not carried across function boundaries.
+- **Facts are not tracked through loops or closures** (elements written in a
+  loop, then `assume_init` in a `map` closure), **round trips are not
+  recognised** (`from_bytes_unchecked` on `to_bytes_native_endian` output,
+  `from_raw_fd` on `into_raw_fd`), **type checks are not tracked**
+  (`downcast_unchecked` under `is::<T>()`), and **constant lengths are not
+  used** (`as_chunks_unchecked::<2>` on a 4-element array).
+- **The `unsafe_fn_call` backstop re-flags calls a specific rule accepted**
+  when the rule's decision is type-based, e.g. `mem::zeroed` for `usize`.
+- **No float range tracking**, and constant operands are not always folded
+  (for example `from_u8_unchecked(b'A')`).
+- **False negatives.** san only knows the APIs it has a checker or a
+  contract for; `unsafe` code that calls something else is caught at most by
+  the generic `unsafe_fn_call` backstop, which reports the call without
+  judging it. A quiet run is not a proof of soundness.
+- **Running `cargo san` executes the analyzed crates' build scripts and proc
+  macros**, like any `cargo check`; see the
+  [sandbox warning](#auditing-dependencies-cargo-san---deps).
+- **`--deps` does not analyze build scripts** of dependencies (but does run them).
+- **Nightly-only.** It links against `rustc_private` and must run on the exact
+  nightly it was built with.
+
+Treat findings as leads to investigate, not verdicts.
+
 ## Install & run
 
-`san` uses compiler internals, so it requires the pinned nightly toolchain
-declared in [`rust-toolchain.toml`](./rust-toolchain.toml) (`rustc-dev` +
-`rust-src` components, selected automatically by `rustup` when you build).
+**Toolchain.** `san` uses compiler internals, so it builds and runs only on
+the nightly pinned in [`rust-toolchain.toml`](./rust-toolchain.toml)
+(currently `nightly-2026-12-09`, with the `rustc-dev`, `llvm-tools-preview`
+and `rust-src` components). `rustup` selects it automatically inside this
+repository. It is not on crates.io yet; install from a checkout:
 
 ```sh
-# build the driver and cargo subcommand
-cargo build --release
-
-# analyze a crate (from that crate's directory)
-cargo san
+git clone https://github.com/ericsssan/san && cd san
+toolchain=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+rustup toolchain install "$toolchain" --profile minimal \
+  --component rustc-dev,llvm-tools-preview,rust-src
+cargo install --locked --path crates/san-driver
+cargo install --locked --path crates/cargo-san
 ```
+
+`cargo-san` looks for `san-driver` next to itself, then on `PATH`.
+
+**Run** from the crate you want to analyze, on the same nightly:
+
+```sh
+# the channel from san's rust-toolchain.toml (path to your san checkout)
+export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /path/to/san/rust-toolchain.toml)
+cargo san
+cargo san --workspace --all-targets
+```
+
+Other arguments are passed on to `cargo check`.
 
 `cargo san` compiles the target crate through `san-driver` and prints findings as
 `severity · rule_id · message` with the source location — for example, an
 `Error`-level `box_from_raw` finding pointing at the line where a non-`Box`-allocated
-pointer is handed to `Box::from_raw`. Severities are **Error / Warning / Info**.
+pointer is handed to `Box::from_raw`. Severities are **Error / Warning / Info**;
+this is san's severity (and the SARIF level), and every finding, Error
+included, is printed as a compiler warning.
 
 ## SARIF output & GitHub code scanning
 
@@ -296,8 +351,9 @@ jobs:
           category: san
 ```
 
-Findings are warnings, so `cargo san` exits non-zero only if the build itself
-fails. Pull requests from forks get a read-only token, so the `upload` job can
+Findings never change the exit code: they are emitted as compiler warnings.
+`cargo san` exits non-zero when the build fails, or when a `--sarif` or
+`--deps` completeness check fails. Pull requests from forks get a read-only token, so the `upload` job can
 only publish results for branches in the repository itself. Code scanning on
 private repositories requires GitHub Code Security.
 
@@ -468,7 +524,7 @@ crates/
     src/analysis/   dataflow, typestate, transfer, summaries, preconditions
     src/checkers/   one module per rule
     src/contracts/  contract loader, predicate parser, ContractChecker
-fixtures/        317 crates exercising the checkers (the test corpus)
+fixtures/        one small crate per case, positive and `_safe` negative (the test corpus)
 ```
 
 ## Tests
@@ -488,13 +544,6 @@ fixtures/        317 crates exercising the checkers (the test corpus)
   lines of the fixtures that ran; review the diff before committing it.
   Fixtures with target-specific code (`TARGET_DEPENDENT` in `test.sh`) are
   keyed by host triple, and are compared only on platforms that recorded them.
-
-## Caveats
-
-- **Nightly-only.** Built on unstable `rustc_private` APIs and pinned to a specific
-  nightly; it will need updating as those internals drift.
-- **Early-stage.** Coverage is broad but depth varies by checker; false positives
-  happen. Treat findings as leads to investigate, not verdicts.
 
 ## License
 
