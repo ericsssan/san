@@ -112,9 +112,10 @@ dataflow state before the call, folding constant arguments:
 
 - **proven**: silent;
 - **violated**: the arguments provably break it (a constant `0` for
-  `x != 0`, a value proven to lie outside a required range). Reported as an
-  error, and the message names the requirement;
-- **unknown**: reported as a warning.
+  `x != 0`, a value proven to lie outside a required range). Reported with
+  san severity Error (SARIF level `error`), printed as a compiler warning;
+  the message names the requirement;
+- **unknown**: reported with san severity Warning.
 
 The predicates map onto facts the dataflow already tracks: `x != 0` onto
 non-zero facts (`if x != 0`, `x | 1`, `NonZero::get`), `i < c.len()` and
@@ -147,13 +148,24 @@ Known limits, all visible in the test suite (`KNOWN_FP` in `test.sh`):
 - **No interprocedural precondition reasoning.** A private helper that makes
   an unchecked call is flagged even when every caller passes proven
   arguments; facts are not carried across function boundaries.
+- **Facts are not tracked through loops or closures** (elements written in a
+  loop, then `assume_init` in a `map` closure), **round trips are not
+  recognised** (`from_bytes_unchecked` on `to_bytes_native_endian` output,
+  `from_raw_fd` on `into_raw_fd`), **type checks are not tracked**
+  (`downcast_unchecked` under `is::<T>()`), and **constant lengths are not
+  used** (`as_chunks_unchecked::<2>` on a 4-element array).
+- **The `unsafe_fn_call` backstop re-flags calls a specific rule accepted**
+  when the rule's decision is type-based, e.g. `mem::zeroed` for `usize`.
 - **No float range tracking**, and constant operands are not always folded
   (for example `from_u8_unchecked(b'A')`).
 - **False negatives.** san only knows the APIs it has a checker or a
   contract for; `unsafe` code that calls something else is caught at most by
   the generic `unsafe_fn_call` backstop, which reports the call without
   judging it. A quiet run is not a proof of soundness.
-- **`--deps` does not analyze build scripts** of dependencies.
+- **Running `cargo san` executes the analyzed crates' build scripts and proc
+  macros**, like any `cargo check`; see the
+  [sandbox warning](#auditing-dependencies-cargo-san---deps).
+- **`--deps` does not analyze build scripts** of dependencies (but does run them).
 - **Nightly-only.** It links against `rustc_private` and must run on the exact
   nightly it was built with.
 
@@ -181,8 +193,10 @@ cargo install --locked --path crates/cargo-san
 **Run** from the crate you want to analyze, on the same nightly:
 
 ```sh
-RUSTUP_TOOLCHAIN=nightly-2026-12-09 cargo san
-RUSTUP_TOOLCHAIN=nightly-2026-12-09 cargo san --workspace --all-targets
+# the channel from san's rust-toolchain.toml (path to your san checkout)
+export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' /path/to/san/rust-toolchain.toml)
+cargo san
+cargo san --workspace --all-targets
 ```
 
 Other arguments are passed on to `cargo check`.
@@ -190,7 +204,9 @@ Other arguments are passed on to `cargo check`.
 `cargo san` compiles the target crate through `san-driver` and prints findings as
 `severity · rule_id · message` with the source location — for example, an
 `Error`-level `box_from_raw` finding pointing at the line where a non-`Box`-allocated
-pointer is handed to `Box::from_raw`. Severities are **Error / Warning / Info**.
+pointer is handed to `Box::from_raw`. Severities are **Error / Warning / Info**;
+this is san's severity (and the SARIF level), and every finding, Error
+included, is printed as a compiler warning.
 
 ## SARIF output & GitHub code scanning
 
@@ -335,8 +351,9 @@ jobs:
           category: san
 ```
 
-Findings are warnings, so `cargo san` exits non-zero only if the build itself
-fails. Pull requests from forks get a read-only token, so the `upload` job can
+Findings never change the exit code: they are emitted as compiler warnings.
+`cargo san` exits non-zero when the build fails, or when a `--sarif` or
+`--deps` completeness check fails. Pull requests from forks get a read-only token, so the `upload` job can
 only publish results for branches in the repository itself. Code scanning on
 private repositories requires GitHub Code Security.
 
