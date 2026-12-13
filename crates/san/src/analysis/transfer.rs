@@ -993,7 +993,7 @@ pub fn apply_statement<'tcx>(
                             let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                             *e = (*e).min(product_u64);
                             // Flag overflow only when product can exceed isize::MAX.
-                            if product > isize::MAX as u128 {
+                            if product > target_isize_max(tcx) {
                                 state.mul_overflow.insert(dst_local);
                             } else {
                                 state.mul_overflow.remove(&dst_local);
@@ -1025,7 +1025,7 @@ pub fn apply_statement<'tcx>(
                                 let sum_u64 = sum.min(u64::MAX as u128) as u64;
                                 let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                                 *e = (*e).min(sum_u64);
-                                if sum > isize::MAX as u128 {
+                                if sum > target_isize_max(tcx) {
                                     state.mul_overflow.insert(dst_local);
                                 } else {
                                     state.mul_overflow.remove(&dst_local);
@@ -1060,7 +1060,7 @@ pub fn apply_statement<'tcx>(
                             let product_u64 = product.min(u64::MAX as u128) as u64;
                             let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                             *e = (*e).min(product_u64);
-                            if product > isize::MAX as u128 {
+                            if product > target_isize_max(tcx) {
                                 state.mul_overflow.insert(dst_local);
                             } else {
                                 state.mul_overflow.remove(&dst_local);
@@ -1086,7 +1086,7 @@ pub fn apply_statement<'tcx>(
                                 let sum_u64 = sum.min(u64::MAX as u128) as u64;
                                 let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                                 *e = (*e).min(sum_u64);
-                                if sum > isize::MAX as u128 {
+                                if sum > target_isize_max(tcx) {
                                     state.mul_overflow.insert(dst_local);
                                 } else {
                                     state.mul_overflow.remove(&dst_local);
@@ -2753,4 +2753,10 @@ pub fn seed_param_type_facts<'tcx>(
         let ty = body.local_decls[local].ty;
         enforce_type_facts(state, tcx, local, ty);
     }
+}
+
+/// `isize::MAX` of the target being compiled for (not the host's): the
+/// largest valid allocation size. On a 32-bit target it is `2^31 - 1`.
+fn target_isize_max(tcx: TyCtxt<'_>) -> u128 {
+    tcx.data_layout.pointer_size().signed_int_max() as u128
 }

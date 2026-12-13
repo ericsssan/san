@@ -15,6 +15,12 @@ fn widening(b: u8) -> (u32, i16) {
     unsafe { (b.unchecked_cast::<u32>(), b.unchecked_cast::<i16>()) }
 }
 
+/// Every `u128` fits in a `u128`, even though the evaluator clamps
+/// `u128::MAX` to `i128::MAX`.
+fn same_width(x: u128) -> u128 {
+    unsafe { x.unchecked_cast::<u128>() }
+}
+
 fn constant() -> u8 {
     unsafe { 200u32.unchecked_cast::<u8>() }
 }
@@ -25,5 +31,5 @@ fn checked(x: u32) -> Option<u8> {
 
 fn main() {
     let n = std::env::args().count() as u32;
-    println!("{} {} {:?} {} {:?}", guarded(n), guarded_strict(n as u64), widening(n as u8), constant(), checked(n));
+    println!("{} {} {:?} {} {:?} {}", guarded(n), guarded_strict(n as u64), widening(n as u8), constant(), checked(n), same_width(n as u128));
 }

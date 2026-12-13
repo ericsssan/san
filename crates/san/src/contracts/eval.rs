@@ -90,7 +90,7 @@ fn int_range_of_ty<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>) -> Option<(i128, i128)
 }
 
 /// Pointer width of the target being compiled for.
-fn pointer_bits(tcx: TyCtxt<'_>) -> u32 {
+pub(super) fn pointer_bits(tcx: TyCtxt<'_>) -> u32 {
     tcx.data_layout.pointer_size().bits() as u32
 }
 
@@ -168,26 +168,35 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
         Interval { lo: Some(lo), hi: hi_known.then_some(hi) }
     }
 
-    fn bound(&self, b: &Bound) -> Option<i128> {
-        let range = |ty: &str| -> Option<(i128, i128)> {
-            if let Some(r) = int_range_of_name(ty, pointer_bits(self.tcx)) {
-                return Some(r);
-            }
-            if let Some(idx) = super::generic_index(self.tcx, self.callee, ty) {
-                return int_range_of_ty(self.tcx, self.generic_args.get(idx)?.as_type()?);
-            }
+    /// The name of the integer type a contract type name stands for: itself,
+    /// a generic parameter's argument, or `Self` of an impl.
+    fn int_type_name(&self, ty: &str) -> Option<String> {
+        if int_range_of_name(ty, pointer_bits(self.tcx)).is_some() {
+            return Some(ty.to_string());
+        }
+        let resolved = if let Some(idx) = super::generic_index(self.tcx, self.callee, ty) {
+            self.generic_args.get(idx)?.as_type()?
+        } else if ty == "Self" {
             // `Self` of a method in an impl for a concrete type.
-            if ty == "Self" {
-                let parent = self.tcx.opt_parent(self.callee)?;
-                if matches!(self.tcx.def_kind(parent), rustc_hir::def::DefKind::Impl { .. }) {
-                    return int_range_of_ty(
-                        self.tcx,
-                        self.tcx.type_of(parent).instantiate_identity().skip_norm_wip(),
-                    );
-                }
+            let parent = self.tcx.opt_parent(self.callee)?;
+            if !matches!(self.tcx.def_kind(parent), rustc_hir::def::DefKind::Impl { .. }) {
+                return None;
             }
-            None
+            self.tcx.type_of(parent).instantiate_identity().skip_norm_wip()
+        } else {
+            return None;
         };
+        matches!(resolved.kind(), ty::Int(_) | ty::Uint(_)).then(|| resolved.to_string())
+    }
+
+    /// `u128::MAX`, which `int_range_of_name` clamps to `i128::MAX`: every
+    /// unsigned value is at most this bound.
+    fn is_u128_max(&self, b: &Bound) -> bool {
+        matches!(b, Bound::Max(t) if self.int_type_name(t).as_deref() == Some("u128"))
+    }
+
+    fn bound(&self, b: &Bound) -> Option<i128> {
+        let range = |ty: &str| int_range_of_name(&self.int_type_name(ty)?, pointer_bits(self.tcx));
         match b {
             Bound::Int(v) => Some(*v),
             Bound::Min(t) => range(t).map(|r| r.0),
@@ -217,12 +226,16 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
             Pred::Audit => Outcome::Unknown,
             Pred::And(a, b) => self.eval(a).and(self.eval(b)),
             Pred::Or(a, b) => self.eval(a).or(self.eval(b)),
-            Pred::In(t, lo, hi) => {
-                let (Some(lo), Some(hi)) = (self.bound(lo), self.bound(hi)) else {
+            Pred::In(t, lo_b, hi_b) => {
+                let (Some(lo), Some(hi)) = (self.bound(lo_b), self.bound(hi_b)) else {
                     return Outcome::Unknown;
                 };
                 let v = self.interval(t);
-                if v.lo.is_some_and(|a| a >= lo) && v.hi.is_some_and(|b| b <= hi) {
+                // An unknown upper end with a known lower one is a `u128` whose
+                // `u128::MAX` was clamped (see `param_interval`): unsigned, so
+                // within a `u128::MAX` bound.
+                let hi_ok = v.hi.is_some_and(|b| b <= hi) || (v.hi.is_none() && v.lo.is_some_and(|a| a >= 0) && self.is_u128_max(hi_b));
+                if v.lo.is_some_and(|a| a >= lo) && hi_ok {
                     Outcome::Proven
                 } else if v.hi.is_some_and(|b| b < lo) || v.lo.is_some_and(|a| a > hi) {
                     Outcome::Violated
