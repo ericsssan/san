@@ -234,7 +234,10 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
                 // An unknown upper end with a known lower one is a `u128` whose
                 // `u128::MAX` was clamped (see `param_interval`): unsigned, so
                 // within a `u128::MAX` bound.
-                let hi_ok = v.hi.is_some_and(|b| b <= hi) || (v.hi.is_none() && v.lo.is_some_and(|a| a >= 0) && self.is_u128_max(hi_b));
+                let hi_ok = v.hi.is_some_and(|b| b <= hi)
+                    || (v.hi.is_none()
+                        && v.lo.is_some_and(|a| a >= 0)
+                        && self.is_u128_max(hi_b));
                 if v.lo.is_some_and(|a| a >= lo) && hi_ok {
                     Outcome::Proven
                 } else if v.hi.is_some_and(|b| b < lo) || v.lo.is_some_and(|a| a > hi) {
