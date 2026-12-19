@@ -20,3 +20,18 @@ fn main() {
     let n = std::env::args().count() as i8;
     println!("{:?} {:?} {:?}", widening(n), constants(), checked(n as i32));
 }
+
+pub fn guarded_unsigned(x: i64) -> Option<u8> {
+    if x >= 0 && x <= 255 {
+        Some(unsafe { x.unchecked_cast::<u8>() })
+    } else {
+        None
+    }
+}
+
+pub fn guarded_signed(x: i128) -> Option<i8> {
+    if -129 >= x || 128 <= x {
+        return None;
+    }
+    Some(unsafe { x.unchecked_cast::<i8>() })
+}

@@ -1,7 +1,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use rustc_hir::def_id::DefId;
-use rustc_middle::mir::Local;
+use rustc_middle::mir::{BinOp, Local};
 
 use crate::analysis::object::{HeapMap, HeapState, InitState, ObjectId};
 use crate::analysis::typestate::{ProtocolId, ProtocolState, TypestateMap};
@@ -143,6 +143,12 @@ pub struct BlockState {
     pub const_gt: HashMap<Local, (Local, u64)>,
     /// cmp-result → (local, k): cmp = `local ≥ k`. Join = UNION.
     pub const_ge: HashMap<Local, (Local, u64)>,
+    /// Signed bounds for cast contracts, kept separate from unsigned facts.
+    pub signed_ranges: HashMap<Local, (i128, i128)>,
+    /// Comparison result → (signed local, comparison, signed constant).
+    pub signed_comparisons: HashMap<Local, (Local, BinOp, i128)>,
+    /// Signed operands or boolean comparison results that may change through an alias.
+    pub signed_address_taken: HashSet<Local>,
 
     // ── local-pair equality / disequality domain ───────────────────────────
     /// Canonical pairs (a.index() ≤ b.index()) proven equal on ALL reaching
@@ -552,6 +558,25 @@ impl BlockState {
             result.const_lower = new_lower;
         }
 
+        result.signed_ranges.retain(|l, (lo, hi)| {
+            let Some(&(other_lo, other_hi)) = other.signed_ranges.get(l) else {
+                changed = true;
+                return false;
+            };
+            let joined = ((*lo).min(other_lo), (*hi).max(other_hi));
+            changed |= joined != (*lo, *hi);
+            (*lo, *hi) = joined;
+            true
+        });
+        result.signed_comparisons.retain(|l, comparison| {
+            let keep = other.signed_comparisons.get(l) == Some(comparison);
+            changed |= !keep;
+            keep
+        });
+        for &local in &other.signed_address_taken {
+            changed |= result.signed_address_taken.insert(local);
+        }
+
         // eq_locals: INTERSECTION — only suppress if equality proven on ALL paths.
         let new_eq: HashSet<(Local, Local)> = result
             .eq_locals.iter().copied().filter(|p| other.eq_locals.contains(p)).collect();
@@ -878,10 +903,17 @@ impl BlockState {
     /// bound creeps up by one per iteration (`i += 1` under `i ≤ k`) and the
     /// fixpoint never terminates. The keys of both maps only shrink under join
     /// (intersection), so once dropped a bound cannot come back and the
-    /// iteration terminates. The other domains are finite sets over locals.
+    /// iteration terminates. Signed ranges use the same widening.
     pub fn widen_bounds_from(&mut self, prev: &BlockState) {
         self.const_upper.retain(|l, v| prev.const_upper.get(l) == Some(v));
         self.const_lower.retain(|l, v| prev.const_lower.get(l) == Some(v));
+        self.signed_ranges.retain(|l, v| prev.signed_ranges.get(l) == Some(v));
+    }
+
+    pub fn forget_signed_value(&mut self, local: Local) {
+        self.signed_ranges.remove(&local);
+        self.signed_comparisons.remove(&local);
+        self.signed_comparisons.retain(|_, (operand, _, _)| *operand != local);
     }
 
     /// Proven lower bound on `coll.len()` on all reaching paths: 1 if `coll`

@@ -16,7 +16,8 @@
 //! | `x != y`               | constants; `locals_are_ne`                              |
 //! | `i < c.len()`          | `index_is_bounded_for(i, c)`, else `local_is_bounded(i)`; constant `i` below `collection_min_len(c)` |
 //! | `n <= c.len()` / `n <= c.capacity()` | `index_is_bounded_or_eq_for(n, c)`, `index_is_bounded_for(n, c)`, else `local_is_bounded_or_eq(n)`; constant `n` up to `collection_min_len(c)` |
-//! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` (unsigned locals only) |
+//! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` for unsigned locals |
+//! | signed cast range | signed comparison bounds can also prove that the range fits |
 //!
 //! Without a state (the block is unreachable, or the backstop's no-facts
 //! pass) every requirement is Unknown.
@@ -213,6 +214,16 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
         }
     }
 
+    fn signed_range_fits(&self, term: &Term, interval: Interval, lo: i128, hi: i128) -> bool {
+        let Term::Param(name) = term else { return false };
+        let Some(local) = self.arg(name).and_then(operand_local) else { return false };
+        let Some(&(guard_lo, guard_hi)) = self.state.signed_ranges.get(&local) else { return false };
+        let (Some(type_lo), Some(type_hi)) = (interval.lo, interval.hi) else { return false };
+        let lower = type_lo.max(guard_lo);
+        let upper = type_hi.min(guard_hi);
+        lower <= upper && lower >= lo && upper <= hi
+    }
+
     /// The collection local behind parameter `name` (through references).
     fn collection(&self, name: &str) -> Option<Local> {
         match self.arg(name)? {
@@ -238,7 +249,9 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
                     || (v.hi.is_none()
                         && v.lo.is_some_and(|a| a >= 0)
                         && self.is_u128_max(hi_b));
-                if v.lo.is_some_and(|a| a >= lo) && hi_ok {
+                if (v.lo.is_some_and(|a| a >= lo) && hi_ok)
+                    || self.signed_range_fits(t, v, lo, hi)
+                {
                     Outcome::Proven
                 } else if v.hi.is_some_and(|b| b < lo) || v.lo.is_some_and(|a| a > hi) {
                     Outcome::Violated
