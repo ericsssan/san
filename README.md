@@ -121,7 +121,10 @@ The predicates map onto facts the dataflow already tracks: `x != 0` onto
 non-zero facts (`if x != 0`, `x | 1`, `NonZero::get`), `i < c.len()` and
 `n <= c.len()` onto length facts tied to that collection (`if i < v.len()`),
 ranges onto the bounds of unsigned values (`if x <= 255`, `x & 0x7F`) and
-the range of the argument's type (every `u8` fits in a `u32`).
+the range of the argument's type (every `u8` fits in a `u32`). For
+`unchecked_cast`, a signed guard such as `x >= 0 && x <= 255` proves that an
+`i64` value fits in `u8` when both bounds hold on every path to the cast and
+still apply to the value being cast.
 
 A contract with no `audit` requirement and no `unchecked` preconditions is
 *complete*: proving it proves the call safe, so the generic `unsafe_fn_call`
