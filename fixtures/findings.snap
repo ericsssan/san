@@ -1,597 +1,597 @@
-aliased_ptr_double_free ownership_double_free@src/main.rs:26
-aliased_ptr_double_free ownership_double_free@src/main.rs:38
-aliased_ptr_double_free use_after_free@src/main.rs:26
-aliased_ptr_double_free use_after_free@src/main.rs:38
-alloc_double_free ownership_double_free@src/main.rs:12
-alloc_double_free raw_allocator@src/main.rs:6
-alloc_double_free use_after_free@src/main.rs:12
-alloc_size_overflow alloc_size_overflow@src/main.rs:15
-alloc_size_overflow alloc_size_overflow@src/main.rs:16
-alloc_size_overflow alloc_size_overflow@src/main.rs:23
-alloc_size_overflow alloc_size_overflow@src/main.rs:24
-alloc_size_overflow ownership_leak@src/main.rs:40
-alloc_size_overflow raw_allocator@src/main.rs:16
-alloc_size_overflow raw_allocator@src/main.rs:24
-alloc_size_overflow raw_allocator@src/main.rs:33
-allocator_api2_unsafe allocator_impl@src/main.rs:11
-allocator_api2_unsafe allocator_methods@src/main.rs:17
-allocator_api2_unsafe allocator_methods@src/main.rs:24
-allocator_api2_unsafe mem_forget@src/main.rs:41
-allocator_api2_unsafe vec_from_raw_parts@src/main.rs:30
-allocator_impl allocator_impl@src/lib.rs:15
-allocator_impl nonnull_new_unchecked@src/lib.rs:28
-allocator_impl nonzero_new_unchecked@src/lib.rs:28
-allocator_impl ptr_arith@src/lib.rs:26
-allocator_methods allocator_methods@src/main.rs:11
-allocator_methods allocator_methods@src/main.rs:14
-allocator_methods allocator_methods@src/main.rs:17
-arc_from_raw arc_from_raw@src/main.rs:14
-arc_from_raw arc_from_raw@src/main.rs:15
-arc_from_raw arc_strong_count@src/main.rs:14
-arc_from_raw unsafe_fn_call@src/main.rs:13
-arc_get_mut_unchecked arc_get_mut_unchecked@src/main.rs:14
-arc_get_mut_unchecked arc_get_mut_unchecked@src/main.rs:20
-arc_strong_count arc_from_raw@src/main.rs:17
-arc_strong_count arc_from_raw@src/main.rs:19
-arc_strong_count arc_from_raw@src/main.rs:28
-arc_strong_count arc_from_raw@src/main.rs:29
-arc_strong_count arc_strong_count@src/main.rs:17
-arc_strong_count arc_strong_count@src/main.rs:28
-arc_strong_count unsafe_fn_call@src/main.rs:15
-arc_strong_count unsafe_fn_call@src/main.rs:27
-arch_intrinsic@aarch64-apple-darwin arch_intrinsic@src/main.rs:10
-arch_intrinsic@aarch64-apple-darwin arch_intrinsic@src/main.rs:9
-arch_intrinsic@aarch64-apple-darwin target_feature_call@src/main.rs:10
-arch_intrinsic@aarch64-apple-darwin target_feature_call@src/main.rs:9
-arch_intrinsic@x86_64-unknown-linux-gnu arch_intrinsic@src/main.rs:19
-arch_intrinsic@x86_64-unknown-linux-gnu arch_intrinsic@src/main.rs:20
-arch_intrinsic@x86_64-unknown-linux-gnu arch_intrinsic@src/main.rs:21
-arch_intrinsic@x86_64-unknown-linux-gnu mem_transmute@src/main.rs:22
-arch_intrinsic@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:19
-arch_intrinsic@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:20
-arch_intrinsic@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:21
-arrayvec_unchecked arrayvec_unchecked@src/main.rs:14
-ascii_unchecked ascii_unchecked@src/main.rs:13
-ascii_unchecked ascii_unchecked@src/main.rs:17
-ascii_unchecked ascii_unchecked@src/main.rs:21
-ascii_unchecked ascii_unchecked@src/main.rs:9
-ascii_unchecked_safe ascii_unchecked@src/main.rs:14
-assume_init assume_init@src/main.rs:6
-atomic_from_ptr atomic_from_ptr@src/main.rs:10
-atomic_from_ptr atomic_from_ptr@src/main.rs:6
-atomic_ptr_arith atomic_ptr_arith@src/main.rs:14
-atomic_ptr_arith atomic_ptr_arith@src/main.rs:9
-binary_heap_unsafe binary_heap_unsafe@src/main.rs:13
-binary_heap_unsafe binary_heap_unsafe@src/main.rs:21
-bitvec_unchecked bitvec_unchecked@src/main.rs:21
-bitvec_unchecked bitvec_unchecked@src/main.rs:24
-bitvec_unchecked bitvec_unchecked@src/main.rs:28
-bitvec_unchecked from_bytes_unchecked@src/main.rs:32
-bitvec_unchecked from_bytes_unchecked@src/main.rs:36
-bitvec_unchecked nonzero_new_unchecked@src/main.rs:11
-bitvec_unchecked nonzero_new_unchecked@src/main.rs:14
-bitvec_unchecked nonzero_new_unchecked@src/main.rs:17
-bitvec_unchecked nonzero_new_unchecked@src/main.rs:8
-borrowed_cursor_advance borrowed_cursor_advance@src/main.rs:14
-box_from_raw box_from_raw@src/lib.rs:15
-box_from_raw box_from_raw@src/lib.rs:16
-box_from_raw box_from_raw@src/lib.rs:24
-box_from_raw box_from_raw@src/lib.rs:8
-btree_cursor_unchecked btree_cursor_unchecked@src/main.rs:19
-btree_cursor_unchecked btree_cursor_unchecked@src/main.rs:25
-btree_cursor_unchecked btree_cursor_unchecked@src/main.rs:30
-bytemuck_unsafe_impl bytemuck_unsafe_impl@src/main.rs:13
-bytemuck_unsafe_impl bytemuck_unsafe_impl@src/main.rs:14
-bytes_buf bytes_buf@src/main.rs:25
-bytes_buf bytes_buf@src/main.rs:9
-bytes_buf ptr_arith@src/main.rs:23
-bytes_buf ptr_write@src/main.rs:22
-bytes_buf ptr_write@src/main.rs:23
-cast_away_const cast_away_const@src/main.rs:22
-cast_away_const cast_away_const@src/main.rs:28
-cast_away_const ptr_write@src/main.rs:28
-cast_away_const raw_ptr_deref@src/main.rs:22
-cast_away_const_safe cast_away_const@src/main.rs:11
-cast_away_const_safe raw_ptr_deref@src/main.rs:11
-char_from_u32_unchecked char_from_u32_unchecked@src/main.rs:16
-char_from_u32_unchecked char_from_u32_unchecked@src/main.rs:5
-clone_to_uninit_call assume_init@src/main.rs:14
-clone_to_uninit_call clone_to_uninit_call@src/main.rs:11
-clone_to_uninit_impl assume_init@src/main.rs:21
-clone_to_uninit_impl clone_to_uninit_call@src/main.rs:20
-clone_to_uninit_impl clone_to_uninit_impl@src/main.rs:11
-clone_to_uninit_impl ptr_write@src/main.rs:13
-clone_to_uninit_uaf use_after_free@src/main.rs:11
-cross_fn_double_free unsafe_fn_call@src/main.rs:37
-cross_fn_double_free use_after_free@src/main.rs:31
-cross_fn_double_free vec_from_raw_parts@src/main.rs:14
-crossbeam_epoch crossbeam_epoch@src/main.rs:23
-crossbeam_epoch crossbeam_epoch@src/main.rs:26
-crossbeam_epoch unsafe_fn_call@src/main.rs:13
-crossbeam_epoch unsafe_fn_call@src/main.rs:17
-cstr_from_bytes_unchecked cstr_from_bytes_unchecked@src/main.rs:6
-cstr_from_bytes_unchecked cstr_from_ptr@src/main.rs:6
-cstr_from_ptr cstr_from_bytes_unchecked@src/main.rs:11
-cstr_from_ptr cstr_from_ptr@src/main.rs:11
-cstr_from_ptr cstr_from_ptr@src/main.rs:15
-cstr_from_ptr cstr_from_ptr@src/main.rs:7
-cstr_from_ptr cstring_as_ptr@src/main.rs:15
-cstr_from_ptr cstring_from_vec_unchecked@src/main.rs:15
-cstring_as_ptr cstr_from_ptr@src/main.rs:15
-cstring_as_ptr cstring_as_ptr@src/main.rs:15
-cstring_as_ptr cstring_from_vec_unchecked@src/main.rs:15
-cstring_double_free ownership_double_free@src/main.rs:11
-cstring_double_free use_after_free@src/main.rs:11
-cstring_from_raw cstring_from_raw@src/main.rs:6
-cstring_from_vec_unchecked cstr_from_ptr@src/main.rs:12
-cstring_from_vec_unchecked cstr_from_ptr@src/main.rs:7
-cstring_from_vec_unchecked cstring_as_ptr@src/main.rs:12
-cstring_from_vec_unchecked cstring_as_ptr@src/main.rs:7
-cstring_from_vec_unchecked cstring_from_vec_unchecked@src/main.rs:12
-cstring_from_vec_unchecked cstring_from_vec_unchecked@src/main.rs:7
-ctlz_nonzero ctlz_nonzero@src/main.rs:6
-ctlz_nonzero ctlz_nonzero@src/main.rs:7
-ctlz_nonzero ctlz_nonzero@src/main.rs:8
-ctlz_nonzero ctlz_nonzero@src/main.rs:9
-ctlz_nonzero precond_violation@src/main.rs:16
-downcast_unchecked downcast_unchecked@src/main.rs:12
-downcast_unchecked downcast_unchecked@src/main.rs:8
-downcast_unchecked_ref downcast_unchecked@src/main.rs:14
-downcast_unchecked_ref downcast_unchecked@src/main.rs:8
-downcast_unchecked_safe downcast_unchecked@src/main.rs:15
-env_set_var env_set_var@src/main.rs:4
-env_set_var env_set_var@src/main.rs:7
-env_set_var_concurrent env_set_var@src/main.rs:14
-env_set_var_safe env_set_var@src/main.rs:9
-epoch_guard_safe unsafe_fn_call@src/main.rs:11
-fast_float_arith fast_float_arith@src/main.rs:11
-fast_float_arith fast_float_arith@src/main.rs:13
-fast_float_arith fast_float_arith@src/main.rs:15
-fast_float_arith fast_float_arith@src/main.rs:17
-fast_float_arith fast_float_arith@src/main.rs:9
-fast_float_arith_safe fast_float_arith@src/main.rs:13
-field_owned_double_free into_raw@src/main.rs:27
-field_owned_double_free mem_forget@src/main.rs:32
-field_owned_double_free ownership_double_free@src/main.rs:20
-field_owned_double_free ownership_double_free@src/main.rs:32
-field_owned_double_free use_after_free@src/main.rs:20
-field_owned_double_free use_after_free@src/main.rs:32
-float_to_int_unchecked float_to_int_unchecked@src/main.rs:4
-float_to_int_unchecked float_to_int_unchecked@src/main.rs:8
-float_to_int_unchecked_safe float_to_int_unchecked@src/main.rs:10
-flow_ownership ownership_double_free@src/main.rs:9
-flow_ownership use_after_free@src/main.rs:9
-flow_ownership_leak into_raw@src/main.rs:11
-flow_ownership_leak into_raw@src/main.rs:4
-flow_ownership_leak ownership_leak@src/main.rs:14
-flow_ownership_leak ownership_leak@src/main.rs:19
-fnptr_uaf box_from_raw@src/main.rs:7
-fnptr_uaf unsafe_fn_ptr@src/main.rs:14
-fnptr_uaf use_after_free@src/main.rs:16
-foreign_fn foreign_fn@src/main.rs:8
-from_bytes_unchecked_safe from_bytes_unchecked@src/main.rs:12
-global_alloc_impl global_alloc_impl@src/main.rs:6
-global_alloc_impl raw_allocator@src/main.rs:13
-global_alloc_impl raw_allocator@src/main.rs:9
-global_alloc_impl_safe global_alloc_impl@src/main.rs:11
-global_alloc_impl_safe raw_allocator@src/main.rs:14
-global_alloc_impl_safe raw_allocator@src/main.rs:17
-hashbrown_map_unchecked disjoint_unchecked_mut@src/main.rs:25
-hashbrown_map_unchecked disjoint_unchecked_mut@src/main.rs:30
-hashbrown_map_unchecked hashbrown_map_unchecked@src/main.rs:10
-hashbrown_map_unchecked hashbrown_map_unchecked@src/main.rs:17
-hashbrown_raw hashbrown_raw@src/main.rs:17
-hashbrown_raw hashbrown_raw@src/main.rs:20
-hashbrown_raw hashbrown_raw@src/main.rs:24
-hashbrown_raw hashbrown_raw@src/main.rs:28
-hashbrown_raw hashbrown_raw@src/main.rs:29
-hashbrown_raw hashbrown_raw@src/main.rs:32
-hashbrown_raw hashbrown_raw@src/main.rs:33
-hashbrown_table_disjoint disjoint_unchecked_mut@src/main.rs:12
-hashmap_disjoint_unchecked disjoint_unchecked_mut@src/main.rs:16
-heapless_unchecked heapless_unchecked@src/main.rs:14
-heapless_unchecked heapless_unchecked@src/main.rs:9
-hint_assert_unchecked hint_assert_unchecked@src/main.rs:4
-hint_assert_unchecked hint_assert_unchecked@src/main.rs:5
-hint_assert_unchecked_safe hint_assert_unchecked@src/main.rs:11
-http_unchecked http_unchecked@src/main.rs:8
-inline_asm inline_asm@src/main.rs:7
-inline_asm_safe inline_asm@src/main.rs:11
-into_raw into_raw@src/main.rs:11
-into_raw into_raw@src/main.rs:17
-into_raw into_raw@src/main.rs:23
-into_raw into_raw@src/main.rs:37
-layout_for_value_raw layout_for_value_raw@src/main.rs:14
-layout_for_value_raw layout_for_value_raw@src/main.rs:18
-layout_for_value_raw layout_for_value_raw@src/main.rs:21
-layout_for_value_raw mem_size_of_val_raw@src/main.rs:18
-layout_for_value_raw mem_size_of_val_raw@src/main.rs:21
-layout_for_value_raw_safe layout_for_value_raw@src/main.rs:14
-layout_unchecked layout_unchecked@src/main.rs:9
-layout_unchecked unsafe_fn_call@src/main.rs:5
-lock_api_unsafe lock_api_unsafe@src/main.rs:14
-lock_api_unsafe lock_force_unlock_unpaired@src/main.rs:14
-lock_api_unsafe mem_forget@src/main.rs:7
-lock_api_unsafe unsafe_fn_call@src/main.rs:8
-lock_api_unsafe_safe mem_forget@src/main.rs:18
-lock_api_unsafe_safe unsafe_fn_call@src/main.rs:19
-lock_state_safe mem_forget@src/main.rs:8
-lock_state_safe unsafe_fn_call@src/main.rs:9
-log_racy log_racy@src/main.rs:11
-log_racy log_racy@src/main.rs:14
-manually_drop manually_drop@src/main.rs:12
-manually_drop manually_drop@src/main.rs:7
-manually_drop_double_free ownership_double_free@src/main.rs:18
-manually_drop_double_free use_after_free@src/main.rs:18
-manually_drop_safe manually_drop@src/main.rs:15
-matrixmultiply_unchecked matrixmultiply_unchecked@src/main.rs:10
-maybeuninit_double_free assume_init@src/main.rs:16
-maybeuninit_double_free ownership_double_free@src/main.rs:18
-maybeuninit_double_free use_after_free@src/main.rs:18
-mem_forget mem_forget@src/main.rs:10
-mem_size_of_val_raw layout_for_value_raw@src/main.rs:17
-mem_size_of_val_raw layout_for_value_raw@src/main.rs:21
-mem_size_of_val_raw layout_for_value_raw@src/main.rs:27
-mem_size_of_val_raw mem_size_of_val_raw@src/main.rs:17
-mem_size_of_val_raw mem_size_of_val_raw@src/main.rs:21
-mem_size_of_val_raw mem_size_of_val_raw@src/main.rs:27
-mem_size_of_val_raw_safe layout_for_value_raw@src/main.rs:23
-mem_size_of_val_raw_safe mem_size_of_val_raw@src/main.rs:23
-mem_transmute mem_transmute@src/main.rs:12
-mem_transmute mem_transmute@src/main.rs:8
-mem_transmute mem_transmute_copy@src/main.rs:16
-mem_transmute_copy mem_transmute_copy@src/main.rs:11
-mem_transmute_copy mem_transmute_copy@src/main.rs:15
-mem_transmute_copy mem_transmute_copy@src/main.rs:19
-mem_transmute_copy mem_transmute_copy@src/main.rs:23
-mem_transmute_copy mem_transmute_copy@src/main.rs:7
-mem_transmute_copy_safe mem_transmute_copy@src/main.rs:9
-mem_transmute_safe mem_transmute@src/main.rs:10
-mem_uninitialized mem_uninitialized@src/lib.rs:9
-mem_uninitialized_safe assume_init@src/lib.rs:19
-mem_zeroed_generic mem_zeroed_generic@src/lib.rs:13
-mem_zeroed_generic mem_zeroed_generic@src/lib.rs:25
-mem_zeroed_generic mem_zeroed_generic@src/lib.rs:30
-mem_zeroed_generic mem_zeroed_generic@src/lib.rs:35
-mem_zeroed_generic unsafe_fn_call@src/lib.rs:20
-mem_zeroed_generic_safe unsafe_fn_call@src/lib.rs:17
-mem_zeroed_generic_safe unsafe_fn_call@src/lib.rs:27
-mem_zeroed_generic_safe unsafe_fn_call@src/lib.rs:31
-memmap_unsafe memmap_unsafe@src/main.rs:15
-memmap_unsafe memmap_unsafe@src/main.rs:9
-missing_send_sync_bounds missing_send_sync_bounds@src/lib.rs:12
-missing_send_sync_bounds missing_send_sync_bounds@src/lib.rs:15
-mutex_assume_poisoned mutex_clear_poison@src/main.rs:16
-naked_fn@aarch64-apple-darwin inline_asm@src/main.rs:15
-naked_fn@aarch64-apple-darwin naked_fn@src/main.rs:9
-naked_fn@x86_64-unknown-linux-gnu inline_asm@src/main.rs:26
-naked_fn@x86_64-unknown-linux-gnu naked_fn@src/main.rs:20
-nalgebra_unchecked from_bytes_unchecked@src/main.rs:17
-nalgebra_unchecked nalgebra_unchecked@src/main.rs:12
-nalgebra_unchecked nalgebra_unchecked@src/main.rs:7
-ndarray_unchecked ndarray_unchecked@src/main.rs:14
-ndarray_unchecked ndarray_unchecked@src/main.rs:8
-nix_fork nix_fork@src/main.rs:14
-nix_fork nix_fork@src/main.rs:17
-nix_mman nix_mman@src/main.rs:11
-nix_mman nix_mman@src/main.rs:26
-nix_mman ptr_write@src/main.rs:23
-nonnull_deref nonnull_deref@src/main.rs:12
-nonnull_deref nonnull_deref@src/main.rs:8
-nonnull_deref_safe nonnull_deref@src/main.rs:11
-nonnull_deref_safe nonnull_deref@src/main.rs:9
-nonnull_new_unchecked nonnull_new_unchecked@src/main.rs:11
-nonnull_new_unchecked nonnull_new_unchecked@src/main.rs:6
-nonnull_new_unchecked nonzero_new_unchecked@src/main.rs:11
-nonnull_new_unchecked nonzero_new_unchecked@src/main.rs:6
-nonnull_uaf nonzero_new_unchecked@src/main.rs:11
-nonnull_uaf nonzero_new_unchecked@src/main.rs:21
-nonnull_uaf use_after_free@src/main.rs:14
-nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:15
-nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:20
-nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:24
-nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:32
-nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:36
-nonzero_new_unchecked unchecked_int_arith@src/main.rs:32
-nonzero_new_unchecked unchecked_int_arith@src/main.rs:36
-not_nan_unchecked nonzero_new_unchecked@src/main.rs:13
-not_nan_unchecked nonzero_new_unchecked@src/main.rs:8
-osstr_encoded_bytes osstr_encoded_bytes@src/main.rs:10
-osstr_encoded_bytes osstr_encoded_bytes@src/main.rs:6
-osstr_encoded_bytes_safe osstr_encoded_bytes@src/main.rs:10
-ownership_safe raw_allocator@src/main.rs:14
-ownership_through_struct into_raw@src/main.rs:12
-ownership_through_struct into_raw@src/main.rs:18
-ownership_through_struct ownership_leak@src/main.rs:20
-parking_lot_core_park parking_lot_core_park@src/main.rs:12
-pin_new_unchecked into_raw@src/main.rs:21
-pin_new_unchecked nonzero_new_unchecked@src/main.rs:10
-pin_new_unchecked nonzero_new_unchecked@src/main.rs:15
-pin_new_unchecked nonzero_new_unchecked@src/main.rs:20
-pin_new_unchecked nonzero_new_unchecked@src/main.rs:6
-pin_new_unchecked pin_new_unchecked@src/main.rs:10
-pin_new_unchecked pin_new_unchecked@src/main.rs:11
-pin_new_unchecked pin_new_unchecked@src/main.rs:15
-pin_new_unchecked pin_new_unchecked@src/main.rs:16
-pin_new_unchecked pin_new_unchecked@src/main.rs:20
-pin_new_unchecked pin_new_unchecked@src/main.rs:21
-pin_new_unchecked pin_new_unchecked@src/main.rs:6
-pin_new_unchecked slice_get_unchecked@src/main.rs:16
-pre_exec pre_exec@src/main.rs:8
-precond_propagation nonzero_new_unchecked@src/main.rs:10
-precond_propagation precond_violation@src/main.rs:22
-precond_propagation precond_violation@src/main.rs:27
-precond_propagation slice_get_unchecked@src/main.rs:15
-precond_propagation_safe nonzero_new_unchecked@src/main.rs:7
-precond_propagation_safe slice_get_unchecked@src/main.rs:11
-psm_unsafe psm_unsafe@src/main.rs:9
-ptr_arith ptr_arith@src/main.rs:12
-ptr_arith ptr_arith@src/main.rs:16
-ptr_arith ptr_arith@src/main.rs:17
-ptr_arith ptr_arith@src/main.rs:20
-ptr_arith ptr_arith@src/main.rs:8
-ptr_arith ptr_arith@src/main.rs:9
-ptr_arith ptr_arith@src/main.rs:9
-ptr_arith_safe ptr_arith@src/main.rs:12
-ptr_arith_safe ptr_arith@src/main.rs:6
-ptr_arith_safe ptr_arith@src/main.rs:6
-ptr_arith_safe ptr_read@src/main.rs:13
-ptr_arith_uaf use_after_free@src/main.rs:8
-ptr_as_ref ptr_as_ref@src/main.rs:12
-ptr_as_ref ptr_as_ref@src/main.rs:6
-ptr_as_ref_safe ptr_as_ref@src/main.rs:11
-ptr_as_ref_safe ptr_as_ref@src/main.rs:8
-ptr_as_ref_unchecked ptr_as_ref_unchecked@src/main.rs:10
-ptr_as_ref_unchecked ptr_as_ref_unchecked@src/main.rs:16
-ptr_as_ref_unchecked ptr_as_ref_unchecked@src/main.rs:20
-ptr_as_ref_unchecked_safe ptr_as_ref@src/main.rs:7
-ptr_as_ref_unchecked_safe ptr_as_ref_unchecked@src/main.rs:8
-ptr_copy ptr_arith@src/main.rs:14
-ptr_copy ptr_copy@src/main.rs:14
-ptr_copy ptr_copy@src/main.rs:19
-ptr_copy ptr_copy@src/main.rs:20
-ptr_copy ptr_copy@src/main.rs:9
-ptr_copy_safe ptr_copy@src/main.rs:14
-ptr_drop_in_place ptr_drop_in_place@src/main.rs:13
-ptr_drop_in_place ptr_drop_in_place@src/main.rs:7
-ptr_from_raw_parts nonnull_deref@src/main.rs:36
-ptr_from_raw_parts ptr_from_raw_parts@src/main.rs:25
-ptr_from_raw_parts ptr_from_raw_parts@src/main.rs:30
-ptr_from_raw_parts ptr_from_raw_parts@src/main.rs:35
-ptr_from_raw_parts raw_ptr_deref@src/main.rs:26
-ptr_from_raw_parts_safe ptr_from_raw_parts@src/main.rs:24
-ptr_provenance ptr_provenance@src/main.rs:11
-ptr_provenance ptr_provenance@src/main.rs:19
-ptr_provenance raw_ptr_deref@src/main.rs:20
-ptr_read ptr_read@src/main.rs:12
-ptr_read ptr_read@src/main.rs:7
-ptr_read_double_free box_from_raw@src/main.rs:18
-ptr_read_double_free ownership_double_free@src/main.rs:33
-ptr_read_double_free use_after_free@src/main.rs:33
-ptr_read_safe ptr_read@src/main.rs:13
-ptr_swap ptr_arith@src/main.rs:13
-ptr_swap ptr_swap@src/main.rs:13
-ptr_swap ptr_swap@src/main.rs:6
-ptr_swap_safe ptr_swap@src/main.rs:12
-ptr_write ptr_write@src/lib.rs:11
-ptr_write ptr_write@src/lib.rs:17
-ptr_write ptr_write@src/lib.rs:5
-ptr_write_safe ptr_write@src/lib.rs:19
-push_unchecked push_unchecked@src/main.rs:10
-push_unchecked push_unchecked@src/main.rs:11
-push_unchecked push_unchecked@src/main.rs:12
-push_unchecked push_unchecked@src/main.rs:9
-raw_allocator raw_allocator@src/main.rs:11
-raw_allocator raw_allocator@src/main.rs:7
-raw_fd raw_fd@src/main.rs:7
-raw_fd_double_own raw_fd@src/main.rs:9
-raw_fd_safe raw_fd@src/main.rs:11
-raw_ptr_deref raw_ptr_deref@src/main.rs:13
-raw_ptr_deref raw_ptr_deref@src/main.rs:18
-raw_ptr_deref raw_ptr_deref@src/main.rs:8
-raw_ptr_deref_safe raw_ptr_deref@src/main.rs:12
-raw_realloc_uaf ownership_double_free@src/main.rs:15
-raw_realloc_uaf ownership_leak@src/main.rs:16
-raw_realloc_uaf raw_allocator@src/main.rs:8
-raw_realloc_uaf use_after_free@src/main.rs:15
-realloc_use_after raw_ptr_deref@src/main.rs:21
-realloc_use_after use_after_free@src/main.rs:15
-refcell_unsafe refcell_unsafe@src/main.rs:9
-regex_automata_unchecked from_bytes_unchecked@src/main.rs:11
-rkyv_unchecked rkyv_unchecked@src/main.rs:18
-rkyv_unchecked rkyv_unchecked@src/main.rs:23
-rustix_unsafe rustix_unsafe@src/main.rs:13
-rustix_unsafe rustix_unsafe@src/main.rs:24
-signal_hook_unsafe signal_hook_unsafe@src/main.rs:10
-signal_hook_unsafe signal_hook_unsafe@src/main.rs:7
-simd_unchecked simd_unchecked@src/main.rs:12
-simd_unchecked simd_unchecked@src/main.rs:19
-simd_unchecked simd_unchecked@src/main.rs:25
-simd_unchecked simd_unchecked@src/main.rs:30
-simd_unchecked simd_unchecked@src/main.rs:34
-simd_unchecked simd_unchecked@src/main.rs:40
-simd_unchecked simd_unchecked@src/main.rs:46
-simd_unchecked simd_unchecked@src/main.rs:49
-simd_unchecked simd_unchecked@src/main.rs:53
-slab_unchecked disjoint_unchecked_mut@src/main.rs:11
-slice_align_to slice_align_to@src/main.rs:11
-slice_align_to slice_align_to@src/main.rs:5
-slice_align_to_safe slice_align_to@src/main.rs:10
-slice_chunks_unchecked slice_chunks_unchecked@src/main.rs:11
-slice_chunks_unchecked slice_chunks_unchecked@src/main.rs:6
-slice_chunks_unchecked_safe slice_chunks_unchecked@src/main.rs:9
-slice_disjoint_unchecked disjoint_unchecked_mut@src/main.rs:6
-slice_from_raw_parts slice_from_raw_parts@src/lib.rs:19
-slice_from_raw_parts slice_from_raw_parts@src/lib.rs:30
-slice_from_raw_parts slice_from_raw_parts@src/lib.rs:31
-slice_from_raw_parts slice_from_raw_parts@src/lib.rs:41
-slice_from_raw_parts slice_from_raw_parts@src/lib.rs:8
-slice_from_raw_parts str_from_utf8_unchecked@src/lib.rs:49
-slice_from_raw_parts str_from_utf8_unchecked@src/lib.rs:57
-slice_from_raw_parts_safe slice_from_raw_parts@src/lib.rs:10
-slice_get_unchecked slice_get_unchecked@src/main.rs:14
-slice_get_unchecked slice_get_unchecked@src/main.rs:25
-slice_get_unchecked slice_get_unchecked@src/main.rs:36
-slice_get_unchecked slice_get_unchecked@src/main.rs:4
-slice_get_unchecked slice_get_unchecked@src/main.rs:69
-slice_get_unchecked slice_get_unchecked@src/main.rs:79
-slice_get_unchecked slice_get_unchecked@src/main.rs:86
-slice_get_unchecked slice_get_unchecked@src/main.rs:90
-slice_swap_unchecked slice_swap_unchecked@src/main.rs:7
-slotmap_unchecked disjoint_unchecked_mut@src/main.rs:11
-smallvec_unchecked ptr_arith@src/main.rs:11
-smallvec_unchecked ptr_arith@src/main.rs:12
-smallvec_unchecked ptr_arith@src/main.rs:13
-smallvec_unchecked ptr_write@src/main.rs:10
-smallvec_unchecked ptr_write@src/main.rs:11
-smallvec_unchecked ptr_write@src/main.rs:12
-smallvec_unchecked ptr_write@src/main.rs:13
-smallvec_unchecked smallvec_unchecked@src/main.rs:15
-socket2_unsafe raw_ptr_deref@src/main.rs:11
-socket2_unsafe socket2_unsafe@src/main.rs:17
-socket2_unsafe socket2_unsafe@src/main.rs:9
-spin_unsafe lock_api_unsafe@src/main.rs:10
-spin_unsafe lock_api_unsafe@src/main.rs:13
-spin_unsafe lock_api_unsafe@src/main.rs:7
-spin_unsafe lock_force_unlock_unpaired@src/main.rs:7
-split_at_unchecked split_at_unchecked@src/main.rs:12
-split_at_unchecked split_at_unchecked@src/main.rs:20
-split_at_unchecked split_at_unchecked@src/main.rs:7
-static_mut raw_ptr_deref@src/main.rs:7
-static_mut raw_ptr_deref@src/main.rs:8
-static_mut static_mut@src/main.rs:2
-static_mut static_mut@src/main.rs:3
-step_unchecked step_unchecked@src/main.rs:12
-step_unchecked step_unchecked@src/main.rs:7
-step_unchecked_safe step_unchecked@src/main.rs:9
-str_from_raw_parts_uaf raw_allocator@src/main.rs:10
-str_from_raw_parts_uaf use_after_free@src/main.rs:14
-str_from_utf8_unchecked str_from_utf8_unchecked@src/main.rs:10
-str_from_utf8_unchecked str_from_utf8_unchecked@src/main.rs:14
-str_from_utf8_unchecked str_from_utf8_unchecked@src/main.rs:6
-str_from_utf8_unchecked_safe str_from_utf8_unchecked@src/main.rs:10
-str_from_utf8_unchecked_safe str_from_utf8_unchecked@src/main.rs:17
-str_mutation str_mutation@src/main.rs:13
-str_mutation str_mutation@src/main.rs:6
-string_from_raw_parts string_from_raw_parts@src/main.rs:9
-summary_double_free box_from_raw@src/main.rs:10
-summary_double_free ownership_double_free@src/main.rs:16
-target_feature_call@aarch64-apple-darwin target_feature_call@src/main.rs:24
-target_feature_call@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:27
-target_feature_call_safe unsafe_fn_call@src/main.rs:14
-thread_spawn_unchecked thread_spawn_unchecked@src/main.rs:7
-time_tz_unchecked time_tz_unchecked@src/main.rs:4
-transmute_lifetime mem_transmute@src/main.rs:14
-transmute_lifetime mem_transmute@src/main.rs:9
-transmute_lifetime transmute_lifetime@src/main.rs:14
-transmute_lifetime transmute_lifetime@src/main.rs:9
-transmute_lifetime unsafe_fn_call@src/main.rs:19
-transmute_lifetime unsafe_fn_call@src/main.rs:21
-transmute_lifetime_safe raw_ptr_deref@src/main.rs:10
-triomphe_arc_from_raw triomphe_unchecked@src/main.rs:9
-triomphe_unchecked triomphe_unchecked@src/main.rs:8
-trusted_len_impl trusted_len_impl@src/lib.rs:30
-trusted_step_impl trusted_step_impl@src/lib.rs:39
-typed_arena_unchecked raw_ptr_deref@src/main.rs:18
-typed_arena_unchecked typed_arena_unchecked@src/main.rs:10
-uaf_safe ptr_read@src/main.rs:16
-unchecked_cast unchecked_cast@src/main.rs:12
-unchecked_cast unchecked_cast@src/main.rs:17
-unchecked_cast unchecked_cast@src/main.rs:22
-unchecked_cast unchecked_cast@src/main.rs:7
-unchecked_cast_from unchecked_cast@src/main.rs:13
-unchecked_cast_from unchecked_cast@src/main.rs:18
-unchecked_cast_from unchecked_cast@src/main.rs:8
-unchecked_cast_signed unchecked_cast@src/main.rs:12
-unchecked_cast_signed unchecked_cast@src/main.rs:17
-unchecked_cast_signed unchecked_cast@src/main.rs:7
-unchecked_int_arith unchecked_int_arith@src/main.rs:14
-unchecked_int_arith unchecked_int_arith@src/main.rs:15
-unchecked_int_arith unchecked_int_arith@src/main.rs:19
-unchecked_int_arith unchecked_int_arith@src/main.rs:23
-unchecked_int_arith unchecked_int_arith@src/main.rs:25
-unchecked_int_arith unchecked_int_arith@src/main.rs:27
-unchecked_int_arith unchecked_int_arith@src/main.rs:31
-unchecked_int_arith unchecked_int_arith@src/main.rs:35
-unchecked_int_arith unchecked_int_arith@src/main.rs:36
-unchecked_int_arith_safe unchecked_int_arith@src/main.rs:10
-unchecked_int_arith_unbounded unchecked_int_arith@src/main.rs:13
-unchecked_int_arith_unbounded unchecked_int_arith@src/main.rs:7
-union_field union_field@src/main.rs:16
-union_field union_wrong_field@src/main.rs:11
-union_field union_wrong_field@src/main.rs:12
-union_field_safe union_field@src/main.rs:12
-union_wrong_variant raw_ptr_deref@src/main.rs:31
-union_wrong_variant union_field@src/main.rs:22
-union_wrong_variant union_field@src/main.rs:31
-union_wrong_variant union_field@src/main.rs:45
-union_wrong_variant union_wrong_field@src/main.rs:15
-union_wrong_variant union_wrong_field@src/main.rs:23
-unreachable_unchecked unreachable_unchecked@src/main.rs:7
-unsafe_fn_call ptr_arith@src/main.rs:12
-unsafe_fn_call ptr_read@src/main.rs:36
-unsafe_fn_call raw_ptr_deref@src/main.rs:12
-unsafe_fn_call raw_ptr_deref@src/main.rs:7
-unsafe_fn_call unsafe_fn_call@src/main.rs:17
-unsafe_fn_call unsafe_fn_call@src/main.rs:29
-unsafe_fn_ptr unsafe_fn_ptr@src/main.rs:19
-unsafe_fn_ptr unsafe_fn_ptr@src/main.rs:24
-unsafe_pinned raw_ptr_deref@src/main.rs:10
-unsafe_pinned raw_ptr_deref@src/main.rs:15
-unsafe_pinned raw_ptr_deref@src/main.rs:23
-unsafe_pinned unsafe_pinned@src/main.rs:14
-unsafe_pinned unsafe_pinned@src/main.rs:18
-unsafe_pinned unsafe_pinned@src/main.rs:22
-unsafe_pinned unsafe_pinned@src/main.rs:9
-unsafecell_access unsafecell_access@src/main.rs:13
-unsafecell_access unsafecell_access@src/main.rs:17
-unsafecell_access unsafecell_access@src/main.rs:21
-unsafecell_get raw_ptr_deref@src/main.rs:8
-unsafecell_get unsafecell_get@src/main.rs:12
-unsafecell_get unsafecell_get@src/main.rs:7
-unwrap_unchecked unwrap_unchecked@src/main.rs:12
-unwrap_unchecked unwrap_unchecked@src/main.rs:4
-unwrap_unchecked unwrap_unchecked@src/main.rs:8
-unwrap_unchecked_safe unwrap_unchecked@src/main.rs:5
-use_after_free box_from_raw@src/main.rs:7
-use_after_free unsafe_fn_call@src/main.rs:13
-use_after_free unsafe_fn_call@src/main.rs:22
-use_after_free use_after_free@src/main.rs:15
-va_list va_list@src/main.rs:10
-vec_from_raw_parts mem_forget@src/main.rs:20
-vec_from_raw_parts mem_forget@src/main.rs:28
-vec_from_raw_parts mem_forget@src/main.rs:9
-vec_from_raw_parts string_from_raw_parts@src/main.rs:29
-vec_from_raw_parts vec_from_raw_parts@src/main.rs:12
-vec_from_raw_parts vec_from_raw_parts@src/main.rs:21
-vec_set_len vec_set_len@src/lib.rs:17
-vec_set_len vec_set_len@src/lib.rs:28
-vec_set_len vec_set_len@src/lib.rs:9
-volatile_intrinsics ptr_arith@src/main.rs:24
-volatile_intrinsics volatile_intrinsics@src/main.rs:11
-volatile_intrinsics volatile_intrinsics@src/main.rs:14
-volatile_intrinsics volatile_intrinsics@src/main.rs:17
-volatile_intrinsics volatile_intrinsics@src/main.rs:21
-volatile_intrinsics volatile_intrinsics@src/main.rs:24
-volatile_intrinsics volatile_intrinsics@src/main.rs:28
-volatile_intrinsics volatile_intrinsics@src/main.rs:32
-volatile_intrinsics volatile_intrinsics@src/main.rs:35
-volatile_intrinsics_safe ptr_read@src/main.rs:9
-volatile_intrinsics_safe ptr_write@src/main.rs:8
-volatile_intrinsics_uaf use_after_free@src/main.rs:10
-waker_from_raw into_raw@src/main.rs:14
-waker_from_raw unsafe_fn_call@src/main.rs:23
-waker_from_raw waker_from_raw@src/main.rs:31
-waker_from_raw waker_from_raw@src/main.rs:34
-waker_from_raw waker_from_raw@src/main.rs:37
-workspace_derive slice_get_unchecked@src/main.rs:4
-wrapper_realloc_uaf raw_ptr_deref@src/main.rs:26
-wrapper_realloc_uaf use_after_free@src/main.rs:21
-xcrate_buffer_uaf unsafe_fn_call@src/main.rs:24
-xcrate_buffer_uaf use_after_free@src/main.rs:18
-xcrate_buffer_uaf vec_from_raw_parts@src/main.rs:11
-yoke_replace_cart yoke_replace_cart@src/main.rs:13
-zerocopy_unchecked zerocopy_unchecked@src/main.rs:8
-zerovec_unchecked from_bytes_unchecked@src/main.rs:10
-zerovec_unchecked from_bytes_unchecked@src/main.rs:7
-zerovec_unchecked zerovec_unchecked@src/main.rs:14
+aliased_ptr_double_free ownership_double_free@src/main.rs:26 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+aliased_ptr_double_free ownership_double_free@src/main.rs:38 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+aliased_ptr_double_free use_after_free@src/main.rs:26 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+aliased_ptr_double_free use_after_free@src/main.rs:38 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+alloc_double_free ownership_double_free@src/main.rs:12 warning [warning] `alloc::dealloc` called on a pointer that was already reconstituted on this path — double-free
+alloc_double_free raw_allocator@src/main.rs:6 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+alloc_double_free use_after_free@src/main.rs:12 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+alloc_size_overflow alloc_size_overflow@src/main.rs:15 warning [warning] `Layout::from_size_align_unchecked` — size argument came from arithmetic (mul/add) that can exceed isize::MAX without overflow check; wrapping produces a too-small allocation and heap overflow on subsequent writes; use `Layout::array::<T>(n)` or `n.checked_mul(size_of::<T>())` to handle overflow safely
+alloc_size_overflow alloc_size_overflow@src/main.rs:16 warning [warning] `alloc` — layout passed to allocator has a size computed from arithmetic that can exceed isize::MAX without overflow check; the allocator will receive a too-small size and subsequent writes overflow the allocation; use `Layout::array::<T>(n)` or `n.checked_mul(size_of::<T>())` at the layout construction site
+alloc_size_overflow alloc_size_overflow@src/main.rs:23 warning [warning] `Layout::from_size_align_unchecked` — size argument came from arithmetic (mul/add) that can exceed isize::MAX without overflow check; wrapping produces a too-small allocation and heap overflow on subsequent writes; use `Layout::array::<T>(n)` or `n.checked_mul(size_of::<T>())` to handle overflow safely
+alloc_size_overflow alloc_size_overflow@src/main.rs:24 warning [warning] `alloc` — layout passed to allocator has a size computed from arithmetic that can exceed isize::MAX without overflow check; the allocator will receive a too-small size and subsequent writes overflow the allocation; use `Layout::array::<T>(n)` or `n.checked_mul(size_of::<T>())` at the layout construction site
+alloc_size_overflow ownership_leak@src/main.rs:40 warning [warning] raw pointer obtained from `into_raw` is never reconstituted via `from_raw` — memory leak
+alloc_size_overflow raw_allocator@src/main.rs:16 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+alloc_size_overflow raw_allocator@src/main.rs:24 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+alloc_size_overflow raw_allocator@src/main.rs:33 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+allocator_api2_unsafe allocator_impl@src/main.rs:11 warning [warning] `unsafe impl Allocator` — `allocate` must return a valid, aligned block; `deallocate` must only be called with pointers from this allocator and a compatible layout; `grow`/`shrink` invalidate the old pointer on success — using it afterward is use-after-free; mixing allocator instances causes silent heap corruption
+allocator_api2_unsafe allocator_methods@src/main.rs:17 warning [warning] `Allocator::deallocate` — ptr must have been returned by this same allocator with the exact same layout; wrong allocator, wrong layout, or double-free is immediate UB; the allocation is consumed — do not use ptr after this call
+allocator_api2_unsafe allocator_methods@src/main.rs:24 warning [warning] `Allocator::deallocate` — ptr must have been returned by this same allocator with the exact same layout; wrong allocator, wrong layout, or double-free is immediate UB; the allocation is consumed — do not use ptr after this call
+allocator_api2_unsafe mem_forget@src/main.rs:41 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+allocator_api2_unsafe vec_from_raw_parts@src/main.rs:30 warning [warning] `Vec::from_raw_parts_in` — ptr must come from the same allocator, len ≤ cap, cap must match the allocation exactly, first len elements must be initialized and the allocator A must match the one that produced the pointer, and the pointer must not be used again after this call
+allocator_impl allocator_impl@src/lib.rs:15 warning [warning] `unsafe impl Allocator` — `allocate` must return a valid, aligned block; `deallocate` must only be called with pointers from this allocator and a compatible layout; `grow`/`shrink` invalidate the old pointer on success — using it afterward is use-after-free; mixing allocator instances causes silent heap corruption
+allocator_impl nonnull_new_unchecked@src/lib.rs:28 warning [warning] `NonNull::new_unchecked` — pointer must be non-null (null is immediate UB); use `NonNull::new` (returns Option) unless the pointer provably comes from a non-null source
+allocator_impl nonzero_new_unchecked@src/lib.rs:28 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+allocator_impl ptr_arith@src/lib.rs:26 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+allocator_methods allocator_methods@src/main.rs:11 warning [warning] `Allocator::grow` — ptr must come from this allocator with old_layout; new_layout.size() must be >= old_layout.size(); the old ptr is consumed on success — do not use it after a successful grow
+allocator_methods allocator_methods@src/main.rs:14 warning [warning] `Allocator::shrink` — ptr must come from this allocator with old_layout; new_layout.size() must be <= old_layout.size(); the old ptr is consumed on success — do not use it after a successful shrink
+allocator_methods allocator_methods@src/main.rs:17 warning [warning] `Allocator::deallocate` — ptr must have been returned by this same allocator with the exact same layout; wrong allocator, wrong layout, or double-free is immediate UB; the allocation is consumed — do not use ptr after this call
+arc_from_raw arc_from_raw@src/main.rs:14 warning [warning] `Arc::decrement_strong_count` — pointer must still be valid; decrement to zero frees the allocation; must be paired with a corresponding increment or into_raw
+arc_from_raw arc_from_raw@src/main.rs:15 warning [warning] `Arc::from_raw` — pointer must come from Arc::into_raw; does NOT increment the count; calling twice on the same pointer creates two Arcs that will double-free on drop
+arc_from_raw arc_strong_count@src/main.rs:14 warning [warning] `Arc::decrement_strong_count` — manually decrements the strong count of a raw `Arc` pointer; if this brings the count to zero, the value is **dropped and freed** while the raw pointer still exists — any subsequent access is use-after-free; must be exactly balanced with prior increments or clones
+arc_from_raw unsafe_fn_call@src/main.rs:13 warning [info] call to `unsafe fn` `std::sync::Arc::<T>::increment_strong_count` — the function's safety preconditions must be upheld by the caller; verify them at this site
+arc_get_mut_unchecked arc_get_mut_unchecked@src/main.rs:14 warning [warning] `Arc::get_mut_unchecked` — strong count must be exactly 1 and no Weak must be upgrading; also ensure no other Arc/Weak is dropped concurrently — the refcount write races with the returned &mut T (Issue #136322)
+arc_get_mut_unchecked arc_get_mut_unchecked@src/main.rs:20 warning [warning] `Rc::get_mut_unchecked` — strong count must be exactly 1 and no Weak must be upgrading; also ensure no Rc clone is dropped for the borrow duration — a concurrent refcount decrement to zero while the &mut T is live is unsound (Issue #136322)
+arc_strong_count arc_from_raw@src/main.rs:17 warning [warning] `Arc::decrement_strong_count` — pointer must still be valid; decrement to zero frees the allocation; must be paired with a corresponding increment or into_raw
+arc_strong_count arc_from_raw@src/main.rs:19 warning [warning] `Arc::from_raw` — pointer must come from Arc::into_raw; does NOT increment the count; calling twice on the same pointer creates two Arcs that will double-free on drop
+arc_strong_count arc_from_raw@src/main.rs:28 warning [warning] `Rc::decrement_strong_count` — pointer must still be valid; decrement to zero frees the allocation; must be paired with a corresponding increment or into_raw; Rc is not thread-safe, this operation must be on the creating thread
+arc_strong_count arc_from_raw@src/main.rs:29 warning [warning] `Rc::from_raw` — pointer must come from Rc::into_raw; does NOT increment the count; calling twice on the same pointer causes double-free on drop
+arc_strong_count arc_strong_count@src/main.rs:17 warning [warning] `Arc::decrement_strong_count` — manually decrements the strong count of a raw `Arc` pointer; if this brings the count to zero, the value is **dropped and freed** while the raw pointer still exists — any subsequent access is use-after-free; must be exactly balanced with prior increments or clones
+arc_strong_count arc_strong_count@src/main.rs:28 warning [warning] `Rc::decrement_strong_count` — manually decrements the strong count of a raw `Rc` pointer; if this brings the count to zero, the value is **dropped and freed** while the raw pointer still exists — any subsequent access is use-after-free; must be exactly balanced with prior increments or clones
+arc_strong_count unsafe_fn_call@src/main.rs:15 warning [info] call to `unsafe fn` `std::sync::Arc::<T>::increment_strong_count` — the function's safety preconditions must be upheld by the caller; verify them at this site
+arc_strong_count unsafe_fn_call@src/main.rs:27 warning [info] call to `unsafe fn` `std::rc::Rc::<T>::increment_strong_count` — the function's safety preconditions must be upheld by the caller; verify them at this site
+arch_intrinsic@aarch64-apple-darwin arch_intrinsic@src/main.rs:10 warning [warning] `vaddvq_s32` (AArch64 intrinsic) — requires the correct CPU feature to be active (missing feature → SIGILL); pointer-based intrinsics require correct alignment and valid memory; use `is_x86_feature_detected!()` or `#[target_feature(enable)]` to guard
+arch_intrinsic@aarch64-apple-darwin arch_intrinsic@src/main.rs:9 warning [warning] `vld1q_s32` (AArch64 intrinsic) — requires the correct CPU feature to be active (missing feature → SIGILL); pointer-based intrinsics require correct alignment and valid memory; use `is_x86_feature_detected!()` or `#[target_feature(enable)]` to guard
+arch_intrinsic@aarch64-apple-darwin target_feature_call@src/main.rs:10 warning [warning] `std::arch::aarch64::vaddvq_s32` requires CPU feature(s) [neon] — calling without the feature enabled is UB (SIGILL or wrong results); guard with `is_x86_feature_detected!("neon")` or equivalent before this call
+arch_intrinsic@aarch64-apple-darwin target_feature_call@src/main.rs:9 warning [warning] `std::arch::aarch64::vld1q_s32` requires CPU feature(s) [neon] — calling without the feature enabled is UB (SIGILL or wrong results); guard with `is_x86_feature_detected!("neon")` or equivalent before this call
+arch_intrinsic@x86_64-unknown-linux-gnu arch_intrinsic@src/main.rs:19 warning [warning] `_mm_set_epi32` (x86/x86_64 intrinsic) — requires the correct CPU feature to be active (missing feature → SIGILL); pointer-based intrinsics require correct alignment and valid memory; use `is_x86_feature_detected!()` or `#[target_feature(enable)]` to guard
+arch_intrinsic@x86_64-unknown-linux-gnu arch_intrinsic@src/main.rs:20 warning [warning] `_mm_set_epi32` (x86/x86_64 intrinsic) — requires the correct CPU feature to be active (missing feature → SIGILL); pointer-based intrinsics require correct alignment and valid memory; use `is_x86_feature_detected!()` or `#[target_feature(enable)]` to guard
+arch_intrinsic@x86_64-unknown-linux-gnu arch_intrinsic@src/main.rs:21 warning [warning] `_mm_add_epi32` (x86/x86_64 intrinsic) — requires the correct CPU feature to be active (missing feature → SIGILL); pointer-based intrinsics require correct alignment and valid memory; use `is_x86_feature_detected!()` or `#[target_feature(enable)]` to guard
+arch_intrinsic@x86_64-unknown-linux-gnu mem_transmute@src/main.rs:22 warning [warning] `mem::transmute` (`std::arch::x86_64::__m128i` → `[i32; 4]`) — verify alignment of both types, validity of all bit patterns in the target type, and repr-stability if either type is repr(Rust)
+arch_intrinsic@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:19 warning [warning] `std::arch::x86_64::_mm_set_epi32` requires CPU feature(s) [sse, sse2] — calling without the feature enabled is UB (SIGILL or wrong results); guard with `is_x86_feature_detected!("sse")` or equivalent before this call
+arch_intrinsic@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:20 warning [warning] `std::arch::x86_64::_mm_set_epi32` requires CPU feature(s) [sse, sse2] — calling without the feature enabled is UB (SIGILL or wrong results); guard with `is_x86_feature_detected!("sse")` or equivalent before this call
+arch_intrinsic@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:21 warning [warning] `std::arch::x86_64::_mm_add_epi32` requires CPU feature(s) [sse, sse2] — calling without the feature enabled is UB (SIGILL or wrong results); guard with `is_x86_feature_detected!("sse")` or equivalent before this call
+arrayvec_unchecked arrayvec_unchecked@src/main.rs:14 warning [warning] `ArrayVec::into_inner_unchecked` — the vector must be completely full (len == CAP) before calling; trailing uninitialized slots become uninitialized `T` values in the returned array (UB); use `into_inner()` for the checked version
+ascii_unchecked ascii_unchecked@src/main.rs:13 warning [warning] `char::as_ascii_unchecked` — char must have code point < 128 (ASCII); non-ASCII chars have no ascii::Char representation — this call is UB for them; use char::as_ascii() which returns Option
+ascii_unchecked ascii_unchecked@src/main.rs:17 warning [warning] `str::as_ascii_unchecked` — every byte in the string must be valid ASCII (< 128); a single non-ASCII byte is UB; use str::as_ascii() which returns Option
+ascii_unchecked ascii_unchecked@src/main.rs:21 warning [warning] `u8::as_ascii_unchecked` — byte must be < 128 (valid ASCII); a byte >= 128 has no ascii::Char representation — this call is UB for non-ASCII bytes; use u8::as_ascii() which returns Option
+ascii_unchecked ascii_unchecked@src/main.rs:9 warning [warning] `ascii::Char::digit_unchecked` — argument must be in 0..=9; any other value produces an invalid ascii::Char (UB); use Char::from_u8 or explicit matching instead
+ascii_unchecked_safe ascii_unchecked@src/main.rs:14 warning [warning] `ascii::Char::from_u8_unchecked` — byte must be < 128; values >= 128 are not valid ASCII and produce an ascii::Char with an invalid bit pattern (UB); use from_u8() instead
+assume_init assume_init@src/main.rs:6 warning [warning] `assume_init` — all bytes must be fully initialized before calling `assume_init`; reading uninitialized memory is immediate UB
+atomic_from_ptr atomic_from_ptr@src/main.rs:10 warning [warning] `Atomic::from_ptr` — pointer must be non-null, aligned, valid for the reference lifetime, and must not be aliased by non-atomic accesses; concurrent non-atomic access to the same memory is a data race (UB)
+atomic_from_ptr atomic_from_ptr@src/main.rs:6 warning [warning] `Atomic::from_ptr` — pointer must be non-null, aligned, valid for the reference lifetime, and must not be aliased by non-atomic accesses; concurrent non-atomic access to the same memory is a data race (UB)
+atomic_ptr_arith atomic_ptr_arith@src/main.rs:14 warning [info] `AtomicPtr::fetch_ptr_sub` — atomically subtracts val*size_of::<T>() from the pointer; result must not go before the start of the allocation — dereferencing such a result is UB; unit is T elements, not bytes
+atomic_ptr_arith atomic_ptr_arith@src/main.rs:9 warning [info] `AtomicPtr::fetch_ptr_add` — atomically adds val*size_of::<T>() to the pointer; the result must remain within the same allocation (or one byte past its end) — dereferencing an out-of-bounds result is UB; unit is T elements, not bytes
+binary_heap_unsafe binary_heap_unsafe@src/main.rs:13 warning [warning] `BinaryHeap::as_mut_slice` — any write through the returned slice must leave a valid max-heap; if the heap property is violated, all subsequent pop/push/peek operations silently return wrong results; restore with rebuild() if needed
+binary_heap_unsafe binary_heap_unsafe@src/main.rs:21 warning [warning] `BinaryHeap::from_raw_vec` — the Vec's elements must already satisfy the max-heap invariant; if not, subsequent heap operations produce incorrect results silently; use `BinaryHeap::from(vec)` to re-heapify safely in O(n)
+bitvec_unchecked bitvec_unchecked@src/main.rs:21 warning [warning] `BitSlice::set_unchecked` — sets a bit without checking that index < self.len(); out-of-bounds access writes into adjacent storage words (UB); use index-checked bit assignment instead
+bitvec_unchecked bitvec_unchecked@src/main.rs:24 warning [warning] `BitSlice::replace_unchecked` — replaces a bit without checking that index < self.len(); out-of-bounds access is immediate UB; use the checked replace() method instead
+bitvec_unchecked bitvec_unchecked@src/main.rs:28 warning [warning] `copy_within_unchecked` — copies bits (or elements) within the slice without verifying that src and dest ranges are in-bounds; out-of-bounds access is UB; use copy_within() for the checked variant
+bitvec_unchecked from_bytes_unchecked@src/main.rs:32 warning [warning] `bitvec::slice::BitSlice::<T, O>::from_slice_unchecked` — bytes must be properly aligned for the target type, fully initialized, and contain a valid bit pattern; misaligned or invalid bytes are immediate UB; use the checked variant (returns Result/Option) for untrusted data
+bitvec_unchecked from_bytes_unchecked@src/main.rs:36 warning [warning] `bitvec::slice::from_raw_parts_unchecked` — bytes must be properly aligned for the target type, fully initialized, and contain a valid bit pattern; misaligned or invalid bytes are immediate UB; use the checked variant (returns Result/Option) for untrusted data
+bitvec_unchecked nonzero_new_unchecked@src/main.rs:11 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+bitvec_unchecked nonzero_new_unchecked@src/main.rs:14 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+bitvec_unchecked nonzero_new_unchecked@src/main.rs:17 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+bitvec_unchecked nonzero_new_unchecked@src/main.rs:8 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+borrowed_cursor_advance borrowed_cursor_advance@src/main.rs:14 warning [warning] `BorrowedCursor::advance(n)` — the first `n` bytes of the cursor's unfilled region must be fully initialized before this call; advancing without writing exposes uninitialized bytes to the caller; `n` must also be <= self.capacity()
+box_from_raw box_from_raw@src/lib.rs:15 warning [warning] `Box::from_raw` — pointer must come from `Box::into_raw` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+box_from_raw box_from_raw@src/lib.rs:16 warning [warning] `Box::from_raw` — pointer must come from `Box::into_raw` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+box_from_raw box_from_raw@src/lib.rs:24 warning [warning] `Box::from_non_null` — pointer must come from `Box::into_raw` for the same T; NonNull must have been produced by `Box::into_non_null` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+box_from_raw box_from_raw@src/lib.rs:8 warning [warning] `Box::from_raw` — pointer must come from `Box::into_raw` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+btree_cursor_unchecked btree_cursor_unchecked@src/main.rs:19 warning [warning] `CursorMut::insert_after_unchecked` — key must not already exist in the map; key must be greater than all keys before the cursor and less than the key immediately after; invariant violation silently corrupts the BTree structure
+btree_cursor_unchecked btree_cursor_unchecked@src/main.rs:25 warning [warning] `CursorMut::insert_before_unchecked` — key must not already exist in the map; key must be greater than the key immediately before the cursor and less than all keys after; invariant violation silently corrupts the BTree structure
+btree_cursor_unchecked btree_cursor_unchecked@src/main.rs:30 warning [warning] `CursorMut::with_mutable_key` — returns CursorMutKey which allows direct mutation of keys; caller must maintain the BTree invariant: keys must remain in sorted order and be unique after any mutation; violating the ordering silently corrupts traversal and all subsequent map operations (nightly feature `btree_cursors`, tracking issue #107540)
+bytemuck_unsafe_impl bytemuck_unsafe_impl@src/main.rs:13 warning [warning] `unsafe impl bytemuck::Pod` — T must have no padding bytes and every possible bit sequence must be a valid T; pointer/reference fields and enums with limited discriminants cannot implement Pod; use bytemuck::derive(Pod) for struct verification
+bytemuck_unsafe_impl bytemuck_unsafe_impl@src/main.rs:14 warning [warning] `unsafe impl bytemuck::Zeroable` — the all-zeros bit pattern must be a valid T; references, NonNull, Box, and types with invalid-zero-value invariants (NonZero*) cannot be Zeroable; derive with #[derive(Zeroable)] to let bytemuck verify the layout
+bytes_buf bytes_buf@src/main.rs:25 warning [warning] `BufMut::advance_mut` — the first cnt bytes of the unfilled region must be fully initialized BEFORE this call; unwritten bytes become visible to buffer readers (UB); cnt must be <= remaining_mut(); prefer put_slice/put_bytes which write and advance atomically
+bytes_buf bytes_buf@src/main.rs:9 warning [warning] `BufMut::advance_mut` — the first cnt bytes of the unfilled region must be fully initialized BEFORE this call; unwritten bytes become visible to buffer readers (UB); cnt must be <= remaining_mut(); prefer put_slice/put_bytes which write and advance atomically
+bytes_buf ptr_arith@src/main.rs:23 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+bytes_buf ptr_write@src/main.rs:22 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+bytes_buf ptr_write@src/main.rs:23 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+cast_away_const cast_away_const@src/main.rs:22 warning [warning] `*_6 = ...` writes through a `*mut T` obtained by casting a `*const T`; if the pointee is not inside an `UnsafeCell`, this is UB (aliased mutation without interior mutability). Common cause: `Arc::as_ptr() as *mut T` or `&T as *const T as *mut T`.
+cast_away_const cast_away_const@src/main.rs:28 warning [warning] `write(_10, ...)` writes through a `*mut T` obtained by casting a `*const T`; if the pointee is not inside an `UnsafeCell`, this is UB (aliased mutation). Common cause: `Arc::as_ptr() as *mut T` or `&T as *const T as *mut T`.
+cast_away_const ptr_write@src/main.rs:28 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+cast_away_const raw_ptr_deref@src/main.rs:22 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+cast_away_const_safe cast_away_const@src/main.rs:11 warning [warning] `*_5 = ...` writes through a `*mut T` obtained by casting a `*const T`; if the pointee is not inside an `UnsafeCell`, this is UB (aliased mutation without interior mutability). Common cause: `Arc::as_ptr() as *mut T` or `&T as *const T as *mut T`.
+cast_away_const_safe raw_ptr_deref@src/main.rs:11 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+char_from_u32_unchecked char_from_u32_unchecked@src/main.rs:16 warning [error] `char::from_u32_unchecked` — value must be a valid Unicode scalar: 0x0..=0xD7FF or 0xE000..=0x10FFFF; surrogates (0xD800..=0xDFFF) and values > 0x10FFFF are UB; use `char::from_u32` (returns Option) instead (this call's arguments violate `scalar`)
+char_from_u32_unchecked char_from_u32_unchecked@src/main.rs:5 warning [warning] `char::from_u32_unchecked` — value must be a valid Unicode scalar: 0x0..=0xD7FF or 0xE000..=0x10FFFF; surrogates (0xD800..=0xDFFF) and values > 0x10FFFF are UB; use `char::from_u32` (returns Option) instead
+clone_to_uninit_call assume_init@src/main.rs:14 warning [warning] `assume_init` — all bytes must be fully initialized before calling `assume_init`; reading uninitialized memory is immediate UB
+clone_to_uninit_call clone_to_uninit_call@src/main.rs:11 warning [warning] `clone_to_uninit` — dst must be non-null, aligned, and valid for size_of_val(src) bytes; dst must NOT hold an initialized value (the old value will not be dropped — leak if initialized); if the clone panics, dst is partially initialized — UB to use afterward
+clone_to_uninit_impl assume_init@src/main.rs:21 warning [warning] `assume_init` — all bytes must be fully initialized before calling `assume_init`; reading uninitialized memory is immediate UB
+clone_to_uninit_impl clone_to_uninit_call@src/main.rs:20 warning [warning] `clone_to_uninit` — dst must be non-null, aligned, and valid for size_of_val(src) bytes; dst must NOT hold an initialized value (the old value will not be dropped — leak if initialized); if the clone panics, dst is partially initialized — UB to use afterward
+clone_to_uninit_impl clone_to_uninit_impl@src/main.rs:11 warning [warning] `unsafe impl CloneToUninit` — `clone_to_uninit` must fully initialize `dst` (aligned, correct size_of_val); partial initialization followed by a panic path is UB; the caller will call `assume_init` on `dst`
+clone_to_uninit_impl ptr_write@src/main.rs:13 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+clone_to_uninit_uaf use_after_free@src/main.rs:11 warning [warning] use-after-free: write through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+cross_fn_double_free unsafe_fn_call@src/main.rs:37 warning [info] call to `unsafe fn` `deallocate` — the function's safety preconditions must be upheld by the caller; verify them at this site
+cross_fn_double_free use_after_free@src/main.rs:31 warning [warning] freeing a pointer that still aliases memory owned by a live value (e.g. `&mut self`'s buffer) — the owner is left with a dangling pointer; double-free when it is dropped
+cross_fn_double_free vec_from_raw_parts@src/main.rs:14 warning [warning] `Vec::from_raw_parts` — ptr must come from the same allocator, len ≤ cap, cap must match the allocation exactly, first len elements must be initialized, and the pointer must not be used again after this call
+crossbeam_epoch crossbeam_epoch@src/main.rs:23 warning [warning] `Atomic::into_owned` — the Atomic must hold a valid non-null owned pointer; caller takes exclusive ownership — no other thread may read or write this Atomic concurrently; null Atomic causes UB; the Owned must eventually be reclaimed (defer_destroy) or the allocation leaks
+crossbeam_epoch crossbeam_epoch@src/main.rs:26 warning [warning] `Owned::into_shared` — the Owned is consumed (caller no longer owns it); the returned Shared must not outlive the Guard's epoch; caller is responsible for ensuring the object is later reclaimed via defer_destroy to avoid memory leaks
+crossbeam_epoch unsafe_fn_call@src/main.rs:13 warning [info] call to `unsafe fn` `crossbeam_epoch::Shared::<'g, T>::deref` — the function's safety preconditions must be upheld by the caller; verify them at this site
+crossbeam_epoch unsafe_fn_call@src/main.rs:17 warning [info] call to `unsafe fn` `crossbeam_epoch::Shared::<'g, T>::as_ref` — the function's safety preconditions must be upheld by the caller; verify them at this site
+cstr_from_bytes_unchecked cstr_from_bytes_unchecked@src/main.rs:6 warning [warning] `CStr::from_bytes_with_nul_unchecked` — bytes must end with exactly one \0 byte and contain no interior nuls; missing terminator causes buffer overread, interior nuls silently truncate C strings; use `CStr::from_bytes_with_nul` (returns Result) instead
+cstr_from_bytes_unchecked cstr_from_ptr@src/main.rs:6 warning [warning] `CStr::from_bytes_with_nul_unchecked` — bytes must end with exactly one b'\0' and contain no interior null bytes; use CStr::from_bytes_with_nul (returns Result) instead
+cstr_from_ptr cstr_from_bytes_unchecked@src/main.rs:11 warning [warning] `CStr::from_bytes_with_nul_unchecked` — bytes must end with exactly one \0 byte and contain no interior nuls; missing terminator causes buffer overread, interior nuls silently truncate C strings; use `CStr::from_bytes_with_nul` (returns Result) instead
+cstr_from_ptr cstr_from_ptr@src/main.rs:11 warning [warning] `CStr::from_bytes_with_nul_unchecked` — bytes must end with exactly one b'\0' and contain no interior null bytes; use CStr::from_bytes_with_nul (returns Result) instead
+cstr_from_ptr cstr_from_ptr@src/main.rs:15 warning [warning] `CString::from_vec_unchecked` — bytes must contain no null bytes (interior or trailing); use CString::new (returns Result) instead
+cstr_from_ptr cstr_from_ptr@src/main.rs:7 warning [warning] `CStr::from_ptr` — ptr must be non-null, point to a valid null-terminated C string, and remain valid for the returned &CStr's lifetime; embedded null bytes silently truncate the string (path injection risk)
+cstr_from_ptr cstring_as_ptr@src/main.rs:15 warning [warning] `CString::from_vec_unchecked` — bytes must not contain interior nul bytes; if they do, C functions receiving the pointer will stop at the first nul, causing truncation or security-relevant null-byte injection (e.g. in path construction); use `CString::new` for the checked version
+cstr_from_ptr cstring_from_vec_unchecked@src/main.rs:15 warning [warning] `CString::from_vec_unchecked` — the byte vector must contain no interior nul bytes (0x00); any embedded nul will silently truncate the string when passed to C APIs, causing logic errors or path-traversal vulnerabilities; use `CString::new` for the checked alternative
+cstring_as_ptr cstr_from_ptr@src/main.rs:15 warning [warning] `CString::from_vec_unchecked` — bytes must contain no null bytes (interior or trailing); use CString::new (returns Result) instead
+cstring_as_ptr cstring_as_ptr@src/main.rs:15 warning [warning] `CString::from_vec_unchecked` — bytes must not contain interior nul bytes; if they do, C functions receiving the pointer will stop at the first nul, causing truncation or security-relevant null-byte injection (e.g. in path construction); use `CString::new` for the checked version
+cstring_as_ptr cstring_from_vec_unchecked@src/main.rs:15 warning [warning] `CString::from_vec_unchecked` — the byte vector must contain no interior nul bytes (0x00); any embedded nul will silently truncate the string when passed to C APIs, causing logic errors or path-traversal vulnerabilities; use `CString::new` for the checked alternative
+cstring_double_free ownership_double_free@src/main.rs:11 warning [warning] `CString::from_raw` called on a pointer that was already reconstituted on this path — double-free
+cstring_double_free use_after_free@src/main.rs:11 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+cstring_from_raw cstring_from_raw@src/main.rs:6 warning [warning] `CString::from_raw` — ptr must have been obtained from `CString::into_raw` with the same allocator; do not call twice (double-free); do not use ptr after this call (use-after-free); buffer must be unmodified with nul terminator intact
+cstring_from_vec_unchecked cstr_from_ptr@src/main.rs:12 warning [warning] `CString::from_vec_with_nul_unchecked` — bytes must contain exactly one null byte and it must be the last byte; use CString::from_vec_with_nul (returns Result) instead
+cstring_from_vec_unchecked cstr_from_ptr@src/main.rs:7 warning [warning] `CString::from_vec_unchecked` — bytes must contain no null bytes (interior or trailing); use CString::new (returns Result) instead
+cstring_from_vec_unchecked cstring_as_ptr@src/main.rs:12 warning [warning] `CString::from_vec_with_nul_unchecked` — bytes must end with exactly one nul byte and contain no interior nuls; violating either condition causes C callers to truncate or overflow; use `CString::from_vec_with_nul` for the checked version (returns Result)
+cstring_from_vec_unchecked cstring_as_ptr@src/main.rs:7 warning [warning] `CString::from_vec_unchecked` — bytes must not contain interior nul bytes; if they do, C functions receiving the pointer will stop at the first nul, causing truncation or security-relevant null-byte injection (e.g. in path construction); use `CString::new` for the checked version
+cstring_from_vec_unchecked cstring_from_vec_unchecked@src/main.rs:12 warning [warning] `CString::from_vec_with_nul_unchecked` — the vector must end with exactly one 0x00 byte and have no interior nuls; missing or misplaced terminator produces a `CString` that violates C-string invariants, causing UB in any C API that reads until the first nul; use `CString::from_vec_with_nul` for the checked alternative
+cstring_from_vec_unchecked cstring_from_vec_unchecked@src/main.rs:7 warning [warning] `CString::from_vec_unchecked` — the byte vector must contain no interior nul bytes (0x00); any embedded nul will silently truncate the string when passed to C APIs, causing logic errors or path-traversal vulnerabilities; use `CString::new` for the checked alternative
+ctlz_nonzero ctlz_nonzero@src/main.rs:6 warning [warning] `ctlz_nonzero` — input must be non-zero; passing 0 produces LLVM poison that propagates silently through subsequent computations; safe alternative: `u32::leading_zeros()` or `NonZeroU32::leading_zeros()` (nightly `core_intrinsics`)
+ctlz_nonzero ctlz_nonzero@src/main.rs:7 warning [warning] `ctlz_nonzero` — input must be non-zero; passing 0 produces LLVM poison that propagates silently through subsequent computations; safe alternative: `u32::leading_zeros()` or `NonZeroU32::leading_zeros()` (nightly `core_intrinsics`)
+ctlz_nonzero ctlz_nonzero@src/main.rs:8 warning [warning] `cttz_nonzero` — input must be non-zero; passing 0 produces LLVM poison; safe alternative: `u32::trailing_zeros()` or `NonZeroU32::trailing_zeros()` (nightly `core_intrinsics`)
+ctlz_nonzero ctlz_nonzero@src/main.rs:9 warning [warning] `cttz_nonzero` — input must be non-zero; passing 0 produces LLVM poison; safe alternative: `u32::trailing_zeros()` or `NonZeroU32::trailing_zeros()` (nightly `core_intrinsics`)
+ctlz_nonzero precond_violation@src/main.rs:16 warning [warning] `count_bits` requires arg[0] to be nonzero, but the value is not provably nonzero at this call site; `count_bits` is a safe function that internally calls unsafe code without verifying this precondition — the caller can trigger UB without writing `unsafe`
+downcast_unchecked downcast_unchecked@src/main.rs:12 warning [warning] `downcast_unchecked` on `Rc<dyn Any>` (or `dyn Any`) — caller must guarantee the actual runtime type is exactly T; a type mismatch produces a reference to the wrong type (type-confusion UB); use the checked downcast or `Any::is::<T>()` guard first
+downcast_unchecked downcast_unchecked@src/main.rs:8 warning [warning] `downcast_unchecked` on `Box<dyn Any>` (or `dyn Any`) — caller must guarantee the actual runtime type is exactly T; a type mismatch produces a reference to the wrong type (type-confusion UB); use the checked downcast or `Any::is::<T>()` guard first
+downcast_unchecked_ref downcast_unchecked@src/main.rs:14 warning [warning] `downcast_unchecked_mut` on `Box<dyn Any>` (or `dyn Any`) — caller must guarantee the actual runtime type is exactly T; a type mismatch produces a reference to the wrong type (type-confusion UB); use the checked downcast or `Any::is::<T>()` guard first
+downcast_unchecked_ref downcast_unchecked@src/main.rs:8 warning [warning] `downcast_unchecked_ref` on `Box<dyn Any>` (or `dyn Any`) — caller must guarantee the actual runtime type is exactly T; a type mismatch produces a reference to the wrong type (type-confusion UB); use the checked downcast or `Any::is::<T>()` guard first
+downcast_unchecked_safe downcast_unchecked@src/main.rs:15 warning [warning] `downcast_unchecked` on `Box<dyn Any>` (or `dyn Any`) — caller must guarantee the actual runtime type is exactly T; a type mismatch produces a reference to the wrong type (type-confusion UB); use the checked downcast or `Any::is::<T>()` guard first
+env_set_var env_set_var@src/main.rs:4 warning [warning] `env::set_var` — not thread-safe on POSIX: concurrent reads of the environment (from any thread, signal handler, or C code) are a data race; only safe before the first `thread::spawn` call; prefer `Command::env` to set vars for child processes
+env_set_var env_set_var@src/main.rs:7 warning [warning] `env::remove_var` — not thread-safe on POSIX: concurrent reads of the environment (from any thread, signal handler, or C code) are a data race; only safe before the first `thread::spawn` call; prefer `Command::env_remove` to remove vars for child processes
+env_set_var_concurrent env_set_var@src/main.rs:14 warning [error] CONCURRENT: `env::set_var` called after `thread::spawn` — not thread-safe on POSIX: concurrent reads of the environment (from any thread, signal handler, or C code) are a data race; only safe before the first `thread::spawn` call; prefer `Command::env` to set vars for child processes (thread-safety violation confirmed by dataflow)
+env_set_var_safe env_set_var@src/main.rs:9 warning [warning] `env::set_var` — not thread-safe on POSIX: concurrent reads of the environment (from any thread, signal handler, or C code) are a data race; only safe before the first `thread::spawn` call; prefer `Command::env` to set vars for child processes
+epoch_guard_safe unsafe_fn_call@src/main.rs:11 warning [info] call to `unsafe fn` `crossbeam_epoch::Shared::<'g, T>::as_ref` — the function's safety preconditions must be upheld by the caller; verify them at this site
+fast_float_arith fast_float_arith@src/main.rs:11 warning [warning] `fsub_fast` — both operands must be finite and non-NaN; the optimizer may assume the result is never ±Inf or NaN; UB if either operand violates this (nightly `core_intrinsics`)
+fast_float_arith fast_float_arith@src/main.rs:13 warning [warning] `fmul_fast` — both operands must be finite and non-NaN; multiplicative overflow to ±Inf is UB because the optimizer assumes finite results (nightly `core_intrinsics`)
+fast_float_arith fast_float_arith@src/main.rs:15 warning [warning] `fdiv_fast` — both operands must be finite and non-NaN, divisor must be non-zero; a zero divisor produces ±Inf which is UB under the `ninf` assumption; the optimizer may miscompile surrounding code on this assumption (nightly `core_intrinsics`)
+fast_float_arith fast_float_arith@src/main.rs:17 warning [warning] `frem_fast` — both operands must be finite and non-NaN, divisor must be non-zero; `rem` of a zero divisor is NaN which violates the `nnan` assumption — UB (nightly `core_intrinsics`)
+fast_float_arith fast_float_arith@src/main.rs:9 warning [warning] `fadd_fast` — both operands must be finite and non-NaN; uses LLVM `fast` flags (nnan + ninf + nsz), allowing the optimizer to assume finite results; NaN or Inf inputs are UB (nightly `core_intrinsics`)
+fast_float_arith_safe fast_float_arith@src/main.rs:13 warning [warning] `fadd_fast` — both operands must be finite and non-NaN; uses LLVM `fast` flags (nnan + ninf + nsz), allowing the optimizer to assume finite results; NaN or Inf inputs are UB (nightly `core_intrinsics`)
+field_owned_double_free into_raw@src/main.rs:27 warning [info] `Box::into_raw` — leaks the Box; the pointer must be passed to exactly one `Box::from_raw` call with the same T; forgetting to call `from_raw` leaks memory; calling it twice causes double-free
+field_owned_double_free mem_forget@src/main.rs:32 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+field_owned_double_free ownership_double_free@src/main.rs:20 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+field_owned_double_free ownership_double_free@src/main.rs:32 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+field_owned_double_free use_after_free@src/main.rs:20 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+field_owned_double_free use_after_free@src/main.rs:32 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+float_to_int_unchecked float_to_int_unchecked@src/main.rs:4 warning [warning] `to_int_unchecked` — value must be finite (not NaN, not infinite) and fit within the target integer type's range when truncated toward zero; NaN and out-of-range values are immediate UB
+float_to_int_unchecked float_to_int_unchecked@src/main.rs:8 warning [warning] `to_int_unchecked` — value must be finite (not NaN, not infinite) and fit within the target integer type's range when truncated toward zero; NaN and out-of-range values are immediate UB
+float_to_int_unchecked_safe float_to_int_unchecked@src/main.rs:10 warning [warning] `to_int_unchecked` — value must be finite (not NaN, not infinite) and fit within the target integer type's range when truncated toward zero; NaN and out-of-range values are immediate UB
+flow_ownership ownership_double_free@src/main.rs:9 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+flow_ownership use_after_free@src/main.rs:9 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+flow_ownership_leak into_raw@src/main.rs:11 warning [info] `Box::into_raw` — leaks the Box; the pointer must be passed to exactly one `Box::from_raw` call with the same T; forgetting to call `from_raw` leaks memory; calling it twice causes double-free
+flow_ownership_leak into_raw@src/main.rs:4 warning [info] `Box::into_raw` — leaks the Box; the pointer must be passed to exactly one `Box::from_raw` call with the same T; forgetting to call `from_raw` leaks memory; calling it twice causes double-free
+flow_ownership_leak ownership_leak@src/main.rs:14 warning [warning] raw pointer obtained from `into_raw` is never reconstituted via `from_raw` — memory leak
+flow_ownership_leak ownership_leak@src/main.rs:19 warning [warning] raw pointer obtained from `into_raw` is never reconstituted via `from_raw` — memory leak
+fnptr_uaf box_from_raw@src/main.rs:7 warning [warning] `Box::from_raw` — pointer must come from `Box::into_raw` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+fnptr_uaf unsafe_fn_ptr@src/main.rs:14 warning [warning] call through `unsafe fn` pointer (`unsafe fn(*mut u32)`) — verify the pointer is non-null and valid, the ABI matches the callee exactly, and any required library/module is still loaded; a null or ABI-mismatched fn pointer call is immediate UB
+fnptr_uaf use_after_free@src/main.rs:16 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+foreign_fn foreign_fn@src/main.rs:8 warning [warning] `abs` is a foreign (`extern`) function — verify ABI match, pointer validity, buffer sizes, ownership transfer, error-code handling, and thread-safety per the foreign API contract
+from_bytes_unchecked_safe from_bytes_unchecked@src/main.rs:12 warning [warning] `regex_automata::dfa::dense::DFA::<&'a [u32]>::from_bytes_unchecked` — bytes must be properly aligned for the target type, fully initialized, and contain a valid bit pattern; misaligned or invalid bytes are immediate UB; use the checked variant (returns Result/Option) for untrusted data
+global_alloc_impl global_alloc_impl@src/main.rs:6 warning [warning] `unsafe impl GlobalAlloc` — verify: alloc returns null on failure (never panics), returned pointer is correctly aligned, dealloc receives the exact layout used for alloc, realloc invalidates old pointer on both success and failure; incorrect impl corrupts all heap allocations in the process
+global_alloc_impl raw_allocator@src/main.rs:13 warning [warning] `dealloc` — pointer must have been allocated by this allocator with the exact same layout; must not be used after this call (use-after-free); must be called exactly once (double-free)
+global_alloc_impl raw_allocator@src/main.rs:9 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+global_alloc_impl_safe global_alloc_impl@src/main.rs:11 warning [warning] `unsafe impl GlobalAlloc` — verify: alloc returns null on failure (never panics), returned pointer is correctly aligned, dealloc receives the exact layout used for alloc, realloc invalidates old pointer on both success and failure; incorrect impl corrupts all heap allocations in the process
+global_alloc_impl_safe raw_allocator@src/main.rs:14 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+global_alloc_impl_safe raw_allocator@src/main.rs:17 warning [warning] `dealloc` — pointer must have been allocated by this allocator with the exact same layout; must not be used after this call (use-after-free); must be called exactly once (double-free)
+hashbrown_map_unchecked disjoint_unchecked_mut@src/main.rs:25 warning [warning] `get_many_unchecked_mut` — all keys must be pairwise distinct; duplicate keys produce aliased `&mut T` references (immediate UB); use the checked variant (returns Err/None on duplicate keys)
+hashbrown_map_unchecked disjoint_unchecked_mut@src/main.rs:30 warning [warning] `get_many_key_value_unchecked_mut` — all keys must be pairwise distinct; duplicate keys produce aliased `&mut T` references (immediate UB); use the checked variant (returns Err/None on duplicate keys)
+hashbrown_map_unchecked hashbrown_map_unchecked@src/main.rs:10 warning [warning] `HashMap::insert_unique_unchecked` — inserts without checking for duplicate keys — if the key already exists, two entries with the same key are created, causing future lookups to return either one (logical UB); use insert() or entry() instead
+hashbrown_map_unchecked hashbrown_map_unchecked@src/main.rs:17 warning [warning] `HashSet::insert_unique_unchecked` — inserts without checking for duplicate values — if the value is already present, the set contains two identical entries, violating uniqueness invariants; use insert() instead
+hashbrown_raw hashbrown_raw@src/main.rs:17 warning [warning] `RawTable::insert_no_grow` — inserts without checking capacity — table must have a free slot; if full, this corrupts control bytes or overwrites an occupied slot (UB); hash must match the key stored in value, or future lookups will miss it; call reserve() before inserting if capacity is uncertain
+hashbrown_raw hashbrown_raw@src/main.rs:20 warning [warning] `Bucket::as_ref` — bucket must be occupied (not erased/empty) — reading an empty bucket is UB (uninitialized memory); bucket pointer is invalidated by any subsequent table resize or rehash (e.g. after insert or reserve)
+hashbrown_raw hashbrown_raw@src/main.rs:24 warning [warning] `Bucket::as_mut` — bucket must be occupied (not erased/empty) — reading an empty bucket is UB (uninitialized memory); no other reference to this element may exist simultaneously (aliased &mut T is UB); bucket pointer is invalidated by any subsequent table resize or rehash
+hashbrown_raw hashbrown_raw@src/main.rs:28 warning [warning] `RawTable::insert_no_grow` — inserts without checking capacity — table must have a free slot; if full, this corrupts control bytes or overwrites an occupied slot (UB); hash must match the key stored in value, or future lookups will miss it; call reserve() before inserting if capacity is uncertain
+hashbrown_raw hashbrown_raw@src/main.rs:29 warning [warning] `RawTable::erase` — marks the bucket as empty but does NOT drop the value — if the value owns heap memory, it leaks; read and drop the value before erasing (or use remove() which returns ownership); after erasing, the bucket pointer is invalid
+hashbrown_raw hashbrown_raw@src/main.rs:32 warning [warning] `RawTable::insert_no_grow` — inserts without checking capacity — table must have a free slot; if full, this corrupts control bytes or overwrites an occupied slot (UB); hash must match the key stored in value, or future lookups will miss it; call reserve() before inserting if capacity is uncertain
+hashbrown_raw hashbrown_raw@src/main.rs:33 warning [warning] `RawTable::remove` — bucket must be occupied; calling on an empty bucket is UB; moves out the value (returns ownership) and marks the slot empty; after calling, the bucket pointer is invalid
+hashbrown_table_disjoint disjoint_unchecked_mut@src/main.rs:12 warning [warning] `get_many_unchecked_mut` — all keys must be pairwise distinct; duplicate keys produce aliased `&mut T` references (immediate UB); use the checked variant (returns Err/None on duplicate keys)
+hashmap_disjoint_unchecked disjoint_unchecked_mut@src/main.rs:16 warning [warning] `get_disjoint_unchecked_mut` — all indices must be in-bounds (< self.len()) and pairwise distinct; duplicate indices produce aliased `&mut T` references (immediate UB); use the checked variant (returns Err/None on overlap)
+heapless_unchecked heapless_unchecked@src/main.rs:14 warning [warning] `push_back_unchecked` — no capacity check — if len == N, pushes past the end of the ring buffer (OOB write, immediate UB); use push_back() → Result
+heapless_unchecked heapless_unchecked@src/main.rs:9 warning [warning] `swap_remove_unchecked` — no bounds check on index — if index >= len, this reads/writes past the end of the inline array (OOB, immediate UB); use swap_remove() which panics on out-of-bounds
+hint_assert_unchecked hint_assert_unchecked@src/main.rs:4 warning [warning] `hint::assert_unchecked` — the condition must ALWAYS be true; if ever false, the optimizer may silently miscompile surrounding code (no panic, no error — pure UB); use `assert!` unless the invariant is provably unbreakable
+hint_assert_unchecked hint_assert_unchecked@src/main.rs:5 warning [warning] `hint::assert_unchecked` — the condition must ALWAYS be true; if ever false, the optimizer may silently miscompile surrounding code (no panic, no error — pure UB); use `assert!` unless the invariant is provably unbreakable
+hint_assert_unchecked_safe hint_assert_unchecked@src/main.rs:11 warning [warning] `hint::assert_unchecked` — the condition must ALWAYS be true; if ever false, the optimizer may silently miscompile surrounding code (no panic, no error — pure UB); use `assert!` unless the invariant is provably unbreakable
+http_unchecked http_unchecked@src/main.rs:8 warning [warning] `HeaderValue::from_maybe_shared_unchecked` — skips byte validation; bytes outside visible ASCII or containing \r\n enable HTTP header injection (CRLF injection / response splitting); in release builds the debug-mode panic is silently absent; use from_bytes() or from_str() instead
+inline_asm inline_asm@src/main.rs:7 warning [warning] `asm!` — verify all register constraints, clobbers, memory effects, and control-flow options; incorrect assembly silently corrupts registers, stack, or memory without any indication from Rust
+inline_asm_safe inline_asm@src/main.rs:11 warning [warning] `asm!` — verify all register constraints, clobbers, memory effects, and control-flow options; incorrect assembly silently corrupts registers, stack, or memory without any indication from Rust
+into_raw into_raw@src/main.rs:11 warning [info] `Box::into_raw` — leaks the Box; the pointer must be passed to exactly one `Box::from_raw` call with the same T; forgetting to call `from_raw` leaks memory; calling it twice causes double-free
+into_raw into_raw@src/main.rs:17 warning [info] `Arc::into_raw` — leaks the Arc without decrementing the refcount; the pointer represents one logical Arc that MUST be reconstituted via `Arc::from_raw` exactly once
+into_raw into_raw@src/main.rs:23 warning [info] `Vec::into_raw_parts` — leaks the Vec and returns (ptr, len, cap); must be reconstituted via Vec::from_raw_parts with the same T, exact len/cap, and the global allocator; forgetting leaks memory; wrong cap causes heap corruption on drop; stable since Rust 1.93
+into_raw into_raw@src/main.rs:37 warning [info] `Box::leak` — intentionally leaks the Box, returning a `&'static mut T`; the allocation is never freed unless reclaimed via `Box::from_raw` — use only when a 'static lifetime is genuinely required (e.g. initializing global state); the returned reference has the same aliasing restrictions as any &mut T
+layout_for_value_raw layout_for_value_raw@src/main.rs:14 warning [warning] `Layout::for_value_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+layout_for_value_raw layout_for_value_raw@src/main.rs:18 warning [warning] `mem::size_of_val_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+layout_for_value_raw layout_for_value_raw@src/main.rs:21 warning [warning] `mem::align_of_val_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+layout_for_value_raw mem_size_of_val_raw@src/main.rs:18 warning [warning] `mem::size_of_val_raw` — pointer must be non-null; for fat pointers (slices, dyn Trait), the metadata must be valid — invalid slice length or wrong vtable is UB; prefer mem::size_of_val(&*ptr) when the value is accessible
+layout_for_value_raw mem_size_of_val_raw@src/main.rs:21 warning [warning] `mem::align_of_val_raw` — pointer must be non-null; for fat pointers (slices, dyn Trait), the metadata must be valid — invalid slice length or wrong vtable is UB; prefer mem::align_of_val(&*ptr) when the value is accessible
+layout_for_value_raw_safe layout_for_value_raw@src/main.rs:14 warning [warning] `Layout::for_value_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+layout_unchecked layout_unchecked@src/main.rs:9 warning [warning] `from_size_align_unchecked` — align must be a power of two and size must not overflow isize::MAX when rounded to align; use `Layout::from_size_align` (returns Result) instead
+layout_unchecked unsafe_fn_call@src/main.rs:5 warning [info] call to `unsafe fn` `std::alloc::Layout::from_size_align_unchecked` — the function's safety preconditions must be upheld by the caller; verify them at this site
+lock_api_unsafe lock_api_unsafe@src/main.rs:14 warning [warning] `Mutex::force_unlock` — must only be called when the mutex is locked by this thread (e.g., after mem::forget of a MutexGuard); calling on an unlocked mutex corrupts internal atomic state → spurious wakeups, deadlock, or UB
+lock_api_unsafe lock_force_unlock_unpaired@src/main.rs:14 warning [warning] `force_unlock` called without a preceding `lock()` + `mem::forget(guard)` on this path — calling force_unlock on an unlocked mutex corrupts its internal state
+lock_api_unsafe mem_forget@src/main.rs:7 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+lock_api_unsafe unsafe_fn_call@src/main.rs:8 warning [info] call to `unsafe fn` `parking_lot::lock_api::Mutex::<R, T>::force_unlock` — the function's safety preconditions must be upheld by the caller; verify them at this site
+lock_api_unsafe_safe mem_forget@src/main.rs:18 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+lock_api_unsafe_safe unsafe_fn_call@src/main.rs:19 warning [info] call to `unsafe fn` `parking_lot::lock_api::Mutex::<R, T>::force_unlock` — the function's safety preconditions must be upheld by the caller; verify them at this site
+lock_state_safe mem_forget@src/main.rs:8 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+lock_state_safe unsafe_fn_call@src/main.rs:9 warning [info] call to `unsafe fn` `parking_lot::lock_api::RwLock::<R, T>::force_unlock_write` — the function's safety preconditions must be upheld by the caller; verify them at this site
+log_racy log_racy@src/main.rs:11 warning [warning] `set_logger_racy` — installs a global logger without atomic CAS; concurrent calls with any other logger-installation function are immediate UB; use log::set_logger() which uses CAS and returns Err if already set
+log_racy log_racy@src/main.rs:14 warning [warning] `set_max_level_racy` — on targets without atomic pointer support the underlying Cell is not thread-safe — concurrent writes from multiple threads are a data race (UB); use log::set_max_level() which always uses atomic storage
+manually_drop manually_drop@src/main.rs:12 warning [warning] `ManuallyDrop::take` — moves out by copy — calling twice yields two owners of the same value; dropping both is a double-drop; do not use the ManuallyDrop afterwards
+manually_drop manually_drop@src/main.rs:7 warning [warning] `ManuallyDrop::drop` — must be called exactly once; double-drop if called twice or if the inner value was already moved out via ManuallyDrop::take
+manually_drop_double_free ownership_double_free@src/main.rs:18 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+manually_drop_double_free use_after_free@src/main.rs:18 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+manually_drop_safe manually_drop@src/main.rs:15 warning [warning] `ManuallyDrop::drop` — must be called exactly once; double-drop if called twice or if the inner value was already moved out via ManuallyDrop::take
+matrixmultiply_unchecked matrixmultiply_unchecked@src/main.rs:10 warning [warning] `sgemm (f32)` — all pointer arguments must point to valid allocations of the declared size; incorrect dimensions or strides cause OOB reads/writes (UB); verify layout (row-major vs column-major) before calling
+maybeuninit_double_free assume_init@src/main.rs:16 warning [warning] `assume_init` — all bytes must be fully initialized before calling `assume_init`; reading uninitialized memory is immediate UB
+maybeuninit_double_free ownership_double_free@src/main.rs:18 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+maybeuninit_double_free use_after_free@src/main.rs:18 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+mem_forget mem_forget@src/main.rs:10 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+mem_size_of_val_raw layout_for_value_raw@src/main.rs:17 warning [warning] `mem::size_of_val_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+mem_size_of_val_raw layout_for_value_raw@src/main.rs:21 warning [warning] `mem::align_of_val_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+mem_size_of_val_raw layout_for_value_raw@src/main.rs:27 warning [warning] `mem::size_of_val_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+mem_size_of_val_raw mem_size_of_val_raw@src/main.rs:17 warning [warning] `mem::size_of_val_raw` — pointer must be non-null; for fat pointers (slices, dyn Trait), the metadata must be valid — invalid slice length or wrong vtable is UB; prefer mem::size_of_val(&*ptr) when the value is accessible
+mem_size_of_val_raw mem_size_of_val_raw@src/main.rs:21 warning [warning] `mem::align_of_val_raw` — pointer must be non-null; for fat pointers (slices, dyn Trait), the metadata must be valid — invalid slice length or wrong vtable is UB; prefer mem::align_of_val(&*ptr) when the value is accessible
+mem_size_of_val_raw mem_size_of_val_raw@src/main.rs:27 warning [warning] `mem::size_of_val_raw` — pointer must be non-null; for fat pointers (slices, dyn Trait), the metadata must be valid — invalid slice length or wrong vtable is UB; prefer mem::size_of_val(&*ptr) when the value is accessible
+mem_size_of_val_raw_safe layout_for_value_raw@src/main.rs:23 warning [warning] `mem::size_of_val_raw` — the pointer's metadata must be valid for the concrete type (correct vtable for trait objects, correct length for slices); invalid metadata produces wrong size/alignment and can corrupt allocations
+mem_size_of_val_raw_safe mem_size_of_val_raw@src/main.rs:23 warning [warning] `mem::size_of_val_raw` — pointer must be non-null; for fat pointers (slices, dyn Trait), the metadata must be valid — invalid slice length or wrong vtable is UB; prefer mem::size_of_val(&*ptr) when the value is accessible
+mem_transmute mem_transmute@src/main.rs:12 warning [warning] `mem::transmute` (`&[u8]` → `&[u16]`) — verify alignment of both types, validity of all bit patterns in the target type, and repr-stability if either type is repr(Rust)
+mem_transmute mem_transmute@src/main.rs:8 warning [warning] `mem::transmute` (`u32` → `f32`) — verify alignment of both types, validity of all bit patterns in the target type, and repr-stability if either type is repr(Rust)
+mem_transmute mem_transmute_copy@src/main.rs:16 warning [warning] `mem::transmute_copy` (`(u32, u32)` → `u64`) — unlike transmute, the compiler does NOT check size equality; size_of::<U>() must not exceed size_of::<T>(); all copied bytes must be valid for U
+mem_transmute_copy mem_transmute_copy@src/main.rs:11 warning [warning] `mem::transmute_copy` (`u64` → `u32`) — unlike transmute, the compiler does NOT check size equality; size_of::<U>() must not exceed size_of::<T>(); all copied bytes must be valid for U
+mem_transmute_copy mem_transmute_copy@src/main.rs:15 warning [warning] `mem::transmute_prefix` (`u32` → `u16`) — compiler enforces size_of::<Dst>() <= size_of::<Src>(); all Dst-sized leading bytes of Src must be valid for Dst (nightly feature `transmute_prefix`)
+mem_transmute_copy mem_transmute_copy@src/main.rs:19 warning [warning] `mem::transmute_neo` (`i32` → `u32`) — compiler checks both size AND alignment (stricter than transmute); still unsafe — all bit patterns of Src must be valid for Dst (nightly feature `transmute_neo`)
+mem_transmute_copy mem_transmute_copy@src/main.rs:23 warning [warning] `mem::conjure_zst` (`()`) — creates a T from thin air — UB if T is not a zero-sized type (size_of::<T>() != 0); the compiler enforces this only in debug mode (nightly feature `mem_conjure_zst`)
+mem_transmute_copy mem_transmute_copy@src/main.rs:7 warning [warning] `mem::transmute_copy` (`u64` → `f64`) — unlike transmute, the compiler does NOT check size equality; size_of::<U>() must not exceed size_of::<T>(); all copied bytes must be valid for U
+mem_transmute_copy_safe mem_transmute_copy@src/main.rs:9 warning [warning] `mem::transmute_copy` (`u64` → `f64`) — unlike transmute, the compiler does NOT check size equality; size_of::<U>() must not exceed size_of::<T>(); all copied bytes must be valid for U
+mem_transmute_safe mem_transmute@src/main.rs:10 warning [warning] `mem::transmute` (`u32` → `f32`) — verify alignment of both types, validity of all bit patterns in the target type, and repr-stability if either type is repr(Rust)
+mem_uninitialized mem_uninitialized@src/lib.rs:9 warning [warning] `mem::uninitialized()` is immediately undefined behaviour for most types. Replace with `MaybeUninit::uninit()` and explicit initialization.
+mem_uninitialized_safe assume_init@src/lib.rs:19 warning [warning] `assume_init` — all bytes must be fully initialized before calling `assume_init`; reading uninitialized memory is immediate UB
+mem_zeroed_generic mem_zeroed_generic@src/lib.rs:13 warning [warning] `mem::zeroed::<T>()` — generic `T` may have non-zero validity invariants (references, NonNull, enum discriminants, fn pointers); use `MaybeUninit` instead
+mem_zeroed_generic mem_zeroed_generic@src/lib.rs:25 warning [warning] `mem::zeroed::<&i32>()` — `&i32` — null references are immediate UB; the optimizer assumes Rust references are always non-null; use `MaybeUninit` instead
+mem_zeroed_generic mem_zeroed_generic@src/lib.rs:30 warning [warning] `mem::zeroed::<fn()>()` — function pointer — null fn pointers are UB; the optimizer assumes fn pointers are always non-null; use `MaybeUninit` instead
+mem_zeroed_generic mem_zeroed_generic@src/lib.rs:35 warning [warning] `mem::zeroed::<std::num::NonZero<u32>>()` — `std::num::NonZero<u32>` requires a non-zero value by construction; zeroing it corrupts niche-filling optimizations; use `MaybeUninit` instead
+mem_zeroed_generic unsafe_fn_call@src/lib.rs:20 warning [info] call to `unsafe fn` `std::mem::zeroed` — the function's safety preconditions must be upheld by the caller; verify them at this site
+mem_zeroed_generic_safe unsafe_fn_call@src/lib.rs:17 warning [info] call to `unsafe fn` `std::mem::zeroed` — the function's safety preconditions must be upheld by the caller; verify them at this site
+mem_zeroed_generic_safe unsafe_fn_call@src/lib.rs:27 warning [info] call to `unsafe fn` `std::mem::zeroed` — the function's safety preconditions must be upheld by the caller; verify them at this site
+mem_zeroed_generic_safe unsafe_fn_call@src/lib.rs:31 warning [info] call to `unsafe fn` `std::mem::zeroed` — the function's safety preconditions must be upheld by the caller; verify them at this site
+memmap_unsafe memmap_unsafe@src/main.rs:15 warning [warning] `MmapOptions::map_exec` — executable map — if the file is writable by an untrusted principal, an attacker can inject arbitrary code; file must not be modified or truncated while the map is live
+memmap_unsafe memmap_unsafe@src/main.rs:9 warning [warning] `Mmap::map` — file-backed read-only map — another process modifying the underlying file silently changes the bytes seen through the &[u8] slice, violating Rust's immutability guarantee; file must not be truncated while the map is open
+missing_send_sync_bounds missing_send_sync_bounds@src/lib.rs:12 warning [warning] `unsafe impl Send` is missing `T: Send` — non-Send types can cross thread boundaries
+missing_send_sync_bounds missing_send_sync_bounds@src/lib.rs:15 warning [warning] `unsafe impl Sync` is missing `T: Sync` — non-Sync types can cross thread boundaries
+mutex_assume_poisoned mutex_clear_poison@src/main.rs:16 warning [info] `Mutex::clear_poison` — clears the poison flag; subsequent lock() callers will receive Ok(...) with no indication that the protected data may be in an inconsistent state; verify or repair the data before clearing; prefer `PoisonError::into_inner()` to access and inspect the data first
+naked_fn@aarch64-apple-darwin inline_asm@src/main.rs:15 warning [warning] `asm!` — verify all register constraints, clobbers, memory effects, and control-flow options; incorrect assembly silently corrupts registers, stack, or memory without any indication from Rust
+naked_fn@aarch64-apple-darwin naked_fn@src/main.rs:9 warning [warning] `add_aarch64` is a naked function — `naked_asm!` body must fully implement the declared ABI (extern "C" ABI): place return values in the correct registers, save/restore callee-saved registers, and maintain stack alignment; incorrect ABI implementation is UB at every call site
+naked_fn@x86_64-unknown-linux-gnu inline_asm@src/main.rs:26 warning [warning] `asm!` — verify all register constraints, clobbers, memory effects, and control-flow options; incorrect assembly silently corrupts registers, stack, or memory without any indication from Rust
+naked_fn@x86_64-unknown-linux-gnu naked_fn@src/main.rs:20 warning [warning] `add_x86_64` is a naked function — `naked_asm!` body must fully implement the declared ABI (extern "C" ABI): place return values in the correct registers, save/restore callee-saved registers, and maintain stack alignment; incorrect ABI implementation is UB at every call site
+nalgebra_unchecked from_bytes_unchecked@src/main.rs:17 warning [warning] `nalgebra::base::construction_view::<impl nalgebra::Matrix<T, R, C, nalgebra::ViewStorage<'a, T, R, C, nalgebra::Const<1>, R>>>::from_slice_unchecked` — bytes must be properly aligned for the target type, fully initialized, and contain a valid bit pattern; misaligned or invalid bytes are immediate UB; use the checked variant (returns Result/Option) for untrusted data
+nalgebra_unchecked nalgebra_unchecked@src/main.rs:12 warning [warning] `Scale::inverse_unchecked` — all scale factors must be non-zero; a zero component produces `1/0 = infinity` for float types or a panic for integer-backed types; validate all components before calling
+nalgebra_unchecked nalgebra_unchecked@src/main.rs:7 warning [warning] `Rotation::matrix_mut_unchecked` — direct mutable access bypasses the rotation invariant (orthogonal matrix, det = +1); modifying the matrix can silently corrupt all subsequent rotation operations (inverse, composition, point transformation)
+ndarray_unchecked ndarray_unchecked@src/main.rs:14 warning [warning] `ArrayBase::uget_mut` — each index component must be < the corresponding dimension; out-of-bounds index reads/writes outside the allocation (UB); additionally, no other reference to the same element may exist while this mutable reference is live (aliased &mut is UB); use array[[i, j]] for the checked panicking version
+ndarray_unchecked ndarray_unchecked@src/main.rs:8 warning [warning] `ArrayBase::uget` — each index component must be < the corresponding array dimension; out-of-bounds index reads memory past the array's allocation (UB); use array[[i, j]] or array.get(index) (returns Option<&T>)
+nix_fork nix_fork@src/main.rs:14 warning [warning] `nix::sys::signal::sigaction` — installs a signal handler via sigaction(2); handler must be async-signal-safe; calling async-signal-unsafe functions inside the handler is UB; also unsafe because the previous SigAction returned may be invalid if not originally set by sigaction
+nix_fork nix_fork@src/main.rs:17 warning [warning] `nix::unistd::fork` — child process may only call async-signal-safe functions before exec(); forking a multi-threaded process without immediate exec is almost always UB (inherited mutexes may be locked by dead threads); use std::process::Command or the fork-exec idiom with careful child-side code review
+nix_mman nix_mman@src/main.rs:11 warning [warning] `nix::sys::mman::mmap` — returned pointer must not alias any Rust reference; for file-backed mappings, fd must remain valid and compatible with prot for the mapping's lifetime; call munmap before the backing resource is freed
+nix_mman nix_mman@src/main.rs:26 warning [warning] `nix::sys::mman::munmap` — all references and pointers into the unmapped range become dangling after this call; any subsequent access is use-after-free; ensure no live Rust borrows cover the range at the time of unmap
+nix_mman ptr_write@src/main.rs:23 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+nonnull_deref nonnull_deref@src/main.rs:12 warning [warning] `NonNull::as_mut` — pointer must be valid, aligned, and point to initialized T; no other reference (mutable or shared) to the same memory must exist for the lifetime of the returned &mut T; returned reference must not outlive the allocation
+nonnull_deref nonnull_deref@src/main.rs:8 warning [warning] `NonNull::as_ref` — pointer must be valid, aligned, and point to initialized T; no mutable reference to the same memory must exist simultaneously; returned reference must not outlive the allocation
+nonnull_deref_safe nonnull_deref@src/main.rs:11 warning [warning] `NonNull::as_ref` — pointer must be valid, aligned, and point to initialized T; no mutable reference to the same memory must exist simultaneously; returned reference must not outlive the allocation
+nonnull_deref_safe nonnull_deref@src/main.rs:9 warning [warning] `NonNull::as_mut` — pointer must be valid, aligned, and point to initialized T; no other reference (mutable or shared) to the same memory must exist for the lifetime of the returned &mut T; returned reference must not outlive the allocation
+nonnull_new_unchecked nonnull_new_unchecked@src/main.rs:11 warning [warning] `NonNull::new_unchecked` — pointer must be non-null (null is immediate UB); use `NonNull::new` (returns Option) unless the pointer provably comes from a non-null source
+nonnull_new_unchecked nonnull_new_unchecked@src/main.rs:6 warning [warning] `NonNull::new_unchecked` — pointer must be non-null (null is immediate UB); use `NonNull::new` (returns Option) unless the pointer provably comes from a non-null source
+nonnull_new_unchecked nonzero_new_unchecked@src/main.rs:11 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+nonnull_new_unchecked nonzero_new_unchecked@src/main.rs:6 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+nonnull_uaf nonzero_new_unchecked@src/main.rs:11 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+nonnull_uaf nonzero_new_unchecked@src/main.rs:21 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+nonnull_uaf use_after_free@src/main.rs:14 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:15 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:20 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:24 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:32 warning [warning] `NonZero::unchecked_add` — self + rhs must not overflow T and must not produce zero; overflow or a zero result breaks the NonZero invariant and corrupts the Option<NonZero<T>> niche (UB); use checked_add or saturating_add instead (nightly `nonzero_ops`)
+nonzero_new_unchecked nonzero_new_unchecked@src/main.rs:36 warning [warning] `NonZero::unchecked_mul` — self * rhs must not overflow T; overflow that wraps to zero breaks the NonZero invariant and corrupts the Option<NonZero<T>> niche (UB); use checked_mul or saturating_mul instead (nightly `nonzero_ops`)
+nonzero_new_unchecked unchecked_int_arith@src/main.rs:32 warning [warning] `unchecked_add` — overflow is UB (not a panic or wrap); the optimizer may eliminate branches guarded by the assumption that addition cannot overflow
+nonzero_new_unchecked unchecked_int_arith@src/main.rs:36 warning [warning] `unchecked_mul` — overflow is UB; multiplicative overflow on size/length values is a frequent source of allocator bugs (CVE-class: integer overflow → heap OOB)
+not_nan_unchecked nonzero_new_unchecked@src/main.rs:13 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+not_nan_unchecked nonzero_new_unchecked@src/main.rs:8 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+osstr_encoded_bytes osstr_encoded_bytes@src/main.rs:10 warning [warning] `OsString::from_encoded_bytes_unchecked` — bytes must satisfy the platform encoding contract (arbitrary bytes on Unix; WTF-8 on Windows); violating this on Windows causes UB in any operation that assumes valid WTF-8; prefer building via OsStr::new or OsString::from
+osstr_encoded_bytes osstr_encoded_bytes@src/main.rs:6 warning [warning] `OsStr::from_encoded_bytes_unchecked` — bytes must satisfy the platform encoding contract (arbitrary bytes on Unix; WTF-8 on Windows); violating this on Windows causes UB in any operation that assumes valid WTF-8; prefer building via OsStr::new or OsString::from
+osstr_encoded_bytes_safe osstr_encoded_bytes@src/main.rs:10 warning [warning] `OsStr::from_encoded_bytes_unchecked` — bytes must satisfy the platform encoding contract (arbitrary bytes on Unix; WTF-8 on Windows); violating this on Windows causes UB in any operation that assumes valid WTF-8; prefer building via OsStr::new or OsString::from
+ownership_safe raw_allocator@src/main.rs:14 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+ownership_through_struct into_raw@src/main.rs:12 warning [info] `Box::into_raw` — leaks the Box; the pointer must be passed to exactly one `Box::from_raw` call with the same T; forgetting to call `from_raw` leaks memory; calling it twice causes double-free
+ownership_through_struct into_raw@src/main.rs:18 warning [info] `Box::into_raw` — leaks the Box; the pointer must be passed to exactly one `Box::from_raw` call with the same T; forgetting to call `from_raw` leaks memory; calling it twice causes double-free
+ownership_through_struct ownership_leak@src/main.rs:20 warning [warning] raw pointer obtained from `into_raw` is never reconstituted via `from_raw` — memory leak
+parking_lot_core_park parking_lot_core_park@src/main.rs:12 warning [warning] `parking_lot_core::park` — all three closures (validate, before_sleep, timed_out) must not panic, must not call any parking_lot function, and validate/timed_out must not allocate (they run with the internal queue lock held); violating these constraints corrupts the parker state (deadlock or memory corruption)
+pin_new_unchecked into_raw@src/main.rs:21 warning [info] `Pin::into_inner_unchecked` — bypasses pin-safety — only valid if T: Unpin or the value is guaranteed not to move after unpinning; moving a self-referential struct after unpinning corrupts internal pointers
+pin_new_unchecked nonzero_new_unchecked@src/main.rs:10 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+pin_new_unchecked nonzero_new_unchecked@src/main.rs:15 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+pin_new_unchecked nonzero_new_unchecked@src/main.rs:20 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+pin_new_unchecked nonzero_new_unchecked@src/main.rs:6 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+pin_new_unchecked pin_new_unchecked@src/main.rs:10 warning [warning] `Pin::new_unchecked` — pointee must not be moved or invalidated for the Pin's lifetime; use `std::pin::pin!` for stack pinning or `Box::pin` for heap pinning instead
+pin_new_unchecked pin_new_unchecked@src/main.rs:11 warning [warning] `Pin::map_unchecked_mut` — the closure must only project to a structurally-pinned field; if the field is not structurally pinned, using the returned Pin<&mut Field> to move the value violates pinning
+pin_new_unchecked pin_new_unchecked@src/main.rs:15 warning [warning] `Pin::new_unchecked` — pointee must not be moved or invalidated for the Pin's lifetime; use `std::pin::pin!` for stack pinning or `Box::pin` for heap pinning instead
+pin_new_unchecked pin_new_unchecked@src/main.rs:16 warning [warning] `Pin::get_unchecked_mut` — caller must not move out of the returned `&mut T` if T does not implement Unpin; moving a previously-pinned value breaks the pinning guarantee (async futures, self-referential structs)
+pin_new_unchecked pin_new_unchecked@src/main.rs:20 warning [warning] `Pin::new_unchecked` — pointee must not be moved or invalidated for the Pin's lifetime; use `std::pin::pin!` for stack pinning or `Box::pin` for heap pinning instead
+pin_new_unchecked pin_new_unchecked@src/main.rs:21 warning [warning] `Pin::into_inner_unchecked` — if `Ptr::Target` does not implement Unpin, the extracted value must remain pinned; moving it after extraction violates the pinning invariant and may cause UB in code that relied on address stability
+pin_new_unchecked pin_new_unchecked@src/main.rs:6 warning [warning] `Pin::new_unchecked` — pointee must not be moved or invalidated for the Pin's lifetime; use `std::pin::pin!` for stack pinning or `Box::pin` for heap pinning instead
+pin_new_unchecked slice_get_unchecked@src/main.rs:16 warning [warning] `Pin::get_unchecked_mut` — must not move out of or invalidate the returned &mut T; moving the value violates pinning (self-referential structs will corrupt their internal pointers)
+pre_exec pre_exec@src/main.rs:8 warning [warning] `CommandExt::pre_exec` — closure runs post-fork before exec; ONLY async-signal-safe operations are allowed; heap allocation, Rust I/O, and any locked resource will deadlock; use CommandExt builder methods (uid, gid, etc.) instead where possible
+precond_propagation nonzero_new_unchecked@src/main.rs:10 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+precond_propagation precond_violation@src/main.rs:22 warning [warning] `make_nonzero` requires arg[0] to be nonzero, but the value is not provably nonzero at this call site; `make_nonzero` is a safe function that internally calls unsafe code without verifying this precondition — the caller can trigger UB without writing `unsafe`
+precond_propagation precond_violation@src/main.rs:27 warning [warning] `safe_get` requires arg[1] < arg[0].len(), but the index is not provably in-bounds at this call site; `safe_get` is a safe function wrapping `get_unchecked` without a bounds check — the caller can trigger an out-of-bounds read via safe code
+precond_propagation slice_get_unchecked@src/main.rs:15 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+precond_propagation_safe nonzero_new_unchecked@src/main.rs:7 warning [warning] `new_unchecked` — the caller must satisfy the type's invariant; bypassing the checked constructor may produce an invalid value — immediate UB if the invariant is violated (e.g., zero for NonZero, NaN for NotNan wrapper types); use the checked constructor (returns Option/Result) instead
+precond_propagation_safe slice_get_unchecked@src/main.rs:11 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+psm_unsafe psm_unsafe@src/main.rs:9 warning [warning] `psm::on_stack` — executes `callback` on a caller-provided stack region; `base` must point to a valid, exclusively-owned, properly-aligned buffer of at least `size` bytes; undersized or misaligned stacks silently corrupt adjacent memory; stack overflow within the callback is undetectable and causes UB
+ptr_arith ptr_arith@src/main.rs:12 warning [warning] `ptr::offset` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_arith ptr_arith@src/main.rs:16 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_arith ptr_arith@src/main.rs:17 warning [warning] `ptr::offset_from` — both self and origin must point into the same allocated object; cross-allocation offset_from is immediate UB; result is in units of T, not bytes
+ptr_arith ptr_arith@src/main.rs:20 warning [warning] `ptr::mask` — the resulting pointer must still point into the same allocation as the original; masking bits that cross allocation boundaries produces a dangling pointer — any dereference would be UB (nightly feature `ptr_mask`)
+ptr_arith ptr_arith@src/main.rs:8 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_arith ptr_arith@src/main.rs:9 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_arith ptr_arith@src/main.rs:9 warning [warning] `ptr::sub` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_arith_safe ptr_arith@src/main.rs:12 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_arith_safe ptr_arith@src/main.rs:6 warning [warning] `ptr::wrapping_add` (wrapping) — result may be outside the allocation; must not be dereferenced unless provably within bounds
+ptr_arith_safe ptr_arith@src/main.rs:6 warning [warning] `ptr::wrapping_sub` (wrapping) — result may be outside the allocation; must not be dereferenced unless provably within bounds
+ptr_arith_safe ptr_read@src/main.rs:13 warning [warning] `ptr::read` — verify src is non-null, properly aligned for T, valid for size_of::<T>() bytes, and fully initialized; the copy is a semantic move — dropping both the original and the copy is a double-drop
+ptr_arith_uaf use_after_free@src/main.rs:8 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+ptr_as_ref ptr_as_ref@src/main.rs:12 warning [warning] `*mut T::as_mut` — if non-null: pointer must be valid, aligned, and point to initialized T; no other reference (mutable or shared) to the same memory must exist for the lifetime of the returned &mut T; returned reference must not outlive the allocation
+ptr_as_ref ptr_as_ref@src/main.rs:6 warning [warning] `*const T::as_ref` — if non-null: pointer must be valid, aligned, and point to initialized T; no mutable reference to the same memory must exist simultaneously; returned reference must not outlive the allocation
+ptr_as_ref_safe ptr_as_ref@src/main.rs:11 warning [warning] `*mut T::as_mut` — if non-null: pointer must be valid, aligned, and point to initialized T; no other reference (mutable or shared) to the same memory must exist for the lifetime of the returned &mut T; returned reference must not outlive the allocation
+ptr_as_ref_safe ptr_as_ref@src/main.rs:8 warning [warning] `*const T::as_ref` — if non-null: pointer must be valid, aligned, and point to initialized T; no mutable reference to the same memory must exist simultaneously; returned reference must not outlive the allocation
+ptr_as_ref_unchecked ptr_as_ref_unchecked@src/main.rs:10 warning [warning] `as_ref_unchecked` — no check is made for null; pointer must be non-null, valid, aligned, and point to initialized T; no mutable alias may exist; use `as_ref()`/`as_mut()` for the checked `Option`-returning variants
+ptr_as_ref_unchecked ptr_as_ref_unchecked@src/main.rs:16 warning [warning] `as_ref_unchecked` — no check is made for null; pointer must be non-null, valid, aligned, and point to initialized T; no mutable alias may exist; use `as_ref()`/`as_mut()` for the checked `Option`-returning variants
+ptr_as_ref_unchecked ptr_as_ref_unchecked@src/main.rs:20 warning [warning] `as_mut_unchecked` — no check is made for null; pointer must be non-null, valid, aligned, and point to initialized T; exclusive access required — no other reference (shared or mutable) may exist for the lifetime of the returned &mut T; use `as_ref()`/`as_mut()` for the checked `Option`-returning variants
+ptr_as_ref_unchecked_safe ptr_as_ref@src/main.rs:7 warning [warning] `*const T::as_ref` — if non-null: pointer must be valid, aligned, and point to initialized T; no mutable reference to the same memory must exist simultaneously; returned reference must not outlive the allocation
+ptr_as_ref_unchecked_safe ptr_as_ref_unchecked@src/main.rs:8 warning [warning] `as_ref_unchecked` — no check is made for null; pointer must be non-null, valid, aligned, and point to initialized T; no mutable alias may exist; use `as_ref()`/`as_mut()` for the checked `Option`-returning variants
+ptr_copy ptr_arith@src/main.rs:14 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_copy ptr_copy@src/main.rs:14 warning [warning] `ptr::copy` — verify src and dst are non-null, aligned, and each backed by at least count*size_of::<T>() valid bytes
+ptr_copy ptr_copy@src/main.rs:19 warning [warning] `ptr::copy` — verify src and dst are non-null, aligned, and each backed by at least count*size_of::<T>() valid bytes
+ptr_copy ptr_copy@src/main.rs:20 warning [warning] `ptr::copy_nonoverlapping` — verify src and dst are non-null, aligned, and each backed by at least count*size_of::<T>() valid bytes and that src..src+count*size_of::<T>() and dst..dst+count*size_of::<T>() do not overlap
+ptr_copy ptr_copy@src/main.rs:9 warning [warning] `ptr::copy_nonoverlapping` — verify src and dst are non-null, aligned, and each backed by at least count*size_of::<T>() valid bytes and that src..src+count*size_of::<T>() and dst..dst+count*size_of::<T>() do not overlap
+ptr_copy_safe ptr_copy@src/main.rs:14 warning [warning] `ptr::copy_nonoverlapping` — verify src and dst are non-null, aligned, and each backed by at least count*size_of::<T>() valid bytes and that src..src+count*size_of::<T>() and dst..dst+count*size_of::<T>() do not overlap
+ptr_drop_in_place ptr_drop_in_place@src/main.rs:13 warning [warning] `ptr::drop_in_place` — ensure the pointer is valid and aligned, call it exactly once (double-drop if called twice), and use a DropGuard (reset len to 0 before the loop) if iterating to protect against double-free when element drops panic
+ptr_drop_in_place ptr_drop_in_place@src/main.rs:7 warning [warning] `ptr::drop_in_place` — ensure the pointer is valid and aligned, call it exactly once (double-drop if called twice), and use a DropGuard (reset len to 0 before the loop) if iterating to protect against double-free when element drops panic
+ptr_from_raw_parts nonnull_deref@src/main.rs:36 warning [warning] `NonNull::as_ref` — pointer must be valid, aligned, and point to initialized T; no mutable reference to the same memory must exist simultaneously; returned reference must not outlive the allocation
+ptr_from_raw_parts ptr_from_raw_parts@src/main.rs:25 warning [warning] `ptr::from_raw_parts` — for trait objects: vtable metadata must match the concrete type behind the data pointer exactly — type confusion is immediate UB; for slices: len must not exceed the backing allocation
+ptr_from_raw_parts ptr_from_raw_parts@src/main.rs:30 warning [warning] `ptr::from_raw_parts` — for trait objects: vtable metadata must match the concrete type behind the data pointer exactly — type confusion is immediate UB; for slices: len must not exceed the backing allocation
+ptr_from_raw_parts ptr_from_raw_parts@src/main.rs:35 warning [warning] `NonNull::from_raw_parts` — data pointer must be non-null and properly aligned; for trait objects: vtable metadata must match the concrete type exactly (type confusion is immediate UB); for slices: len must not exceed the backing allocation
+ptr_from_raw_parts raw_ptr_deref@src/main.rs:26 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+ptr_from_raw_parts_safe ptr_from_raw_parts@src/main.rs:24 warning [warning] `ptr::from_raw_parts` — for trait objects: vtable metadata must match the concrete type behind the data pointer exactly — type confusion is immediate UB; for slices: len must not exceed the backing allocation
+ptr_provenance ptr_provenance@src/main.rs:11 warning [warning] `ptr::with_exposed_provenance` — address must have been obtained via `ptr::expose_provenance` on a live, valid *const T; using an arbitrary integer or a non-exposed pointer address is immediate UB
+ptr_provenance ptr_provenance@src/main.rs:19 warning [warning] `ptr::with_exposed_provenance_mut` — address must have been obtained via `ptr::expose_provenance` on a live, valid *mut T; using an arbitrary integer or a non-exposed pointer address is immediate UB
+ptr_provenance raw_ptr_deref@src/main.rs:20 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+ptr_read ptr_read@src/main.rs:12 warning [warning] `ptr::read_unaligned` — verify src is non-null, valid for size_of::<T>() bytes, and fully initialized; the copy is a semantic move — dropping both the original and the copy is a double-drop
+ptr_read ptr_read@src/main.rs:7 warning [warning] `ptr::read` — verify src is non-null, properly aligned for T, valid for size_of::<T>() bytes, and fully initialized; the copy is a semantic move — dropping both the original and the copy is a double-drop
+ptr_read_double_free box_from_raw@src/main.rs:18 warning [warning] `Box::from_raw` — pointer must come from `Box::into_raw` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+ptr_read_double_free ownership_double_free@src/main.rs:33 warning [warning] `Box::from_raw` called on a pointer that was already reconstituted on this path — double-free
+ptr_read_double_free use_after_free@src/main.rs:33 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+ptr_read_safe ptr_read@src/main.rs:13 warning [warning] `ptr::read` — verify src is non-null, properly aligned for T, valid for size_of::<T>() bytes, and fully initialized; the copy is a semantic move — dropping both the original and the copy is a double-drop
+ptr_swap ptr_arith@src/main.rs:13 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+ptr_swap ptr_swap@src/main.rs:13 warning [warning] `ptr::swap_nonoverlapping` — both pointers must be non-null, aligned, and each valid for count*size_of::<T>() bytes; the two regions must NOT overlap — overlapping regions are immediate UB; common mistake: passing byte counts instead of element counts
+ptr_swap ptr_swap@src/main.rs:6 warning [warning] `ptr::swap` — both pointers must be non-null, properly aligned for T, valid for size_of::<T>() bytes of reads and writes, and point to initialized values; regions may overlap (ptr::swap handles this), but each must be within a single allocation
+ptr_swap_safe ptr_swap@src/main.rs:12 warning [warning] `ptr::swap` — both pointers must be non-null, properly aligned for T, valid for size_of::<T>() bytes of reads and writes, and point to initialized values; regions may overlap (ptr::swap handles this), but each must be within a single allocation
+ptr_write ptr_write@src/lib.rs:11 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+ptr_write ptr_write@src/lib.rs:17 warning [warning] `ptr::write_bytes` — verify dst is non-null, aligned, and valid for count*size_of::<T>() bytes; leaves typed values in potentially invalid states — only safe to use on MaybeUninit or to zero-init plain-data types
+ptr_write ptr_write@src/lib.rs:5 warning [warning] `ptr::write_unaligned` — verify dst is non-null and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+ptr_write_safe ptr_write@src/lib.rs:19 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+push_unchecked push_unchecked@src/main.rs:10 warning [warning] `push_unchecked` — collection must have remaining capacity (len < capacity) before this call; writing to a full collection is an out-of-bounds write (immediate UB); use the checked push() which panics or returns an error on overflow
+push_unchecked push_unchecked@src/main.rs:11 warning [warning] `push_unchecked` — collection must have remaining capacity (len < capacity) before this call; writing to a full collection is an out-of-bounds write (immediate UB); use the checked push() which panics or returns an error on overflow
+push_unchecked push_unchecked@src/main.rs:12 warning [warning] `push_unchecked` — collection must have remaining capacity (len < capacity) before this call; writing to a full collection is an out-of-bounds write (immediate UB); use the checked push() which panics or returns an error on overflow
+push_unchecked push_unchecked@src/main.rs:9 warning [warning] `push_unchecked` — collection must have remaining capacity (len < capacity) before this call; writing to a full collection is an out-of-bounds write (immediate UB); use the checked push() which panics or returns an error on overflow
+raw_allocator raw_allocator@src/main.rs:11 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+raw_allocator raw_allocator@src/main.rs:7 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+raw_fd raw_fd@src/main.rs:7 warning [warning] `from_raw_fd` — descriptor must be valid and uniquely owned; double-close UB if another owner closes the same descriptor; use OwnedFd and `from_raw_fd` via rustix/io_uring for correct I/O safety
+raw_fd_double_own raw_fd@src/main.rs:9 warning [warning] `into_raw_fd` — leaks the file descriptor — caller must close it exactly once (e.g. via OwnedFd::from_raw_fd); forgetting to close causes an fd leak; closing twice (via another owner) causes use-after-close
+raw_fd_safe raw_fd@src/main.rs:11 warning [warning] `into_raw_fd` — leaks the file descriptor — caller must close it exactly once (e.g. via OwnedFd::from_raw_fd); forgetting to close causes an fd leak; closing twice (via another owner) causes use-after-close
+raw_ptr_deref raw_ptr_deref@src/main.rs:13 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+raw_ptr_deref raw_ptr_deref@src/main.rs:18 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+raw_ptr_deref raw_ptr_deref@src/main.rs:8 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+raw_ptr_deref_safe raw_ptr_deref@src/main.rs:12 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+raw_realloc_uaf ownership_double_free@src/main.rs:15 warning [warning] `alloc::dealloc` called on a pointer that was already reconstituted on this path — double-free
+raw_realloc_uaf ownership_leak@src/main.rs:16 warning [warning] raw pointer obtained from `into_raw` is never reconstituted via `from_raw` — memory leak
+raw_realloc_uaf raw_allocator@src/main.rs:8 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+raw_realloc_uaf use_after_free@src/main.rs:15 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+realloc_use_after raw_ptr_deref@src/main.rs:21 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+realloc_use_after use_after_free@src/main.rs:15 warning [warning] potential use-after-free: read through a pointer whose allocation may already have been reclaimed (reconstituted via `from_raw` or a consuming call) on some control-flow path reaching here
+refcell_unsafe refcell_unsafe@src/main.rs:9 warning [warning] `RefCell::try_borrow_unguarded` — returns &T without a borrow guard; no mutable borrow (borrow_mut) may be created while this reference is alive; simultaneous mutable borrow is immediate UB; use `RefCell::borrow()` for the safe guarded version
+regex_automata_unchecked from_bytes_unchecked@src/main.rs:11 warning [warning] `regex_automata::dfa::dense::DFA::<&'a [u32]>::from_bytes_unchecked` — bytes must be properly aligned for the target type, fully initialized, and contain a valid bit pattern; misaligned or invalid bytes are immediate UB; use the checked variant (returns Result/Option) for untrusted data
+rkyv_unchecked rkyv_unchecked@src/main.rs:18 warning [warning] `rkyv::archived_root` — bytes must be a valid archived T starting at the position returned by `archived_root_offset`; improper alignment or an invalid bit pattern is UB
+rkyv_unchecked rkyv_unchecked@src/main.rs:23 warning [warning] `rkyv::archived_root_mut` — bytes must be a valid archived T with proper alignment; mutating through an invalid archived reference is immediate UB
+rustix_unsafe rustix_unsafe@src/main.rs:13 warning [warning] `rustix::mm::mmap` — the returned region must not alias any existing Rust reference; for file-backed mappings, the fd must remain valid and must be opened with permissions consistent with prot; the mapping must be explicitly munmap'd before the backing resource is freed
+rustix_unsafe rustix_unsafe@src/main.rs:24 warning [warning] `rustix::mm::munmap` — all pointers and references into the unmapped region become dangling after this call — any subsequent access is use-after-free (UB); ensure no live Rust borrows cover the region at the time of unmap
+signal_hook_unsafe signal_hook_unsafe@src/main.rs:10 warning [warning] `signal_hook_registry::register_sigaction` — same async-signal-safety constraints as `register`; the `&siginfo_t` passed to the handler must not be stored or used after the handler returns
+signal_hook_unsafe signal_hook_unsafe@src/main.rs:7 warning [warning] `signal_hook_registry::register` — handler executes asynchronously inside any thread at any point; must only perform async-signal-safe operations: no heap allocation, no Rust I/O, no mutex locking, no panicking; use atomics or a self-pipe pattern to communicate with non-handler code
+simd_unchecked simd_unchecked@src/main.rs:12 warning [warning] `Simd::gather_select_unchecked` — every active lane index (where enable[i] is true) must be < slice.len(); out-of-bounds active index reads arbitrary memory (UB); use Simd::gather_or for the bounds-checked version
+simd_unchecked simd_unchecked@src/main.rs:19 warning [warning] `Simd::scatter_select_unchecked` — every active lane index (where enable[i] is true) must be < slice.len() and all active indices must be unique (aliased writes are UB); use Simd::scatter for the bounds-checked version
+simd_unchecked simd_unchecked@src/main.rs:25 warning [warning] `Mask::set_unchecked` — index must be < mask.len() (the number of lanes); an out-of-bounds index writes past the end of the mask's internal storage — immediate UB; use Mask::set (bounds-checked, panics on OOB) instead
+simd_unchecked simd_unchecked@src/main.rs:30 warning [warning] `Simd::load_select_unchecked` — for every enabled lane i, lane i is read from slice[i]; i must be < slice.len() for all active lanes — out-of-bounds reads arbitrary memory (UB); use Simd::load_select for the bounds-checked version
+simd_unchecked simd_unchecked@src/main.rs:34 warning [warning] `Simd::store_select_unchecked` — for every enabled lane i, lane i is written to slice[i]; i must be < slice.len() for all active lanes — out-of-bounds writes arbitrary memory (UB); use Simd::store_select for the bounds-checked version
+simd_unchecked simd_unchecked@src/main.rs:40 warning [warning] `Simd::gather_ptr` — every pointer lane must be non-null, properly aligned for T, and valid for a read of size_of::<T>() bytes; a dangling or unaligned pointer in any lane is immediate UB
+simd_unchecked simd_unchecked@src/main.rs:46 warning [warning] `Simd::scatter_ptr` — every pointer lane must be non-null, properly aligned for T, valid for writes, and all destination pointers must be distinct (aliased mutable writes to the same address are UB)
+simd_unchecked simd_unchecked@src/main.rs:49 warning [warning] `Mask::test_unchecked` — index must be < mask.len() (the number of lanes); an out-of-bounds index reads past the end of the mask's internal storage — immediate UB; use Mask::test (bounds-checked, panics on OOB) instead
+simd_unchecked simd_unchecked@src/main.rs:53 warning [warning] `Mask::from_simd_unchecked` — every lane in the source Simd must be exactly 0 (false) or -1/all-bits-set (true); any other value produces an invalid mask — subsequent operations that read this mask may miscompile or produce wrong results
+slab_unchecked disjoint_unchecked_mut@src/main.rs:11 warning [warning] `get2_unchecked_mut` — all keys must be pairwise distinct; duplicate keys produce aliased `&mut T` references (immediate UB); use the checked variant (returns Err/None on duplicate keys)
+slice_align_to slice_align_to@src/main.rs:11 warning [warning] `align_to_mut` — the middle slice is a mutable transmutation of the source bytes to the target type; every bit pattern must be a valid instance of the target type (bool/char/enum/NonNull have restricted bit patterns); no concurrent mutable aliases through prefix/suffix are permitted
+slice_align_to slice_align_to@src/main.rs:5 warning [warning] `align_to` — the middle slice is a transmutation of the source bytes to the target type; every bit pattern must be a valid instance of the target type (bool/char/enum/NonNull have restricted bit patterns); alignment is handled but type validity is not checked
+slice_align_to_safe slice_align_to@src/main.rs:10 warning [warning] `align_to` — the middle slice is a transmutation of the source bytes to the target type; every bit pattern must be a valid instance of the target type (bool/char/enum/NonNull have restricted bit patterns); alignment is handled but type validity is not checked
+slice_chunks_unchecked slice_chunks_unchecked@src/main.rs:11 warning [warning] `as_chunks_unchecked_mut` — self.len() must be an exact multiple of N; if not, the last chunk reads past the allocation (OOB write UB); no other reference may exist during the mutable borrow — use `as_chunks_mut` for the safe checked version
+slice_chunks_unchecked slice_chunks_unchecked@src/main.rs:6 warning [warning] `as_chunks_unchecked` — self.len() must be an exact multiple of N; if not, the last chunk extends past the end of the allocation (OOB read UB); use `as_chunks` or `array_chunks` for the safe alternatives
+slice_chunks_unchecked_safe slice_chunks_unchecked@src/main.rs:9 warning [warning] `as_chunks_unchecked` — self.len() must be an exact multiple of N; if not, the last chunk extends past the end of the allocation (OOB read UB); use `as_chunks` or `array_chunks` for the safe alternatives
+slice_disjoint_unchecked disjoint_unchecked_mut@src/main.rs:6 warning [warning] `get_disjoint_unchecked_mut` — all indices must be in-bounds (< self.len()) and pairwise distinct; duplicate indices produce aliased `&mut T` references (immediate UB); use the checked variant (returns Err/None on overlap)
+slice_from_raw_parts slice_from_raw_parts@src/lib.rs:19 warning [warning] `from_raw_parts` requires: non-null aligned ptr, immutably accessible's `len` initialized elements of the correct type, and a valid lifetime — verify all three invariants
+slice_from_raw_parts slice_from_raw_parts@src/lib.rs:30 warning [warning] `from_raw_parts_mut` requires: non-null aligned ptr, mutably exclusive's `len` initialized elements of the correct type, and a valid lifetime — verify all three invariants
+slice_from_raw_parts slice_from_raw_parts@src/lib.rs:31 warning [warning] `from_raw_parts_mut` requires: non-null aligned ptr, mutably exclusive's `len` initialized elements of the correct type, and a valid lifetime — verify all three invariants
+slice_from_raw_parts slice_from_raw_parts@src/lib.rs:41 warning [warning] `NonNull::slice_from_raw_parts` — data pointer must be non-null (guaranteed), properly aligned for T, and valid for `len` consecutive initialized elements; len must not exceed the backing allocation
+slice_from_raw_parts slice_from_raw_parts@src/lib.rs:8 warning [warning] `from_raw_parts` requires: non-null aligned ptr, immutably accessible's `len` initialized elements of the correct type, and a valid lifetime — verify all three invariants
+slice_from_raw_parts str_from_utf8_unchecked@src/lib.rs:49 warning [warning] `str::from_raw_parts` — ptr must be non-null, aligned for u8, valid for `len` bytes, and the byte sequence must be valid UTF-8; invalid UTF-8 is immediate UB; the lifetime must not outlive the allocation (nightly: `#![feature(str_from_raw_parts)]`)
+slice_from_raw_parts str_from_utf8_unchecked@src/lib.rs:57 warning [warning] `str::from_raw_parts_mut` — ptr must be non-null, aligned for u8, valid for `len` bytes, and the byte sequence must be valid UTF-8; invalid UTF-8 is immediate UB; the lifetime must not outlive the allocation (nightly: `#![feature(str_from_raw_parts)]`)
+slice_from_raw_parts_safe slice_from_raw_parts@src/lib.rs:10 warning [warning] `from_raw_parts` requires: non-null aligned ptr, immutably accessible's `len` initialized elements of the correct type, and a valid lifetime — verify all three invariants
+slice_get_unchecked slice_get_unchecked@src/main.rs:14 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_get_unchecked slice_get_unchecked@src/main.rs:25 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_get_unchecked slice_get_unchecked@src/main.rs:36 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_get_unchecked slice_get_unchecked@src/main.rs:4 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_get_unchecked slice_get_unchecked@src/main.rs:69 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_get_unchecked slice_get_unchecked@src/main.rs:79 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_get_unchecked slice_get_unchecked@src/main.rs:86 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_get_unchecked slice_get_unchecked@src/main.rs:90 warning [warning] `get_unchecked_mut` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+slice_swap_unchecked slice_swap_unchecked@src/main.rs:7 warning [warning] `swap_unchecked` — both indices a and b must be < slice.len(); out-of-bounds indices produce memory accesses past the end of the allocation (UB); use `slice::swap` for the bounds-checked version
+slotmap_unchecked disjoint_unchecked_mut@src/main.rs:11 warning [warning] `get_disjoint_unchecked_mut` — all indices must be in-bounds (< self.len()) and pairwise distinct; duplicate indices produce aliased `&mut T` references (immediate UB); use the checked variant (returns Err/None on overlap)
+smallvec_unchecked ptr_arith@src/main.rs:11 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+smallvec_unchecked ptr_arith@src/main.rs:12 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+smallvec_unchecked ptr_arith@src/main.rs:13 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+smallvec_unchecked ptr_write@src/main.rs:10 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+smallvec_unchecked ptr_write@src/main.rs:11 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+smallvec_unchecked ptr_write@src/main.rs:12 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+smallvec_unchecked ptr_write@src/main.rs:13 warning [warning] `ptr::write` — verify dst is non-null, properly aligned, and valid for size_of::<T>() bytes; previous value at dst is NOT dropped (memory leak if initialized)
+smallvec_unchecked smallvec_unchecked@src/main.rs:15 warning [warning] `SmallVec::from_buf_and_len_unchecked` — len must be ≤ the inline buffer capacity (A::size()); exceeding it causes OOB reads/writes on every subsequent SmallVec operation; all buf[0..len] elements must be initialized; use `from_buf_and_len` (panics on overflow) instead
+socket2_unsafe raw_ptr_deref@src/main.rs:11 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+socket2_unsafe socket2_unsafe@src/main.rs:17 warning [warning] `SockAddr::set_length` — overwrites the stored address length without validating it matches the family struct size in the buffer; too large reads past initialized data; too small truncates fields (e.g. IPv6 scope_id)
+socket2_unsafe socket2_unsafe@src/main.rs:9 warning [warning] `SockAddr::try_init` — init closure must fully set ss_family, the appropriate address fields, and *len to the exact family struct size; partial initialization or wrong length causes connect/bind to misread address data or read beyond the buffer
+spin_unsafe lock_api_unsafe@src/main.rs:10 warning [warning] `RwLock::force_read_decrement` — decrements the reader count without a read guard; underflowing the count or releasing a count that a writer is waiting on can unblock a writer while readers are still active — data race (UB)
+spin_unsafe lock_api_unsafe@src/main.rs:13 warning [warning] `RwLock::force_write_unlock` — releases the write lock without a write guard; any live &mut T derived from the previous write lock is now aliased — two simultaneous mutable references is immediate UB
+spin_unsafe lock_api_unsafe@src/main.rs:7 warning [warning] `Mutex::force_unlock` — must only be called when the mutex is locked by this thread (e.g., after mem::forget of a MutexGuard); calling on an unlocked mutex corrupts internal atomic state → spurious wakeups, deadlock, or UB
+spin_unsafe lock_force_unlock_unpaired@src/main.rs:7 warning [warning] `force_unlock` called without a preceding `lock()` + `mem::forget(guard)` on this path — calling force_unlock on an unlocked mutex corrupts its internal state
+split_at_unchecked split_at_unchecked@src/main.rs:12 warning [warning] `split_at_mut_unchecked` — mid must be <= self.len(); out-of-bounds mid produces overlapping mutable references whose ranges extend past the allocation (UB); use `split_at_mut` or `split_at_mut_checked` instead
+split_at_unchecked split_at_unchecked@src/main.rs:20 warning [warning] `split_at_unchecked` — mid must be <= self.len(); out-of-bounds mid creates a reference that extends past the allocation (OOB read UB); use `split_at` or `split_at_checked` instead
+split_at_unchecked split_at_unchecked@src/main.rs:7 warning [warning] `split_at_unchecked` — mid must be <= self.len(); out-of-bounds mid creates a reference that extends past the allocation (OOB read UB); use `split_at` or `split_at_checked` instead
+static_mut raw_ptr_deref@src/main.rs:7 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+static_mut raw_ptr_deref@src/main.rs:8 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+static_mut static_mut@src/main.rs:2 warning [warning] `static mut COUNTER` — unguarded mutable global; concurrent access is a data race (UB); use AtomicT, OnceLock, or Mutex instead
+static_mut static_mut@src/main.rs:3 warning [warning] `static mut BUFFER` — unguarded mutable global; concurrent access is a data race (UB); use AtomicT, OnceLock, or Mutex instead
+step_unchecked step_unchecked@src/main.rs:12 warning [warning] `Step::backward_unchecked` — start - count must not underflow the type's minimum value; underflow is immediate UB and may cause out-of-bounds range iteration; use Step::backward_checked (returns Option) or verify the count before calling
+step_unchecked step_unchecked@src/main.rs:7 warning [warning] `Step::forward_unchecked` — start + count must not overflow the type's range; overflow is immediate UB and may cause out-of-bounds range iteration; use Step::forward_checked (returns Option) or verify the count before calling
+step_unchecked_safe step_unchecked@src/main.rs:9 warning [warning] `Step::forward_unchecked` — start + count must not overflow the type's range; overflow is immediate UB and may cause out-of-bounds range iteration; use Step::forward_checked (returns Option) or verify the count before calling
+str_from_raw_parts_uaf raw_allocator@src/main.rs:10 warning [warning] `alloc` — layout.size() must be > 0; check return value for null; returned pointer must be deallocated with the same layout
+str_from_raw_parts_uaf use_after_free@src/main.rs:14 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+str_from_utf8_unchecked str_from_utf8_unchecked@src/main.rs:10 warning [warning] `String::from_utf8_unchecked` — bytes must be valid UTF-8; use `str::from_utf8` (returns Result) unless provably ASCII or already validated upstream
+str_from_utf8_unchecked str_from_utf8_unchecked@src/main.rs:14 warning [warning] `str::from_raw_parts` — ptr must be non-null, aligned for u8, valid for `len` bytes, and the byte sequence must be valid UTF-8; invalid UTF-8 is immediate UB; the lifetime must not outlive the allocation (nightly: `#![feature(str_from_raw_parts)]`)
+str_from_utf8_unchecked str_from_utf8_unchecked@src/main.rs:6 warning [warning] `str::from_utf8_unchecked` — bytes must be valid UTF-8; use `str::from_utf8` (returns Result) unless provably ASCII or already validated upstream
+str_from_utf8_unchecked_safe str_from_utf8_unchecked@src/main.rs:10 warning [warning] `str::from_utf8_unchecked` — bytes must be valid UTF-8; use `str::from_utf8` (returns Result) unless provably ASCII or already validated upstream
+str_from_utf8_unchecked_safe str_from_utf8_unchecked@src/main.rs:17 warning [warning] `str::from_utf8_unchecked` — bytes must be valid UTF-8; use `str::from_utf8` (returns Result) unless provably ASCII or already validated upstream
+str_mutation str_mutation@src/main.rs:13 warning [warning] `as_mut_vec` — the underlying Vec<u8> must contain valid UTF-8 at all times; modifying length/capacity to violate the UTF-8 invariant is UB
+str_mutation str_mutation@src/main.rs:6 warning [warning] `as_bytes_mut` — all written bytes must form valid UTF-8 when the borrow ends; truncating a multi-byte codepoint or writing non-UTF-8 bytes is UB
+string_from_raw_parts string_from_raw_parts@src/main.rs:9 warning [warning] `String::from_raw_parts` — ptr must be valid for the declared capacity, bytes must be valid UTF-8, length must be <= capacity, and the original buffer must be forgotten; mismatches cause double-free, heap corruption, or UB from invalid UTF-8
+summary_double_free box_from_raw@src/main.rs:10 warning [warning] `Box::from_raw` — pointer must come from `Box::into_raw` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+summary_double_free ownership_double_free@src/main.rs:16 warning [warning] `consume_raw` called on a pointer that was already reconstituted on this path — double-free
+target_feature_call@aarch64-apple-darwin target_feature_call@src/main.rs:24 warning [warning] `neon_sum` requires CPU feature(s) [neon] — calling without the feature enabled is UB (SIGILL or wrong results); guard with `is_x86_feature_detected!("neon")` or equivalent before this call
+target_feature_call@x86_64-unknown-linux-gnu target_feature_call@src/main.rs:27 warning [warning] `sse2_sum` requires CPU feature(s) [sse, sse2] — calling without the feature enabled is UB (SIGILL or wrong results); guard with `is_x86_feature_detected!("sse")` or equivalent before this call
+target_feature_call_safe unsafe_fn_call@src/main.rs:14 warning [info] call to `unsafe fn` `simd_sum` — the function's safety preconditions must be upheld by the caller; verify them at this site
+thread_spawn_unchecked thread_spawn_unchecked@src/main.rs:7 warning [warning] `Builder::spawn_unchecked` — all references captured by the closure must outlive the thread; the parent must not drop borrowed data until the thread exits (including on panic paths); prefer `thread::scope`
+time_tz_unchecked time_tz_unchecked@src/main.rs:4 warning [warning] `time::util::refresh_tz_unchecked` — re-reads the system timezone without platform soundness checks or thread synchronization; concurrent local-time reads from other threads are a data race (UB); use refresh_tz() → Option<()> which checks platform safety first
+transmute_lifetime mem_transmute@src/main.rs:14 warning [warning] `mem::transmute` (`*mut T` → `&mut T`) — verify alignment of both types, validity of all bit patterns in the target type, and repr-stability if either type is repr(Rust)
+transmute_lifetime mem_transmute@src/main.rs:9 warning [warning] `mem::transmute` (`*const T` → `&T`) — verify alignment of both types, validity of all bit patterns in the target type, and repr-stability if either type is repr(Rust)
+transmute_lifetime transmute_lifetime@src/main.rs:14 warning [warning] `mem::transmute` raw-pointer-to-reference (`*mut T` → `&mut T`) — creates an exclusive mutable reference from a raw pointer — the pointer must be non-null, aligned, point to a live, exclusively-owned allocation valid for `T`, and NOT aliased by any other `&mut`/`*mut` for the duration of the reference; use `NonNull::as_mut()` instead
+transmute_lifetime transmute_lifetime@src/main.rs:9 warning [warning] `mem::transmute` raw-pointer-to-reference (`*const T` → `& T`) — fabricates a shared reference from a raw pointer — the pointer must be non-null, aligned, and point to a live allocation valid for `T` for the reference's entire use; this bypasses all borrow-checker lifetime validation; use `unsafe { &*ptr }` or `NonNull::as_ref()` instead
+transmute_lifetime unsafe_fn_call@src/main.rs:19 warning [info] call to `unsafe fn` `ptr_to_ref` — the function's safety preconditions must be upheld by the caller; verify them at this site
+transmute_lifetime unsafe_fn_call@src/main.rs:21 warning [info] call to `unsafe fn` `ptr_to_mut_ref` — the function's safety preconditions must be upheld by the caller; verify them at this site
+transmute_lifetime_safe raw_ptr_deref@src/main.rs:10 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+triomphe_arc_from_raw triomphe_unchecked@src/main.rs:9 warning [warning] `triomphe::Arc::from_raw` — ptr must have been produced by triomphe::Arc::into_raw on a live Arc<T>; triomphe's internal layout differs from std::sync::Arc — do not mix pointers; must call exactly once per into_raw to avoid double-free or memory leak
+triomphe_unchecked triomphe_unchecked@src/main.rs:8 warning [warning] `triomphe::ArcBorrow::from_ptr` — ptr must point to a live triomphe::Arc<T> allocation; the borrow does NOT increment the reference count — the Arc must outlive the ArcBorrow; using a pointer from a dropped Arc or a different allocator is use-after-free
+trusted_len_impl trusted_len_impl@src/lib.rs:30 warning [warning] `unsafe impl TrustedLen` — `size_hint().1` must be `Some(n)` where `n` equals the exact number of remaining items; an over-count allows `Vec::extend` to write past the allocation (OOB write UB); verify the count stays correct across all iterator states
+trusted_step_impl trusted_step_impl@src/lib.rs:39 warning [warning] `unsafe impl TrustedStep` — `steps_between(start, end)` must return `Some(n)` with exactly the right count; an incorrect count enables range-iterator indexing UB (out-of-bounds reads, skipped elements); verify arithmetic wraps and boundary conditions are handled correctly
+typed_arena_unchecked raw_ptr_deref@src/main.rs:18 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+typed_arena_unchecked typed_arena_unchecked@src/main.rs:10 warning [warning] `Arena::alloc_uninitialized` — allocates n elements of MaybeUninit<T>; every element must be fully initialized before any read; reading from uninitialized elements is UB; use alloc_extend(iter) or alloc(value) for the safe alternatives
+uaf_safe ptr_read@src/main.rs:16 warning [warning] `ptr::read` — verify src is non-null, properly aligned for T, valid for size_of::<T>() bytes, and fully initialized; the copy is a semantic move — dropping both the original and the copy is a double-drop
+unchecked_cast unchecked_cast@src/main.rs:12 warning [warning] `unchecked_cast` — the value must fit in the target type `T` (<= T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead
+unchecked_cast unchecked_cast@src/main.rs:17 warning [warning] `unchecked_cast` — the value must fit in the target type `T` (<= T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead
+unchecked_cast unchecked_cast@src/main.rs:22 warning [error] `unchecked_cast` — the value must fit in the target type `T` (<= T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead (this call's arguments violate `fits`)
+unchecked_cast unchecked_cast@src/main.rs:7 warning [warning] `unchecked_cast` — the value must fit in the target type `T` (<= T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead
+unchecked_cast_from unchecked_cast@src/main.rs:13 warning [warning] `CheckedCastFromInt::unchecked_cast_from` — the value must fit in `Self` (Self::MIN..=Self::MAX); out-of-range values are UB; use `CheckedCastFromInt::checked_cast_from` instead
+unchecked_cast_from unchecked_cast@src/main.rs:18 warning [error] `CheckedCastFromInt::unchecked_cast_from` — the value must fit in `Self` (Self::MIN..=Self::MAX); out-of-range values are UB; use `CheckedCastFromInt::checked_cast_from` instead (this call's arguments violate `fits`)
+unchecked_cast_from unchecked_cast@src/main.rs:8 warning [warning] `CheckedCastFromInt::unchecked_cast_from` — the value must fit in `Self` (Self::MIN..=Self::MAX); out-of-range values are UB; use `CheckedCastFromInt::checked_cast_from` instead
+unchecked_cast_signed unchecked_cast@src/main.rs:12 warning [warning] `unchecked_cast` — the value must fit in the target type `T` (T::MIN..=T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead
+unchecked_cast_signed unchecked_cast@src/main.rs:17 warning [error] `unchecked_cast` — the value must fit in the target type `T` (T::MIN..=T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead (this call's arguments violate `fits`)
+unchecked_cast_signed unchecked_cast@src/main.rs:7 warning [warning] `unchecked_cast` — the value must fit in the target type `T` (T::MIN..=T::MAX); out-of-range values are UB; use `checked_cast` or `T::try_from` instead
+unchecked_int_arith unchecked_int_arith@src/main.rs:14 warning [warning] `unchecked_shl` — shift amount must be < bit-width of the type; any larger shift is UB (not masked like `<<` in C — LLVM may produce poison)
+unchecked_int_arith unchecked_int_arith@src/main.rs:15 warning [warning] `unchecked_shr` — shift amount must be < bit-width of the type; any larger shift is UB
+unchecked_int_arith unchecked_int_arith@src/main.rs:19 warning [warning] `unchecked_neg` — negating T::MIN is UB (no positive counterpart); for i8: `(-128i8).unchecked_neg()` is immediately undefined behaviour
+unchecked_int_arith unchecked_int_arith@src/main.rs:23 warning [warning] `unchecked_div_exact` — divisor must be non-zero, self must be exactly divisible by rhs (no remainder), and for signed types T::MIN / -1 is UB; all three conditions must hold simultaneously (nightly feature `exact_div`)
+unchecked_int_arith unchecked_int_arith@src/main.rs:25 warning [warning] `unchecked_shl_exact` — shift amount must be < bit-width; additionally the shifted-out bits must all be zero (no 1-bits lost); both conditions are UB if violated (nightly feature `exact_bitshifts`)
+unchecked_int_arith unchecked_int_arith@src/main.rs:27 warning [warning] `unchecked_shr_exact` — shift amount must be < bit-width; the shifted-out low bits must all be zero; both conditions are UB if violated (nightly feature `exact_bitshifts`)
+unchecked_int_arith unchecked_int_arith@src/main.rs:31 warning [warning] `unchecked_disjoint_bitor` — self and rhs must have no overlapping set bits (self & rhs == 0); if any bit is set in both, the result is UB; the compiler uses this to emit a single OR without masking (nightly feature `disjoint_bitor`)
+unchecked_int_arith unchecked_int_arith@src/main.rs:35 warning [warning] `unchecked_funnel_shl` — shift amount `n` must be < bit-width of the type; a funnel shift combines two integers `(self, low)` shifted left by `n` bits, taking the high bits from self and low bits from low; if n >= bit-width, the result is UB (nightly feature `funnel_shifts`, issue #145686)
+unchecked_int_arith unchecked_int_arith@src/main.rs:36 warning [warning] `unchecked_funnel_shr` — shift amount `n` must be < bit-width of the type; a funnel shift combines two integers `(self, low)` shifted right by `n` bits; if n >= bit-width, the result is UB (nightly feature `funnel_shifts`, issue #145686)
+unchecked_int_arith_safe unchecked_int_arith@src/main.rs:10 warning [warning] `unchecked_sub` — underflow is UB; unsigned underflow (lhs < rhs) and signed overflow are both immediate UB — use `checked_sub` or `wrapping_sub` if unsure
+unchecked_int_arith_unbounded unchecked_int_arith@src/main.rs:13 warning [warning] `unchecked_mul` — overflow is UB; multiplicative overflow on size/length values is a frequent source of allocator bugs (CVE-class: integer overflow → heap OOB)
+unchecked_int_arith_unbounded unchecked_int_arith@src/main.rs:7 warning [warning] `unchecked_add` — overflow is UB (not a panic or wrap); the optimizer may eliminate branches guarded by the assumption that addition cannot overflow
+union_field union_field@src/main.rs:16 warning [warning] union field write — the stored bytes may be reinterpreted through a different field; ensure the written type's bit-pattern is valid for all subsequent field reads
+union_field union_wrong_field@src/main.rs:11 warning [error] union field read of field 1 but field 0 was last written — the stored bytes are not valid for the type of field 1; this is immediate UB (type confusion)
+union_field union_wrong_field@src/main.rs:12 warning [error] union field read of field 2 but field 0 was last written — the stored bytes are not valid for the type of field 2; this is immediate UB (type confusion)
+union_field_safe union_field@src/main.rs:12 warning [warning] union field write — the stored bytes may be reinterpreted through a different field; ensure the written type's bit-pattern is valid for all subsequent field reads
+union_wrong_variant raw_ptr_deref@src/main.rs:31 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+union_wrong_variant union_field@src/main.rs:22 warning [warning] union field write — the stored bytes may be reinterpreted through a different field; ensure the written type's bit-pattern is valid for all subsequent field reads
+union_wrong_variant union_field@src/main.rs:31 warning [warning] union field read — verify the stored bytes are valid for the accessed field's type; reading a field whose invariants are not satisfied is UB (invalid bool, dangling reference, invalid enum discriminant, etc.)
+union_wrong_variant union_field@src/main.rs:45 warning [warning] union field write — the stored bytes may be reinterpreted through a different field; ensure the written type's bit-pattern is valid for all subsequent field reads
+union_wrong_variant union_wrong_field@src/main.rs:15 warning [error] union field read of field 1 but field 0 was last written — the stored bytes are not valid for the type of field 1; this is immediate UB (type confusion)
+union_wrong_variant union_wrong_field@src/main.rs:23 warning [error] union field read of field 2 but field 1 was last written — the stored bytes are not valid for the type of field 2; this is immediate UB (type confusion)
+unreachable_unchecked unreachable_unchecked@src/main.rs:7 warning [error] `hint::unreachable_unchecked` — if this path is ever reached at runtime, behaviour is undefined (no panic; LLVM may miscompile); use `unreachable!()` unless the invariant is rigorously proven
+unsafe_fn_call ptr_arith@src/main.rs:12 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+unsafe_fn_call ptr_read@src/main.rs:36 warning [warning] `ptr::read` — verify src is non-null, properly aligned for T, valid for size_of::<T>() bytes, and fully initialized; the copy is a semantic move — dropping both the original and the copy is a double-drop
+unsafe_fn_call raw_ptr_deref@src/main.rs:12 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+unsafe_fn_call raw_ptr_deref@src/main.rs:7 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+unsafe_fn_call unsafe_fn_call@src/main.rs:17 warning [info] call to `unsafe fn` `read_at` — the function's safety preconditions must be upheld by the caller; verify them at this site
+unsafe_fn_call unsafe_fn_call@src/main.rs:29 warning [info] call to `unsafe fn` `reconstruct` — the function's safety preconditions must be upheld by the caller; verify them at this site
+unsafe_fn_ptr unsafe_fn_ptr@src/main.rs:19 warning [warning] call through `unsafe fn` pointer (`unsafe fn(i32, i32) -> i32`) — verify the pointer is non-null and valid, the ABI matches the callee exactly, and any required library/module is still loaded; a null or ABI-mismatched fn pointer call is immediate UB
+unsafe_fn_ptr unsafe_fn_ptr@src/main.rs:24 warning [warning] call through `unsafe fn` pointer (`unsafe fn(i32, i32) -> i32`) — verify the pointer is non-null and valid, the ABI matches the callee exactly, and any required library/module is still loaded; a null or ABI-mismatched fn pointer call is immediate UB
+unsafe_pinned raw_ptr_deref@src/main.rs:10 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+unsafe_pinned raw_ptr_deref@src/main.rs:15 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+unsafe_pinned raw_ptr_deref@src/main.rs:23 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+unsafe_pinned unsafe_pinned@src/main.rs:14 warning [warning] `UnsafePinned::get` — writing through the returned *mut T while any shared reference or *const T derived from this cell is still live is UB; like UnsafeCell::get but for the mutable-aliasing use case
+unsafe_pinned unsafe_pinned@src/main.rs:18 warning [warning] `UnsafePinned::raw_get` — the raw pointer must be non-null, valid, and aligned; writing through the result while any &T or *const T alias is live is UB
+unsafe_pinned unsafe_pinned@src/main.rs:22 warning [warning] `UnsafePinned::raw_get_mut` — the raw pointer must be non-null, valid, and aligned; writing through the result while any other alias is active is UB
+unsafe_pinned unsafe_pinned@src/main.rs:9 warning [warning] `UnsafePinned::get_mut_unchecked` — writing through the returned *mut T while any other live alias to this memory exists (including *const T from get()) is UB; prefer get_mut_pinned which requires Pin for self-referential types
+unsafecell_access unsafecell_access@src/main.rs:13 warning [warning] `UnsafeCell::as_ref_unchecked` — no mutable reference to the interior may exist simultaneously; no concurrent mutation may occur
+unsafecell_access unsafecell_access@src/main.rs:17 warning [warning] `UnsafeCell::as_mut_unchecked` — exclusive access required — no other reference (shared or mutable) may exist simultaneously; the noalias annotation on the returned &mut T enables miscompilation if aliased
+unsafecell_access unsafecell_access@src/main.rs:21 warning [warning] `UnsafeCell::replace` — swaps the inner value in place; no other reference to the interior may exist while this runs; concurrent access is UB (nightly feature `unsafe_cell_access`)
+unsafecell_get raw_ptr_deref@src/main.rs:8 warning [warning] raw pointer dereference (write) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+unsafecell_get unsafecell_get@src/main.rs:12 warning [warning] `UnsafeCell::raw_get` — returns *mut T from a raw pointer to the cell — no aliasing or validity checks; at most one &mut T may exist at a time; reads and writes through separate pointers without synchronization are data races (UB) (nightly: #![feature(sync_unsafe_cell)])
+unsafecell_get unsafecell_get@src/main.rs:7 warning [warning] `UnsafeCell::get` — returns *mut T, bypassing the borrow checker — at most one &mut T may be active at a time; unsynchronized concurrent reads+writes are data races (UB); prefer Cell/RefCell/Mutex unless direct pointer access is necessary
+unwrap_unchecked unwrap_unchecked@src/main.rs:12 warning [warning] `Result::unwrap_err_unchecked` — UB if called on Ok; use unwrap_err() if Ok is not provably impossible
+unwrap_unchecked unwrap_unchecked@src/main.rs:4 warning [warning] `Option::unwrap_unchecked` — UB if called on None; use unwrap() or expect() if the None case is not provably impossible
+unwrap_unchecked unwrap_unchecked@src/main.rs:8 warning [warning] `Result::unwrap_unchecked` — UB if called on Err; use unwrap() or expect() if Err is not provably impossible
+unwrap_unchecked_safe unwrap_unchecked@src/main.rs:5 warning [warning] `Option::unwrap_unchecked` — UB if called on None; use unwrap() or expect() if the None case is not provably impossible
+use_after_free box_from_raw@src/main.rs:7 warning [warning] `Box::from_raw` — pointer must come from `Box::into_raw` for the same T, must not be used again, and must be called exactly once (double-free if called twice)
+use_after_free unsafe_fn_call@src/main.rs:13 warning [info] call to `unsafe fn` `free_it` — the function's safety preconditions must be upheld by the caller; verify them at this site
+use_after_free unsafe_fn_call@src/main.rs:22 warning [info] call to `unsafe fn` `free_it` — the function's safety preconditions must be upheld by the caller; verify them at this site
+use_after_free use_after_free@src/main.rs:15 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+va_list va_list@src/main.rs:10 warning [warning] `VaList::next_arg` — the type parameter T must exactly match the type of the next argument as passed by the caller (modulo C default promotion: i8/i16 → i32, f32 → f64); a type mismatch reinterprets raw bytes as T (UB); calling past the last argument reads indeterminate memory (nightly feature `c_variadic`)
+vec_from_raw_parts mem_forget@src/main.rs:20 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+vec_from_raw_parts mem_forget@src/main.rs:28 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+vec_from_raw_parts mem_forget@src/main.rs:9 warning [info] `mem::forget` — verify no panic path exists between taking raw pointers to the forgotten value and this call; ownership must be picked up elsewhere
+vec_from_raw_parts string_from_raw_parts@src/main.rs:29 warning [warning] `String::from_raw_parts` — ptr must be valid for the declared capacity, bytes must be valid UTF-8, length must be <= capacity, and the original buffer must be forgotten; mismatches cause double-free, heap corruption, or UB from invalid UTF-8
+vec_from_raw_parts vec_from_raw_parts@src/main.rs:12 warning [warning] `Vec::from_raw_parts` — ptr must come from the same allocator, len ≤ cap, cap must match the allocation exactly, first len elements must be initialized, and the pointer must not be used again after this call
+vec_from_raw_parts vec_from_raw_parts@src/main.rs:21 warning [warning] `Vec::from_parts` — ptr must come from the same allocator, len ≤ cap, cap must match the allocation exactly, first len elements must be initialized; takes NonNull<T> instead of *mut T but has identical safety requirements to `Vec::from_raw_parts` — the NonNull wrapper does not relax any invariant (nightly `box_vec_non_null`), and the pointer must not be used again after this call
+vec_set_len vec_set_len@src/lib.rs:17 warning [warning] `set_len` — new_len must be <= capacity(); every element in old_len..new_len must be initialised; otherwise reads see uninitialised memory and drops free garbage
+vec_set_len vec_set_len@src/lib.rs:28 warning [warning] `set_len` — new_len must be <= capacity(); every element in old_len..new_len must be initialised; otherwise reads see uninitialised memory and drops free garbage
+vec_set_len vec_set_len@src/lib.rs:9 warning [warning] `set_len` — new_len must be <= capacity(); every element in old_len..new_len must be initialised; otherwise reads see uninitialised memory and drops free garbage
+volatile_intrinsics ptr_arith@src/main.rs:24 warning [warning] `ptr::add` — both original and result must stay within the same allocation; offset*size_of::<T>() must not overflow isize; going before the start of an allocation is UB
+volatile_intrinsics volatile_intrinsics@src/main.rs:11 warning [warning] `volatile_store` — dst must be valid for writes and properly aligned; NOT atomic — do not use for inter-thread signaling without additional synchronization; use atomics or a mutex instead
+volatile_intrinsics volatile_intrinsics@src/main.rs:14 warning [warning] `volatile_load` — src must be valid for reads and properly aligned; does NOT provide synchronization — concurrent access from another thread is still a data race; use atomics for inter-thread communication
+volatile_intrinsics volatile_intrinsics@src/main.rs:17 warning [warning] `volatile_set_memory` — dst must be valid for count * size_of::<T>() bytes; does NOT reliably clear sensitive memory — the compiler may elide subsequent non-volatile reads; for zeroing secrets use write_bytes + black_box or a platform explicit_bzero
+volatile_intrinsics volatile_intrinsics@src/main.rs:21 warning [warning] `volatile_copy_nonoverlapping_memory` — both pointers must be valid for count elements and must NOT overlap; not atomic — concurrent access to either range is a data race
+volatile_intrinsics volatile_intrinsics@src/main.rs:24 warning [warning] `volatile_copy_memory` — both pointers must be valid for count elements (overlap is allowed unlike the nonoverlapping variant); not atomic — concurrent access to either range is a data race
+volatile_intrinsics volatile_intrinsics@src/main.rs:28 warning [warning] `nontemporal_store` — dst must be valid for writes and properly aligned; streaming stores bypass the CPU cache — other threads may see stale data without an explicit memory fence (e.g. SFENCE on x86) after the store sequence; NOT atomic
+volatile_intrinsics volatile_intrinsics@src/main.rs:32 warning [warning] `unaligned_volatile_load` — src must be valid for reads of size_of::<T>() bytes; alignment is NOT required (unlike volatile_load), so misaligned access is allowed but the value must still be initialized; does NOT provide synchronization — concurrent writes from another thread are still a data race
+volatile_intrinsics volatile_intrinsics@src/main.rs:35 warning [warning] `unaligned_volatile_store` — dst must be valid for writes of size_of::<T>() bytes; alignment is NOT required, so misaligned writes are allowed; NOT atomic — do not use for inter-thread signaling without additional synchronization
+volatile_intrinsics_safe ptr_read@src/main.rs:9 warning [warning] `ptr::read_volatile` — src must be non-null, aligned, and valid for the hardware address; does NOT provide atomic ordering — not safe for concurrent access without additional synchronization
+volatile_intrinsics_safe ptr_write@src/main.rs:8 warning [warning] `ptr::write_volatile` — dst must be non-null, aligned, and a valid hardware address; does NOT provide atomic ordering — not safe for concurrent access without additional synchronization; previous value at dst is NOT dropped
+volatile_intrinsics_uaf use_after_free@src/main.rs:10 warning [warning] use-after-free: read through a pointer whose allocation was already reclaimed (reconstituted via `from_raw` or a consuming call) — the raw pointer no longer owns valid memory
+waker_from_raw into_raw@src/main.rs:14 warning [info] `Arc::into_raw` — leaks the Arc without decrementing the refcount; the pointer represents one logical Arc that MUST be reconstituted via `Arc::from_raw` exactly once
+waker_from_raw unsafe_fn_call@src/main.rs:23 warning [info] call to `unsafe fn` `std::task::Waker::from_raw` — the function's safety preconditions must be upheld by the caller; verify them at this site
+waker_from_raw waker_from_raw@src/main.rs:31 warning [warning] `Waker::from_raw` — vtable fn pointers must be valid and thread-safe (Waker is Send+Sync); data pointer must outlive all Waker clones; clone/drop must be correctly paired — missing drop leaks, double-drop is UB
+waker_from_raw waker_from_raw@src/main.rs:34 warning [warning] `Waker::new` — data pointer must be valid for the lifetime of all Waker clones; all four vtable function pointers (clone, wake, wake_by_ref, drop) must be valid and thread-safe (Waker is Send+Sync); drop must free the data exactly once — stable since 1.83.0
+waker_from_raw waker_from_raw@src/main.rs:37 warning [warning] `LocalWaker::new` — data pointer must be valid for the lifetime of all LocalWaker clones; vtable functions must be valid; LocalWaker is !Send+!Sync so the data pointer need not be thread-safe, but must not be sent across threads (nightly feature `local_waker`)
+workspace_derive slice_get_unchecked@src/main.rs:4 warning [warning] `get_unchecked` — index must be strictly in-bounds (< len); out-of-bounds access is UB (no panic, silent memory corruption)
+wrapper_realloc_uaf raw_ptr_deref@src/main.rs:26 warning [warning] raw pointer dereference (read) — the pointer must be non-null, aligned, and point to a live allocation valid for the accessed type; dereferencing an invalid raw pointer is undefined behavior
+wrapper_realloc_uaf use_after_free@src/main.rs:21 warning [warning] potential use-after-free: read through a pointer whose allocation may already have been reclaimed (reconstituted via `from_raw` or a consuming call) on some control-flow path reaching here
+xcrate_buffer_uaf unsafe_fn_call@src/main.rs:24 warning [info] call to `unsafe fn` `freeit` — the function's safety preconditions must be upheld by the caller; verify them at this site
+xcrate_buffer_uaf use_after_free@src/main.rs:18 warning [warning] freeing a pointer that still aliases memory owned by a live value (e.g. `&mut self`'s buffer) — the owner is left with a dangling pointer; double-free when it is dropped
+xcrate_buffer_uaf vec_from_raw_parts@src/main.rs:11 warning [warning] `Vec::from_raw_parts` — ptr must come from the same allocator, len ≤ cap, cap must match the allocation exactly, first len elements must be initialized, and the pointer must not be used again after this call
+yoke_replace_cart yoke_replace_cart@src/main.rs:13 warning [warning] `Yoke::replace_cart` — the closure must transfer ownership of all data the yokeable references into the new cart before the old cart is dropped; any dangling interior reference after cart replacement is use-after-free (immediate UB)
+zerocopy_unchecked zerocopy_unchecked@src/main.rs:8 warning [warning] `Unalign::deref_mut_unchecked` — creates &mut T without checking alignment; if the address is not aligned to align_of::<T>(), the reference is an unaligned mutable reference — immediate UB on architectures that require aligned loads/stores; use Unalign::get_mut() → Option<&mut T> for a safe checked version
+zerovec_unchecked from_bytes_unchecked@src/main.rs:10 warning [warning] `zerovec::ZeroSlice::<T>::from_bytes_unchecked` — bytes must be properly aligned for the target type, fully initialized, and contain a valid bit pattern; misaligned or invalid bytes are immediate UB; use the checked variant (returns Result/Option) for untrusted data
+zerovec_unchecked from_bytes_unchecked@src/main.rs:7 warning [warning] `zerovec::ZeroVec::<'a, T>::from_bytes_unchecked` — bytes must be properly aligned for the target type, fully initialized, and contain a valid bit pattern; misaligned or invalid bytes are immediate UB; use the checked variant (returns Result/Option) for untrusted data
+zerovec_unchecked zerovec_unchecked@src/main.rs:14 warning [warning] `PotentialCodePoint::to_char_unchecked` -- the raw u32 value must be a valid Unicode scalar (U+0000-U+10FFFF, excluding surrogates U+D800-U+DFFF); an invalid value produces an invalid char, which is immediate UB in Rust; use to_char() -> Option<char>

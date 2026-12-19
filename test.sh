@@ -11,11 +11,9 @@ REPO="$(cd "$(dirname "$0")" && pwd)"
 DRIVER="$REPO/target/debug/san-driver"
 FIXTURES_DIR="$REPO/fixtures"
 
-# Every finding of every fixture, one `<fixture> <rule>@<file>:<line>` line per
-# finding, sorted (LC_ALL=C), duplicates kept: two findings of one rule on one
-# line are two lines. A fixture with no findings has no lines. Any change to a
-# fixture's findings, a new one, a lost one, or a moved one, fails the run
-# until the snapshot is updated, so a refactor cannot change findings silently.
+# One `<fixture> <rule>@<file>:<line> <level> [<severity>] <message>` per finding.
+# Lines are sorted (LC_ALL=C) and duplicates are kept. Changes to the rule,
+# location, severity, message, or number of findings fail the comparison.
 SNAPSHOT="$FIXTURES_DIR/findings.snap"
 # Fixtures whose findings depend on the target (code under
 # #[cfg(target_arch = ..)]). Their snapshot lines are keyed
@@ -525,7 +523,7 @@ snapshot_diff() {
         echo "  NOTE  $name  (no snapshot lines for $HOST; findings not compared)" >&2
         return 0 # not recorded for this platform
     fi
-    expected=$(awk -v n="$key" '$1 == n && $2 != "(none)" { print $2 }' "$SNAPSHOT" 2>/dev/null || true)
+    expected=$(awk -v n="$key" '$1 == n && $2 != "(none)" { print substr($0, length($1) + 2) }' "$SNAPSHOT" 2>/dev/null || true)
     [[ $actual == "$expected" ]] && return 0
     local f
     while IFS= read -r f; do [[ -n $f ]] && printf ' +%s' "$f"; done \
@@ -535,37 +533,32 @@ snapshot_diff() {
     return 0
 }
 
-# Read ANSI-stripped build output on stdin; print one rule@file:line per san
-# finding, taken from the `-->` location line that follows each [san::rule]
-# line. Pure bash, so it does not depend on the awk flavour (mawk vs BSD awk).
-# A finding without a location line is reported as rule@no-location, so it can
-# never match a KNOWN_FP entry by accident: any new diagnostic header (warning
-# or error) ends the pending finding, so it cannot borrow a later location.
-# A line that mentions `[san::` but yields no rule id is reported as
-# unparsed@no-location, which never matches KNOWN_FP either.
+# Read ANSI-stripped build output and print the rule/location, severity and
+# message of each finding. A new diagnostic header ends any pending finding
+# so a finding without a location cannot borrow a later diagnostic's location.
 san_findings() {
-    local line rule=""
+    local line rule="" severity="" message=""
     local loc_re='^[[:space:]]*-->[[:space:]]+([^[:space:]]+):[0-9]+$'
-    local rule_re='\[san::([^]]+)\]'
-    local header_re='^(warning|error)(\[[^]]*\])?:'
+    local span_re='^(warning|error)(\[[^]]*\])?: \[san::([^]]+)\] (.*)$'
+    local direct_re='^(warning|error)\[san::([^]]+)\]: (.*)$'
+    local header_re='^(warning|error|note|help)(\[[^]]*\])?:'
     while IFS= read -r line; do
         if [[ $line =~ $header_re ]]; then
-            [[ -n $rule ]] && echo "$rule@no-location"
+            [[ -n $rule ]] && printf '%s@no-location %s %s\n' "$rule" "$severity" "$message"
             rule=""
         fi
-        if [[ $line == *"[san::"* ]]; then
-            if [[ $line =~ $rule_re ]]; then
-                [[ -n $rule ]] && echo "$rule@no-location"
-                rule="${BASH_REMATCH[1]}"
-            else
-                echo "unparsed@no-location"
-            fi
+        if [[ $line =~ $span_re ]]; then
+            severity="${BASH_REMATCH[1]}" rule="${BASH_REMATCH[3]}" message="${BASH_REMATCH[4]}"
+        elif [[ $line =~ $direct_re ]]; then
+            severity="${BASH_REMATCH[1]}" rule="${BASH_REMATCH[2]}" message="${BASH_REMATCH[3]}"
+        elif [[ $line == *"[san::"* ]]; then
+            printf 'unparsed@no-location %s\n' "$line"
         elif [[ -n $rule && $line =~ $loc_re ]]; then
-            echo "$rule@${BASH_REMATCH[1]}"
+            printf '%s@%s %s %s\n' "$rule" "${BASH_REMATCH[1]}" "$severity" "$message"
             rule=""
         fi
     done
-    [[ -n $rule ]] && echo "$rule@no-location"
+    [[ -n $rule ]] && printf '%s@no-location %s %s\n' "$rule" "$severity" "$message"
     return 0
 }
 
@@ -584,14 +577,16 @@ run_fixture() {
     cargo clean --manifest-path "$dir/Cargo.toml" -q 2>/dev/null || true
 
     local output status=0
-    output=$(RUSTC_WORKSPACE_WRAPPER="$DRIVER" \
+    # Include san's severity in the message even when rustc reports a warning.
+    output=$(SAN_SNAPSHOT_DIAGNOSTICS=1 RUSTC_WORKSPACE_WRAPPER="$DRIVER" \
         cargo build --manifest-path "$dir/Cargo.toml" 2>&1) || status=$?
     # CI sets CARGO_TERM_COLOR=always; strip the colour codes before matching.
     # LC_ALL=C: the escape byte must match as a byte whatever the locale.
     output=$(LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' <<<"$output")
 
-    local snap
-    snap=$(snapshot_diff "$name" "$(san_findings <<<"$output" | LC_ALL=C sort)")
+    local findings snap
+    findings=$(san_findings <<<"$output" | LC_ALL=C sort)
+    snap=$(snapshot_diff "$name" "$findings")
 
     if [[ -z "$expected" ]]; then
         # Fixture is expected to produce zero san findings. "No findings" only
@@ -604,7 +599,7 @@ run_fixture() {
             return
         fi
         local known=" ${KNOWN_FP[$name]-} " found f unknown="" fixed=""
-        found=" $(san_findings <<<"$output" | sort -u | tr '\n' ' ') "
+        found=" $(cut -d ' ' -f 1 <<<"$findings" | sort -u | tr '\n' ' ') "
         for f in $found; do [[ $known == *" $f "* ]] || unknown+=" $f"; done
         for f in $known; do [[ $found == *" $f "* ]] || fixed+=" $f"; done
         if [[ -n $unknown ]]; then
@@ -638,7 +633,7 @@ run_fixture() {
     done
     if [[ -n ${MUST_FIND[$name]-} ]]; then
         local found f missing=""
-        found=" $(san_findings <<<"$output" | sort -u | tr '\n' ' ') "
+        found=" $(cut -d ' ' -f 1 <<<"$findings" | sort -u | tr '\n' ' ') "
         for f in ${MUST_FIND[$name]}; do [[ $found == *" $f "* ]] || missing+=" $f"; done
         if [[ -n $missing ]]; then
             echo "  FAIL  $name  (missing san finding:$missing)"
@@ -716,8 +711,9 @@ if $UPDATE_SNAPSHOT; then
             keys=" ${ran[*]} "
             for name in "${ran[@]}"; do keys+="$(snapshot_key "$name") "; done
             awk -v ran="$keys" 'index(ran, " " $1 " ") == 0 { print }' "$SNAPSHOT" |
-                while IFS=' ' read -r fx f; do
-                    if [[ -d $FIXTURES_DIR/${fx%@*} ]]; then echo "$fx $f"; fi
+                while IFS= read -r line; do
+                    fx=${line%% *}
+                    if [[ -d $FIXTURES_DIR/${fx%@*} ]]; then printf '%s\n' "$line"; fi
                 done
         fi
         cat "$SNAPSHOT_NEW"

@@ -538,8 +538,10 @@ fixtures/        one small crate per case, positive and `_safe` negative (the te
   is listed in `KNOWN_FP` in `test.sh` with the reason; fixing it turns the entry
   into an XPASS, which fails the run until the entry is removed.
 - Every fixture's findings must also match `fixtures/findings.snap` exactly:
-  one `<fixture> <rule>@<file>:<line>` line per finding. Any new, lost or moved
-  finding fails the run, so a refactor can't change findings silently. After
+  one `<fixture> <rule>@<file>:<line> <level> [<severity>] <message>` per
+  finding, with both the compiler diagnostic level and san's severity.
+  Findings without a location use `<rule>@no-location`. Changes to the
+  findings, their locations, severities, or messages fail the run. After
   an intended change, `./test.sh --update-snapshot [fixture ...]` rewrites the
   lines of the fixtures that ran; review the diff before committing it.
   Fixtures with target-specific code (`TARGET_DEPENDENT` in `test.sh`) are

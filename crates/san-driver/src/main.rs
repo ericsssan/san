@@ -11,9 +11,11 @@ use rustc_interface::interface::{self, Compiler};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::{FileName, Span, Symbol};
 
-use std::env;
+use std::{borrow::Cow, env};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+const SNAPSHOT_DIAGNOSTICS_ENV: &str = "SAN_SNAPSHOT_DIAGNOSTICS";
 
 /// What the driver does with the crate it is compiling.
 #[derive(Default)]
@@ -39,10 +41,15 @@ impl Callbacks for SanCallbacks {
         // re-analyzed (and its findings captured) instead of served from
         // cargo's cache.
         let sarif_dir = env::var(san_sarif::FINDINGS_DIR_ENV).ok();
+        let snapshot_diagnostics = env::var(SNAPSHOT_DIAGNOSTICS_ENV).ok();
         config.track_state = Some(Box::new(move |sess| {
             sess.env_depinfo.borrow_mut().insert((
                 Symbol::intern(san_sarif::FINDINGS_DIR_ENV),
                 sarif_dir.as_deref().map(Symbol::intern),
+            ));
+            sess.env_depinfo.borrow_mut().insert((
+                Symbol::intern(SNAPSHOT_DIAGNOSTICS_ENV),
+                snapshot_diagnostics.as_deref().map(Symbol::intern),
             ));
         }));
     }
@@ -65,14 +72,25 @@ impl Callbacks for SanCallbacks {
         // In dependency mode cargo san prints the findings itself, per
         // dependency, from the records written below.
         let quiet = self.dep.is_some();
+        let snapshot_diagnostics = env::var_os(SNAPSHOT_DIAGNOSTICS_ENV).is_some();
         for f in findings.iter().filter(|_| !quiet) {
+            let message = if snapshot_diagnostics {
+                let severity = match f.severity {
+                    san::Severity::Error => "error",
+                    san::Severity::Warning => "warning",
+                    san::Severity::Info => "info",
+                };
+                Cow::Owned(format!("[{severity}] {}", f.message))
+            } else {
+                Cow::Borrowed(f.message.as_str())
+            };
             if cap_lints {
                 // span_warn is silenced for deps; print directly instead.
                 let loc = sm.span_to_diagnostic_string(f.span);
-                eprintln!("warning[san::{}]: {}", f.rule_id, f.message);
+                eprintln!("warning[san::{}]: {message}", f.rule_id);
                 eprintln!("  --> {loc}");
             } else {
-                dcx.span_warn(f.span, format!("[san::{}] {}", f.rule_id, f.message));
+                dcx.span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
             }
         }
         if let Some(dir) = env::var_os(san_sarif::FINDINGS_DIR_ENV) {
