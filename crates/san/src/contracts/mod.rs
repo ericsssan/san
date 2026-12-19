@@ -285,6 +285,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn std_contract_registrations_match_toolchain() {
+        use rustc_driver::{Callbacks, Compilation};
+        use rustc_interface::interface::Compiler;
+
+        struct CheckRegistrations(bool);
+
+        impl Callbacks for CheckRegistrations {
+            fn after_analysis<'tcx>(
+                &mut self,
+                _compiler: &Compiler,
+                tcx: TyCtxt<'tcx>,
+            ) -> Compilation {
+                let set = ContractSet::std();
+                for contract in std_contracts() {
+                    let mentioned = contract.mentioned_params();
+                    for path in &contract.paths {
+                        let defs = crate::items::debug_resolve(tcx, path);
+                        assert!(
+                            !defs.is_empty(),
+                            "contract `{}`: `{path}` did not resolve",
+                            contract.name
+                        );
+                        for def in defs {
+                            assert!(
+                                crate::items::item(tcx, def).is_or_impl(path)
+                                    && set.lookup(tcx, def).any(|c| std::ptr::eq(c, contract)),
+                                "contract `{}`: `{path}` did not match its resolved item",
+                                contract.name
+                            );
+                            let params = param_names(tcx, def, contract);
+                            for name in &mentioned {
+                                assert!(
+                                    params.contains(name),
+                                    "contract `{}`: `{path}` has no parameter `{name}` (has {params:?})",
+                                    contract.name
+                                );
+                            }
+                        }
+                    }
+                }
+                self.0 = true;
+                Compilation::Stop
+            }
+        }
+
+        let sysroot = std::process::Command::new("rustc")
+            .arg("--print=sysroot")
+            .output()
+            .expect("query pinned rustc sysroot");
+        assert!(sysroot.status.success(), "rustc --print=sysroot failed");
+        let sysroot = String::from_utf8(sysroot.stdout).expect("rustc sysroot is UTF-8");
+        let args = [
+            "rustc".to_owned(),
+            format!("--sysroot={}", sysroot.trim()),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../fixtures/hello/src/main.rs").to_owned(),
+        ];
+        let mut callbacks = CheckRegistrations(false);
+        rustc_driver::compiler_entrypoint(&args, &mut callbacks);
+        assert!(callbacks.0, "rustc did not run contract registration checks");
+    }
+
+    #[test]
     fn std_toml_parses() {
         let cs = std_contracts();
         assert!(cs.iter().any(|c| c.rule == "vec_set_len"));
