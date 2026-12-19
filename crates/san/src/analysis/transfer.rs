@@ -21,8 +21,26 @@ pub fn apply_statement<'tcx>(
     body: &Body<'tcx>,
     stmt: &Statement<'tcx>,
 ) {
-    let StatementKind::Assign(assign) = &stmt.kind else { return };
+    let assign = match &stmt.kind {
+        StatementKind::Assign(assign) => assign,
+        StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
+            state.forget_signed_value(*local);
+            return;
+        }
+        _ => return,
+    };
     let (dst, rvalue) = &**assign;
+
+    if let Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) = rvalue
+        && place.projection.is_empty()
+        && matches!(body.local_decls[place.local].ty.kind(), TyKind::Int(_) | TyKind::Bool)
+    {
+        state.signed_address_taken.insert(place.local);
+        state.forget_signed_value(place.local);
+    }
+    if dst.projection.is_empty() {
+        state.forget_signed_value(dst.local);
+    }
 
     // Any write to (a projection rooted at) a local breaks owner-aliases to it:
     // the field the alias referred to may have just been reassigned. This is the
@@ -282,6 +300,14 @@ pub fn apply_statement<'tcx>(
             }
             propagate_map_u64!(const_upper);
             propagate_map_u64!(const_lower);
+            if !state.signed_address_taken.contains(&dst_local) {
+                if let Some(&range) = state.signed_ranges.get(&src.local) {
+                    state.signed_ranges.insert(dst_local, range);
+                }
+                if let Some(&comparison) = state.signed_comparisons.get(&src.local) {
+                    state.signed_comparisons.insert(dst_local, comparison);
+                }
+            }
         }
     }
 
@@ -738,6 +764,7 @@ pub fn apply_statement<'tcx>(
             }
         }
         Rvalue::BinaryOp(op, operands) => {
+            record_signed_comparison(state, body, dst_local, *op, &operands.0, &operands.1);
             let (op1, op2) = operands.as_ref();
             // For Offset/Add/Sub, the result points into the same allocation as the
             // source pointer — propagate the stale/freed state of the pointer operand.
@@ -1186,6 +1213,9 @@ pub fn apply_terminator<'tcx>(
 ) {
     match &term.kind {
         TerminatorKind::Call { func, args, destination, .. } => {
+            if destination.projection.is_empty() {
+                state.forget_signed_value(destination.local);
+            }
             // Resolve the callee: a direct fn item, or an indirect call through a
             // fn pointer whose reified target we tracked (vtable/fn-ptr resolution).
             // For trait method calls (e.g. `<SharedPtr as Clone>::clone`), MIR stores the
@@ -1852,6 +1882,13 @@ pub fn apply_terminator<'tcx>(
             }
         }
 
+        TerminatorKind::Yield { resume_arg, .. } if resume_arg.projection.is_empty() => {
+            state.forget_signed_value(resume_arg.local);
+        }
+        TerminatorKind::InlineAsm { .. } => {
+            state.signed_ranges.clear();
+            state.signed_comparisons.clear();
+        }
         TerminatorKind::Assert { cond, expected, .. } => {
             if let Operand::Move(p) | Operand::Copy(p) = cond {
                 if p.projection.is_empty() {
@@ -2108,6 +2145,37 @@ pub fn const_u64(op: &Operand<'_>) -> Option<u64> {
     si.to_bits(si.size()).try_into().ok()
 }
 
+fn record_signed_comparison<'tcx>(
+    state: &mut BlockState,
+    body: &Body<'tcx>,
+    dest: Local,
+    op: BinOp,
+    lhs: &Operand<'tcx>,
+    rhs: &Operand<'tcx>,
+) {
+    let reversed = match op {
+        BinOp::Lt => BinOp::Gt,
+        BinOp::Le => BinOp::Ge,
+        BinOp::Gt => BinOp::Lt,
+        BinOp::Ge => BinOp::Le,
+        _ => return,
+    };
+    let (local, op, constant) = match (lhs, rhs) {
+        (_, Operand::Constant(c)) => (operand_local(lhs), op, c),
+        (Operand::Constant(c), _) => (operand_local(rhs), reversed, c),
+        _ => return,
+    };
+    if let Some(local) = local
+        && matches!(body.local_decls[local].ty.kind(), TyKind::Int(_))
+        && !state.signed_address_taken.contains(&local)
+        && !state.signed_address_taken.contains(&dest)
+        && let Some(value) = constant.const_.try_to_scalar_int()
+    {
+        state.signed_comparisons
+            .insert(dest, (local, op, value.to_int(value.size())));
+    }
+}
+
 /// Returns `true` if `op` is proven ≠ 0 in `state`: a nonzero integer constant
 /// (`new_unchecked(5)`), or a plain local in the nonzero domain. Lets checkers
 /// treat a literal argument the same as a guarded local.
@@ -2149,6 +2217,17 @@ pub fn refine_switchint_edge<'tcx>(
     } else {
         return;
     };
+
+    if let Some(&(local, op, value)) = state.signed_comparisons.get(&discr_local) {
+        let (lo, hi) = state.signed_ranges.entry(local).or_insert((i128::MIN, i128::MAX));
+        match (op, is_true_edge) {
+            (BinOp::Lt, true) | (BinOp::Ge, false) => *hi = (*hi).min(value.saturating_sub(1)),
+            (BinOp::Le, true) | (BinOp::Gt, false) => *hi = (*hi).min(value),
+            (BinOp::Gt, true) | (BinOp::Le, false) => *lo = (*lo).max(value.saturating_add(1)),
+            (BinOp::Ge, true) | (BinOp::Lt, false) => *lo = (*lo).max(value),
+            _ => unreachable!("only ordering comparisons record signed bounds"),
+        }
+    }
 
     if is_true_edge {
         // Discriminant nonzero → the comparison held.
