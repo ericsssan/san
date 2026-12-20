@@ -290,6 +290,66 @@ fn index_bounds_are_tied_to_their_collection() {
 }
 
 #[test]
+fn collection_invalidation_discards_only_affected_guards() {
+    let (v, w, index, len, cap, lt, le, other_cmp) =
+        (l(1), l(2), l(3), l(4), l(5), l(6), l(7), l(8));
+    let mut s = BlockState::default();
+    s.len_of.insert(len, v);
+    s.cap_of.insert(cap, v);
+    s.const_lower.insert(len, 2);
+    s.lt_for.insert(lt, (index, v));
+    s.le_for.insert(le, (index, v));
+    s.le_for.insert(other_cmp, (index, w));
+    s.index_bounded_for.insert((index, v));
+    s.index_bounded_or_eq_for.extend([(index, v), (index, w)]);
+    s.spare_if_true.insert(lt, v);
+    s.full_if_false.insert(le, v);
+    s.has_spare.insert(v);
+    s.is_full.insert(v);
+
+    assert!(s.index_is_bounded_for(index, v));
+    assert!(s.index_is_bounded_or_eq_for(index, v));
+    assert_eq!(s.collection_min_len(v), 2);
+
+    let mut changed = s.clone();
+    changed.forget_collection_facts(v);
+    assert!(!changed.index_is_bounded_for(index, v));
+    assert!(!changed.index_is_bounded_or_eq_for(index, v));
+    assert_eq!(changed.collection_min_len(v), 0);
+    assert_eq!(changed.local_lower_bound(len), Some(2));
+    assert!(!changed.cap_of.contains_key(&cap));
+    assert!(!changed.has_spare.contains(&v));
+    assert!(!changed.is_full.contains(&v));
+
+    let (joined, _) = s.join_with(&changed);
+    assert!(!joined.lt_for.contains_key(&lt));
+    assert!(!joined.le_for.contains_key(&le));
+    assert!(!joined.spare_if_true.contains_key(&lt));
+    assert!(!joined.full_if_false.contains_key(&le));
+    assert!(joined.index_is_bounded_or_eq_for(index, w));
+    assert_eq!(joined.le_for.get(&other_cmp), Some(&(index, w)));
+}
+
+#[test]
+fn collection_invalidation_follows_possible_mutable_borrow_targets() {
+    let (v, w, unrelated, borrow, index) = (l(1), l(2), l(3), l(4), l(5));
+    let mut left = BlockState::default();
+    left.index_bounded_for.extend([(index, v), (index, w), (index, unrelated)]);
+    left.ref_base.insert(borrow, v);
+    left.collection_write_targets.insert(borrow, BTreeSet::from([v]));
+    let mut right = left.clone();
+    right.ref_base.insert(borrow, w);
+    right.collection_write_targets.insert(borrow, BTreeSet::from([w]));
+
+    let (mut joined, _) = left.join_with(&right);
+    assert_eq!(joined.deref_base(borrow), borrow);
+    joined.forget_collection_facts_through(borrow);
+    assert!(!joined.index_is_bounded_for(index, v));
+    assert!(!joined.index_is_bounded_for(index, w));
+    assert!(joined.index_is_bounded_for(index, unrelated));
+}
+
+#[test]
 fn multi_dimensional_index_needs_every_component_bounded() {
     let (idx, i, j) = (l(1), l(2), l(3));
     let mut s = BlockState::default();

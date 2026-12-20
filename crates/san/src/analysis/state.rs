@@ -63,10 +63,12 @@ pub struct BlockState {
     /// derive a `reallocs_param` summary so wrapper methods like
     /// `BitVec::into_boxed_slice` propagate the realloc effect. Join is UNION.
     pub realloced_params: BTreeSet<Local>,
-    /// borrow-temp → base local of the borrowed place: records `dst = &(*base)`
-    /// / `dst = &base` so a `len`/`capacity` call whose receiver is a reborrow
-    /// can be attributed back to the underlying collection. Join is UNION.
+    /// Borrow temporary to base local, used to attribute a reborrow back to
+    /// its collection. Join is INTERSECTION with agreement.
     pub ref_base: HashMap<Local, Local>,
+    /// Possible roots of borrows. Union at joins so writes through a
+    /// reference chosen on different paths invalidate every candidate.
+    pub collection_write_targets: HashMap<Local, BTreeSet<Local>>,
     /// result-of-`len()`-call → collection local. Join is UNION.
     pub len_of: HashMap<Local, Local>,
     /// result-of-`capacity()`-call → collection local. Join is UNION.
@@ -189,10 +191,10 @@ pub struct BlockState {
     // enabling more precise suppression than the generic `bounded` domain which
     // only records that *some* comparison was performed.
     /// cmp_local → (idx_local, coll_local): this bool is `true` iff `idx < coll.len()`.
-    /// The collection-specific analog of `lt_facts`. Join = UNION.
+    /// The collection-specific analog of `lt_facts`. Join = INTERSECTION.
     pub lt_for: HashMap<Local, (Local, Local)>,
     /// cmp_local → (idx_local, coll_local): this bool is `true` iff `idx <= coll.len()`.
-    /// Join = UNION.
+    /// Join = INTERSECTION.
     pub le_for: HashMap<Local, (Local, Local)>,
     /// (idx, coll) pairs where idx is proven `< coll.len()` on ALL reaching paths.
     /// Tighter than `bounded`: also identifies which collection the bound applies to,
@@ -462,6 +464,13 @@ impl BlockState {
             }
         }
 
+        for (&local, targets) in &other.collection_write_targets {
+            let joined = result.collection_write_targets.entry(local).or_default();
+            let before = joined.len();
+            joined.extend(targets);
+            changed |= before != joined.len();
+        }
+
         // Join the attribution maps (borrow -> collection, len()/capacity()
         // result -> collection, condition -> collection): keep a key only when
         // both paths map it to the SAME collection. A union would let one
@@ -706,12 +715,12 @@ impl BlockState {
             result.active_variant = new_av;
         }
 
-        // lt_for / le_for: UNION — conditional facts.
-        for (local, pair) in &other.lt_for {
-            result.lt_for.entry(*local).or_insert_with(|| { changed = true; *pair });
-        }
-        for (local, pair) in &other.le_for {
-            result.le_for.entry(*local).or_insert_with(|| { changed = true; *pair });
+        // A pending comparison can lose its collection attribution on any
+        // incoming path, even while its boolean value remains live.
+        for (map, other_map) in [(&mut result.lt_for, &other.lt_for), (&mut result.le_for, &other.le_for)] {
+            let before = map.len();
+            map.retain(|local, pair| other_map.get(local) == Some(pair));
+            changed |= before != map.len();
         }
 
         // index_bounded_for / index_bounded_or_eq_for: INTERSECTION.
@@ -934,16 +943,44 @@ impl BlockState {
         from_is_empty.max(from_len)
     }
 
-    /// Forget every length/capacity fact about collection `coll`: something
-    /// may have mutated it (a call taking it by `&mut`, a mutable borrow of it
-    /// or one of its fields, a closure capturing it mutably). A `len()` result
-    /// read before the mutation keeps its value but no longer describes `coll`.
-    pub fn forget_length_facts(&mut self, coll: Local) {
-        self.has_spare.remove(&coll);
-        self.is_full.remove(&coll);
-        self.nonempty.remove(&coll);
-        self.len_of.retain(|_, c| *c != coll);
-        self.nonempty_if_false.retain(|_, c| *c != coll);
+    /// Drop collection facts for a potentially changed local. Saved lengths
+    /// and comparisons keep their values but no longer describe the collection.
+    pub fn forget_collection_facts(&mut self, local: Local) {
+        self.has_spare.remove(&local);
+        self.is_full.remove(&local);
+        self.nonempty.remove(&local);
+        for map in [
+            &mut self.len_of,
+            &mut self.cap_of,
+            &mut self.nonempty_if_false,
+            &mut self.spare_if_true,
+            &mut self.spare_if_false,
+            &mut self.full_if_true,
+            &mut self.full_if_false,
+        ] {
+            map.retain(|key, collection| *key != local && *collection != local);
+        }
+        for map in [&mut self.lt_for, &mut self.le_for] {
+            map.retain(|comparison, (index, collection)| {
+                *comparison != local && *index != local && *collection != local
+            });
+        }
+        for bounds in [&mut self.index_bounded_for, &mut self.index_bounded_or_eq_for] {
+            bounds.retain(|&(index, collection)| index != local && collection != local);
+        }
+    }
+
+    pub fn forget_collection_facts_through(&mut self, local: Local) {
+        self.forget_collection_facts(local);
+        let base = self.deref_base(local);
+        if base != local {
+            self.forget_collection_facts(base);
+        }
+        if let Some(targets) = self.collection_write_targets.get(&local).cloned() {
+            for target in targets {
+                self.forget_collection_facts(target);
+            }
+        }
     }
 
     /// Returns `true` if the constant index `k` is proven `< coll.len()` on all
