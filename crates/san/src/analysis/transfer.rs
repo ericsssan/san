@@ -1321,14 +1321,21 @@ pub fn apply_terminator<'tcx>(
             state.owner_alias.remove(&destination.local);
 
             // Mutable arguments and shared references with interior
-            // mutability may change facts about their referents. Use the
-            // argument place type so projected arguments participate too.
+            // mutability may change facts about their referents. By-value
+            // aggregates can carry those references too. Their root sets
+            // merge fields and do not distinguish mutable from shared roots.
             for arg in args {
                 let (Operand::Copy(place) | Operand::Move(place)) = &arg.node else { continue };
                 let may_write = match place.ty(body, tcx).ty.kind() {
                     TyKind::Ref(_, ty, mutability) => mutability.is_mut()
                         || !ty.is_freeze(tcx, TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id())),
                     TyKind::RawPtr(_, mutability) => mutability.is_mut(),
+                    TyKind::Adt(..)
+                    | TyKind::Array(..)
+                    | TyKind::Tuple(..)
+                    | TyKind::Closure(..)
+                    | TyKind::Coroutine(..)
+                    | TyKind::CoroutineClosure(..) => state.collection_write_targets.contains_key(&place.local),
                     _ => false,
                 };
                 if may_write {
