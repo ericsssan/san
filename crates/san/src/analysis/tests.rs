@@ -1,7 +1,4 @@
-//! Unit tests for the parts of the analysis that need no compiler session:
-//! the abstract domains in `BlockState`, their join/widen operators, and the
-//! small lattices (`HeapState`, `InitState`, `ProtocolState`). `Local`s are
-//! plain indices here; nothing touches a `TyCtxt` or a MIR body.
+//! Tests for the abstract domains and MIR transfer functions.
 
 use std::collections::BTreeSet;
 
@@ -347,6 +344,98 @@ fn collection_invalidation_follows_possible_mutable_borrow_targets() {
     assert!(!joined.index_is_bounded_for(index, v));
     assert!(!joined.index_is_bounded_for(index, w));
     assert!(joined.index_is_bounded_for(index, unrelated));
+}
+
+#[test]
+fn collection_invalidation_through_projected_assignment() {
+    use rustc_driver::{Callbacks, Compilation};
+    use rustc_interface::interface::{Compiler, Config};
+    use rustc_middle::mir::{START_BLOCK, TerminatorKind};
+    use rustc_middle::ty::TyCtxt;
+    use rustc_session::config::Input;
+    use rustc_span::FileName;
+
+    use super::transfer::{apply_statement, apply_terminator};
+
+    struct CheckTransfer(bool);
+
+    impl Callbacks for CheckTransfer {
+        fn config(&mut self, config: &mut Config) {
+            config.input = Input::Str {
+                name: FileName::Custom("collection_transfer.rs".into()),
+                input: r"
+                    pub fn change(target: &mut Vec<u8>, previous: &mut Vec<u8>, _other: &Vec<u8>) {
+                        let mut slot = (previous,);
+                        slot.0 = target;
+                        let stored = slot.0;
+                        read(stored);
+                        reset(stored);
+                    }
+                    fn read(_: &Vec<u8>) {}
+                    fn reset(v: &mut Vec<u8>) { v.clear(); }
+                ".into(),
+            };
+        }
+
+        fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+            let def = tcx.hir_body_owners()
+                .find(|&def| tcx.item_name(def.to_def_id()).as_str() == "change")
+                .expect("find transfer test function");
+            let body = tcx.optimized_mir(def.to_def_id());
+            let mut state = BlockState::default();
+            let mut arguments = body.args_iter();
+            let target = arguments.next().unwrap();
+            let other = arguments.nth(1).unwrap();
+            state.nonempty.extend([target, other]);
+
+            let mut block = START_BLOCK;
+            let mut calls = 0;
+            loop {
+                let data = &body.basic_blocks[block];
+                for statement in &data.statements {
+                    apply_statement(&mut state, tcx, body, statement);
+                }
+                let terminator = &data.terminator;
+                match &terminator.kind {
+                    TerminatorKind::Call { target: Some(next), .. } => {
+                        assert!(state.nonempty.contains(&target));
+                        apply_terminator(&mut state, tcx, body, block, terminator, &Default::default());
+                        calls += 1;
+                        assert_eq!(
+                            state.nonempty.contains(&target),
+                            calls == 1,
+                            "the read preserves the fact and the reset invalidates it",
+                        );
+                        assert!(state.nonempty.contains(&other));
+                        block = *next;
+                    }
+                    TerminatorKind::Goto { target, .. } => block = *target,
+                    TerminatorKind::Return => break,
+                    kind => panic!("unexpected terminator: {kind:?}"),
+                }
+            }
+            assert_eq!(calls, 2);
+            self.0 = true;
+            Compilation::Stop
+        }
+    }
+
+    let sysroot = std::process::Command::new("rustc")
+        .arg("--print=sysroot")
+        .output()
+        .expect("query pinned rustc sysroot");
+    assert!(sysroot.status.success());
+    let sysroot = String::from_utf8(sysroot.stdout).expect("rustc sysroot is UTF-8");
+    let args = [
+        "rustc".to_owned(),
+        format!("--sysroot={}", sysroot.trim()),
+        "--crate-type=lib".to_owned(),
+        "-Zmir-opt-level=0".to_owned(),
+        "collection_transfer.rs".to_owned(),
+    ];
+    let mut callbacks = CheckTransfer(false);
+    rustc_driver::compiler_entrypoint(&args, &mut callbacks);
+    assert!(callbacks.0, "rustc did not run collection transfer checks");
 }
 
 #[test]

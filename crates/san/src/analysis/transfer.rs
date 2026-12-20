@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use rustc_middle::mir::{
     AggregateKind, BasicBlock, BinOp, Body, CastKind, Local, Operand, ProjectionElem, Rvalue,
     Statement, StatementKind, Terminator, TerminatorKind,
@@ -53,6 +55,20 @@ pub fn apply_statement<'tcx>(
     // stored inside an aggregate.
     if !dst.projection.is_empty() {
         state.forget_collection_facts_through(dst.local);
+        let write_targets = collection_write_targets(state, tcx, body, rvalue);
+        if !write_targets.is_empty() {
+            // Field and index paths share a local key. Keep the old
+            // candidates because other fields may still hold them.
+            if dst.projection.iter().any(|elem| matches!(elem, ProjectionElem::Deref)) {
+                let mut destinations =
+                    state.collection_write_targets.get(&dst.local).cloned().unwrap_or_default();
+                destinations.insert(state.deref_base(dst.local));
+                for local in destinations {
+                    state.collection_write_targets.entry(local).or_default().extend(&write_targets);
+                }
+            }
+            state.collection_write_targets.entry(dst.local).or_default().extend(write_targets);
+        }
     }
 
     // Store into projection (field/deref) → handle tracked source locals carefully.
@@ -135,16 +151,10 @@ pub fn apply_statement<'tcx>(
         Rvalue::RawPtr(kind, place) if kind.to_mutbl_lossy().is_mut() => Some(place),
         _ => None,
     };
-    let write_targets = if let Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) = rvalue {
-        let mut targets = state.collection_write_targets.get(&place.local).cloned().unwrap_or_default();
-        targets.insert(place.local);
-        Some(targets)
-    } else {
-        rvalue_local(rvalue).and_then(|src| state.collection_write_targets.get(&src).cloned())
-    };
+    let write_targets = collection_write_targets(state, tcx, body, rvalue);
     state.collection_write_targets.remove(&dst_local);
-    if let Some(targets) = write_targets {
-        state.collection_write_targets.insert(dst_local, targets);
+    if !write_targets.is_empty() {
+        state.collection_write_targets.insert(dst_local, write_targets);
     }
 
     // Reassigning `dst` invalidates any spare-capacity fact keyed on it (and any
@@ -2088,6 +2098,39 @@ fn update_fn_ptr_target<'tcx>(state: &mut BlockState, dst: Local, rvalue: &Rvalu
             state.fn_ptr_targets.remove(&dst);
         }
     }
+}
+
+/// Roots reachable through references carried by this value. Projection
+/// paths are merged at the enclosing local, so these are write candidates only.
+fn collection_write_targets<'tcx>(
+    state: &BlockState,
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    rvalue: &Rvalue<'tcx>,
+) -> BTreeSet<Local> {
+    let mut targets = BTreeSet::new();
+    let mut add_operand = |operand: &Operand<'tcx>| {
+        if let Operand::Copy(place) | Operand::Move(place) = operand {
+            if let Some(roots) = state.collection_write_targets.get(&place.local) {
+                targets.extend(roots);
+            }
+            if matches!(place.ty(body, tcx).ty.kind(), TyKind::Ref(..) | TyKind::RawPtr(..)) {
+                targets.insert(place.local);
+            }
+        }
+    };
+    match rvalue {
+        Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) => {
+            if let Some(roots) = state.collection_write_targets.get(&place.local) {
+                targets.extend(roots);
+            }
+            targets.insert(place.local);
+        }
+        Rvalue::Use(operand, _) => add_operand(operand),
+        Rvalue::Aggregate(_, operands) => operands.iter().for_each(add_operand),
+        _ => {}
+    }
+    targets
 }
 
 fn rvalue_local<'tcx>(rvalue: &Rvalue<'tcx>) -> Option<Local> {
