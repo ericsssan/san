@@ -6,7 +6,7 @@ use rustc_middle::mir::{
 };
 use rustc_middle::ty::{TyCtxt, TyKind, UintTy};
 
-use super::transfer::operand_local;
+use super::transfer::{const_u64, operand_local};
 use crate::items;
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -16,6 +16,17 @@ struct Receiver {
     fields: Vec<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Bound {
+    Local(Local),
+    One,
+}
+
+enum Accessor {
+    CapacityOrLen,
+    IsEmpty,
+}
+
 /// Proofs from resolved standard Vec accessors. Unknown calls and indirect
 /// writes discard this state because they can reach a receiver or index by alias.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,8 +34,8 @@ pub(crate) struct CapacityFacts {
     borrows: HashMap<Local, Receiver>,
     copies: HashMap<Local, Local>,
     reads: HashMap<Local, Receiver>,
-    comparisons: HashMap<Local, (Local, Receiver, bool)>,
-    bounds: HashSet<(Local, Receiver)>,
+    comparisons: HashMap<Local, (Bound, Receiver, bool)>,
+    bounds: HashSet<(Bound, Receiver)>,
 }
 
 impl CapacityFacts {
@@ -59,10 +70,10 @@ impl CapacityFacts {
         self.reads
             .retain(|key, receiver| *key != local && receiver.root != local);
         self.comparisons.retain(|key, (index, receiver, _)| {
-            *key != local && *index != local && receiver.root != local
+            *key != local && *index != Bound::Local(local) && receiver.root != local
         });
         self.bounds
-            .retain(|(index, receiver)| *index != local && receiver.root != local);
+            .retain(|(index, receiver)| *index != Bound::Local(local) && receiver.root != local);
     }
 
     fn referent(&self, body: &Body<'_>, local: Local) -> Option<Receiver> {
@@ -151,7 +162,7 @@ impl CapacityFacts {
                                 operand_local(&operands.1).and_then(|l| self.reads.get(&l))
                         {
                             self.comparisons
-                                .insert(local, (index, receiver.clone(), edge));
+                                .insert(local, (Bound::Local(index), receiver.clone(), edge));
                         }
                     }
                     _ => {}
@@ -162,17 +173,24 @@ impl CapacityFacts {
         }
     }
 
-    fn reads_capacity_bound<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool {
+    fn accessor<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<Accessor> {
+        let (id, _) = func.const_fn_def()?;
+        let item = items::item(tcx, id);
         // The resolved Vec::len value is bounded by the same Vec's capacity.
-        func.const_fn_def()
-            .is_some_and(|(id, _)| items::item(tcx, id).is_method(items::VEC, &["capacity", "len"]))
+        if item.is_method(items::VEC, &["capacity", "len"]) {
+            Some(Accessor::CapacityOrLen)
+        } else if item.is_method(items::VEC, &["is_empty"]) {
+            Some(Accessor::IsEmpty)
+        } else {
+            None
+        }
     }
 
     pub fn terminator<'tcx>(&mut self, tcx: TyCtxt<'tcx>, term: &TerminatorKind<'tcx>) {
         match term {
             TerminatorKind::Call {
                 func, destination, ..
-            } if destination.projection.is_empty() && Self::reads_capacity_bound(tcx, func) => {
+            } if destination.projection.is_empty() && Self::accessor(tcx, func).is_some() => {
                 self.forget(destination.local);
             }
             TerminatorKind::Goto { .. }
@@ -198,11 +216,20 @@ impl CapacityFacts {
         } = term
             && succ == *target
             && destination.projection.is_empty()
-            && Self::reads_capacity_bound(tcx, func)
+            && let Some(accessor) = Self::accessor(tcx, func)
             && let Some(local) = args.first().and_then(|arg| operand_local(&arg.node))
             && let Some(receiver) = self.referent(body, local)
         {
-            self.reads.insert(destination.local, receiver);
+            match accessor {
+                Accessor::CapacityOrLen => {
+                    self.reads.insert(destination.local, receiver);
+                }
+                Accessor::IsEmpty => {
+                    // The false edge establishes len >= 1, hence capacity >= 1.
+                    self.comparisons
+                        .insert(destination.local, (Bound::One, receiver, false));
+                }
+            }
         }
     }
 
@@ -215,7 +242,12 @@ impl CapacityFacts {
     }
 
     pub fn proves(&self, body: &Body<'_>, index: &Operand<'_>, receiver: &Operand<'_>) -> bool {
-        self.index(index)
+        let bound = if const_u64(index) == Some(1) {
+            Some(Bound::One)
+        } else {
+            self.index(index).map(Bound::Local)
+        };
+        bound
             .zip(operand_local(receiver).and_then(|local| self.referent(body, local)))
             .is_some_and(|bound| self.bounds.contains(&bound))
     }

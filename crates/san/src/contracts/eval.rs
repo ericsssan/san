@@ -16,7 +16,7 @@
 //! | `x != y`               | constants; `locals_are_ne`                              |
 //! | `i < c.len()`          | `index_is_bounded_for(i, c)`, else `local_is_bounded(i)`; constant `i` below `collection_min_len(c)` |
 //! | `n <= c.len()` | `index_is_bounded_or_eq_for(n, c)`, `index_is_bounded_for(n, c)`; constant `n` up to `collection_min_len(c)` |
-//! | `n <= c.capacity()` | For `Vec::set_len`, zero or a guard using `Vec::capacity` or `Vec::len` on the same receiver |
+//! | `n <= c.capacity()` | For `Vec::set_len`, zero, one on a receiver proven nonempty by `Vec::is_empty`, or a guard using `Vec::capacity` or `Vec::len` on the same receiver |
 //! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` for unsigned locals |
 //! | signed cast range | signed comparison bounds can also prove that the range fits |
 //!
@@ -487,6 +487,24 @@ mod tests {
                         pub fn other_length(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
                             if n <= pair.0.len() { pair.1.truncate(n); }
                         }
+                        pub fn same_nonempty(pair: &mut (Vec<u8>, Vec<u8>)) {
+                            if !pair.0.is_empty() { pair.0.truncate(1); }
+                        }
+                        pub fn other_nonempty(pair: &mut (Vec<u8>, Vec<u8>)) {
+                            if !pair.0.is_empty() { pair.1.truncate(1); }
+                        }
+                        pub fn larger_constant(v: &mut Vec<u8>) {
+                            if !v.is_empty() { v.truncate(2); }
+                        }
+                        pub fn empty_edge(v: &mut Vec<u8>) {
+                            if v.is_empty() { v.truncate(1); }
+                        }
+                        pub fn replaced_after_nonempty(v: &mut Vec<u8>, new: Vec<u8>) {
+                            if !v.is_empty() {
+                                *v = new;
+                                v.truncate(1);
+                            }
+                        }
                         pub fn same_after_return(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
                             if n > pair.0.capacity() { return; }
                             pair.0.truncate(n);
@@ -525,9 +543,15 @@ mod tests {
                             if n <= cap { pair.0.truncate(n); }
                         }
                         struct Other;
-                        impl Other { fn capacity(&self) -> usize { 16 } }
+                        impl Other {
+                            fn capacity(&self) -> usize { 16 }
+                            fn is_empty(&self) -> bool { false }
+                        }
                         pub fn other_accessor(v: &mut Vec<u8>, n: usize) {
                             if n <= Other.capacity() { v.truncate(n); }
+                        }
+                        pub fn other_is_empty(v: &mut Vec<u8>) {
+                            if !Other.is_empty() { v.truncate(1); }
                         }
                     ".into(),
                 };
@@ -543,6 +567,11 @@ mod tests {
                     ("other_field", Outcome::Unknown),
                     ("same_length", Outcome::Proven),
                     ("other_length", Outcome::Unknown),
+                    ("same_nonempty", Outcome::Proven),
+                    ("other_nonempty", Outcome::Unknown),
+                    ("larger_constant", Outcome::Unknown),
+                    ("empty_edge", Outcome::Unknown),
+                    ("replaced_after_nonempty", Outcome::Unknown),
                     ("same_after_return", Outcome::Proven),
                     ("other_after_return", Outcome::Unknown),
                     ("projected_write", Outcome::Unknown),
@@ -551,6 +580,7 @@ mod tests {
                     ("branches_agree", Outcome::Proven),
                     ("branches_disagree", Outcome::Unknown),
                     ("other_accessor", Outcome::Unknown),
+                    ("other_is_empty", Outcome::Unknown),
                 ] {
                     let def = tcx.hir_body_owners()
                         .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)

@@ -128,10 +128,12 @@ still apply to the value being cast.
 
 For the resolved standard `Vec::set_len`, a guard using the resolved
 `Vec::capacity` or `Vec::len` can prove the capacity requirement when the
-receiver and guarded value match the arguments at the call. The proof must
-hold on every incoming path. For a `set_len` matched by name convention, the
-capacity requirement is unknown. Whether the newly exposed elements are
-initialized is outside the scope of this check.
+receiver and guarded value match the arguments at the call. A false result
+from the resolved `Vec::is_empty` proves capacity for a requested length of
+one on the same receiver. The proof must hold on every incoming path.
+For a `set_len` matched by name convention, the capacity requirement is
+unknown. Whether the newly exposed elements are initialized is outside the
+scope of this check.
 
 The checker discards affected collection facts after writes or calls that may
 change the collection. At a control-flow join, it retains a pending collection
