@@ -16,7 +16,7 @@
 //! | `x != y`               | constants; `locals_are_ne`                              |
 //! | `i < c.len()`          | `index_is_bounded_for(i, c)`, else `local_is_bounded(i)`; constant `i` below `collection_min_len(c)` |
 //! | `n <= c.len()` | `index_is_bounded_or_eq_for(n, c)`, `index_is_bounded_for(n, c)`; constant `n` up to `collection_min_len(c)` |
-//! | `n <= c.capacity()` | For `Vec::set_len`, zero or a guard using `Vec::capacity` on the same receiver |
+//! | `n <= c.capacity()` | For `Vec::set_len`, zero or a guard using `Vec::capacity` or `Vec::len` on the same receiver |
 //! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` for unsigned locals |
 //! | signed cast range | signed comparison bounds can also prove that the range fits |
 //!
@@ -481,6 +481,20 @@ mod tests {
                         pub fn other_field(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
                             if n <= pair.0.capacity() { pair.1.truncate(n); }
                         }
+                        pub fn same_length(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
+                            if n <= pair.0.len() { pair.0.truncate(n); }
+                        }
+                        pub fn other_length(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
+                            if n <= pair.0.len() { pair.1.truncate(n); }
+                        }
+                        pub fn same_after_return(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
+                            if n > pair.0.capacity() { return; }
+                            pair.0.truncate(n);
+                        }
+                        pub fn other_after_return(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
+                            if n > pair.0.capacity() { return; }
+                            pair.1.truncate(n);
+                        }
                         pub fn projected_write(pair: &mut (Vec<u8>, Vec<u8>), n: usize, new: Vec<u8>) {
                             if n <= pair.0.capacity() {
                                 pair.0 = new;
@@ -527,6 +541,10 @@ mod tests {
                     ("direct", Outcome::Proven),
                     ("same_field", Outcome::Proven),
                     ("other_field", Outcome::Unknown),
+                    ("same_length", Outcome::Proven),
+                    ("other_length", Outcome::Unknown),
+                    ("same_after_return", Outcome::Proven),
+                    ("other_after_return", Outcome::Unknown),
                     ("projected_write", Outcome::Unknown),
                     ("alias_call", Outcome::Unknown),
                     ("changed_index", Outcome::Unknown),

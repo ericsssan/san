@@ -126,6 +126,13 @@ the range of the argument's type (every `u8` fits in a `u32`). For
 `i64` value fits in `u8` when both bounds hold on every path to the cast and
 still apply to the value being cast.
 
+For the resolved standard `Vec::set_len`, a guard using the resolved
+`Vec::capacity` or `Vec::len` can prove the capacity requirement when the
+receiver and guarded value match the arguments at the call. The proof must
+hold on every incoming path. For a `set_len` matched by name convention, the
+capacity requirement is unknown. Whether the newly exposed elements are
+initialized is outside the scope of this check.
+
 The checker discards affected collection facts after writes or calls that may
 change the collection. At a control-flow join, it retains a pending collection
 guard only when all incoming paths agree on what the guard proves.

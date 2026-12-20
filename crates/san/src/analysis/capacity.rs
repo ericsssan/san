@@ -16,14 +16,14 @@ struct Receiver {
     fields: Vec<usize>,
 }
 
-/// Proofs for the resolved standard Vec accessor. Unknown calls and indirect
+/// Proofs from resolved standard Vec accessors. Unknown calls and indirect
 /// writes discard this state because they can reach a receiver or index by alias.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CapacityFacts {
     borrows: HashMap<Local, Receiver>,
     copies: HashMap<Local, Local>,
     reads: HashMap<Local, Receiver>,
-    comparisons: HashMap<Local, (Local, Receiver)>,
+    comparisons: HashMap<Local, (Local, Receiver, bool)>,
     bounds: HashSet<(Local, Receiver)>,
 }
 
@@ -58,7 +58,7 @@ impl CapacityFacts {
             .retain(|key, source| *key != local && *source != local);
         self.reads
             .retain(|key, receiver| *key != local && receiver.root != local);
-        self.comparisons.retain(|key, (index, receiver)| {
+        self.comparisons.retain(|key, (index, receiver, _)| {
             *key != local && *index != local && receiver.root != local
         });
         self.bounds
@@ -139,12 +139,19 @@ impl CapacityFacts {
                             self.reads.insert(local, receiver.clone());
                         }
                     }
-                    Rvalue::BinaryOp(BinOp::Le | BinOp::Lt, operands) => {
-                        if let Some(index) = self.index(&operands.0)
+                    Rvalue::BinaryOp(op, operands) => {
+                        let proving_edge = match op {
+                            BinOp::Le | BinOp::Lt => Some(true),
+                            BinOp::Gt | BinOp::Ge => Some(false),
+                            _ => None,
+                        };
+                        if let Some(edge) = proving_edge
+                            && let Some(index) = self.index(&operands.0)
                             && let Some(receiver) =
                                 operand_local(&operands.1).and_then(|l| self.reads.get(&l))
                         {
-                            self.comparisons.insert(local, (index, receiver.clone()));
+                            self.comparisons
+                                .insert(local, (index, receiver.clone(), edge));
                         }
                     }
                     _ => {}
@@ -155,16 +162,17 @@ impl CapacityFacts {
         }
     }
 
-    fn is_capacity<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool {
+    fn reads_capacity_bound<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> bool {
+        // The resolved Vec::len value is bounded by the same Vec's capacity.
         func.const_fn_def()
-            .is_some_and(|(id, _)| items::item(tcx, id).is_method(items::VEC, &["capacity"]))
+            .is_some_and(|(id, _)| items::item(tcx, id).is_method(items::VEC, &["capacity", "len"]))
     }
 
     pub fn terminator<'tcx>(&mut self, tcx: TyCtxt<'tcx>, term: &TerminatorKind<'tcx>) {
         match term {
             TerminatorKind::Call {
                 func, destination, ..
-            } if destination.projection.is_empty() && Self::is_capacity(tcx, func) => {
+            } if destination.projection.is_empty() && Self::reads_capacity_bound(tcx, func) => {
                 self.forget(destination.local);
             }
             TerminatorKind::Goto { .. }
@@ -190,7 +198,7 @@ impl CapacityFacts {
         } = term
             && succ == *target
             && destination.projection.is_empty()
-            && Self::is_capacity(tcx, func)
+            && Self::reads_capacity_bound(tcx, func)
             && let Some(local) = args.first().and_then(|arg| operand_local(&arg.node))
             && let Some(receiver) = self.referent(body, local)
         {
@@ -198,9 +206,11 @@ impl CapacityFacts {
         }
     }
 
-    pub fn true_edge(&mut self, comparison: Local) {
-        if let Some(bound) = self.comparisons.get(&comparison) {
-            self.bounds.insert(bound.clone());
+    pub fn comparison_edge(&mut self, comparison: Local, is_true: bool) {
+        if let Some((index, receiver, proving_edge)) = self.comparisons.get(&comparison)
+            && is_true == *proving_edge
+        {
+            self.bounds.insert((*index, receiver.clone()));
         }
     }
 

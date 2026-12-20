@@ -2249,8 +2249,8 @@ pub fn refine_switchint_edge<'tcx>(
         }
     }
 
+    state.capacity.comparison_edge(discr_local, is_true_edge);
     if is_true_edge {
-        state.capacity.true_edge(discr_local);
         // Discriminant nonzero → the comparison held.
         if let Some(&lhs) = state.lt_facts.get(&discr_local) {
             state.bounded.insert(lhs);

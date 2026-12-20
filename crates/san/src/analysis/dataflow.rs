@@ -149,7 +149,7 @@ fn run_fixpoint<'tcx>(
         // Propagate to each successor. For a `SwitchInt` on a comparison
         // temporary, refine the per-edge state so the taken branch records the
         // proven bound (e.g. `if idx <= len` → `bounded_or_eq` on the `then`
-        // edge). A capacity read is available only on the call's return edge.
+        // edge). A Vec accessor result is available only on the call's return edge.
         for succ in block_successors(block_data) {
             let mut edge_state = state.clone();
             edge_state.capacity.call_return(tcx, body, &block_data.terminator.kind, succ);
