@@ -15,7 +15,8 @@
 //! | `x != k`               | constant `x`; `nonzero` (k = 0); bounds that exclude `k` |
 //! | `x != y`               | constants; `locals_are_ne`                              |
 //! | `i < c.len()`          | `index_is_bounded_for(i, c)`, else `local_is_bounded(i)`; constant `i` below `collection_min_len(c)` |
-//! | `n <= c.len()` / `n <= c.capacity()` | `index_is_bounded_or_eq_for(n, c)`, `index_is_bounded_for(n, c)`, else `local_is_bounded_or_eq(n)`; constant `n` up to `collection_min_len(c)` |
+//! | `n <= c.len()` | `index_is_bounded_or_eq_for(n, c)`, `index_is_bounded_for(n, c)`; constant `n` up to `collection_min_len(c)` |
+//! | `n <= c.capacity()` | For `Vec::set_len`, zero or a guard using `Vec::capacity` on the same receiver |
 //! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` for unsigned locals |
 //! | signed cast range | signed comparison bounds can also prove that the range fits |
 //!
@@ -259,18 +260,27 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
                     Outcome::Unknown
                 }
             }
-            Pred::Cmp(lhs, op, rhs @ (Term::Len(c) | Term::Capacity(c))) => self.eval_len(lhs, *op, rhs, c),
+            Pred::Cmp(lhs, op, Term::Len(c)) => self.eval_len(lhs, *op, c),
+            Pred::Cmp(Term::Param(index), CmpOp::Le, Term::Capacity(c)) => self.eval_capacity(index, c),
             Pred::Cmp(lhs, op, rhs) => self.eval_cmp(lhs, *op, rhs),
         }
     }
 
-    /// `x < c.len()`, `x <= c.len()`, `x <= c.capacity()`, ... Since
-    /// `len() <= capacity()`, a bound on the length bounds the capacity too.
-    /// A `.len()` requirement needs a fact tied to *this* collection: the
-    /// untied `bounded`/`bounded_or_eq` facts (`x` is below *some* length)
-    /// would let `if mid <= w.len() { v.split_at_unchecked(mid) }` pass. They
-    /// still discharge `.capacity()`, as the `vec_set_len` checker did.
-    fn eval_len(&self, lhs: &Term, op: CmpOp, rhs: &Term, coll_param: &str) -> Outcome {
+    fn eval_capacity(&self, index: &str, collection: &str) -> Outcome {
+        if !crate::items::item(self.tcx, self.callee).is_method(crate::items::VEC, &["set_len"]) {
+            return Outcome::Unknown;
+        }
+        let (Some(index), Some(receiver)) = (self.arg(index), self.arg(collection)) else {
+            return Outcome::Unknown;
+        };
+        if self.const_value(index) == Some(0) || self.state.capacity.proves(self.body, index, receiver) {
+            Outcome::Proven
+        } else {
+            Outcome::Unknown
+        }
+    }
+
+    fn eval_len(&self, lhs: &Term, op: CmpOp, coll_param: &str) -> Outcome {
         let Term::Param(x) = lhs else { return Outcome::Unknown };
         let Some(coll) = self.collection(coll_param) else { return Outcome::Unknown };
         let Some(arg) = self.arg(x) else { return Outcome::Unknown };
@@ -285,13 +295,9 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
         }
         let Some(l) = operand_local(arg) else { return Outcome::Unknown };
         let s = self.state;
-        let proven = match (op, rhs) {
-            (CmpOp::Lt, Term::Len(_)) => s.index_is_bounded_for(l, coll),
-            (CmpOp::Le, _) => {
-                s.index_is_bounded_or_eq_for(l, coll)
-                    || s.index_is_bounded_for(l, coll)
-                    || (matches!(rhs, Term::Capacity(_)) && s.local_is_bounded_or_eq(l))
-            }
+        let proven = match op {
+            CmpOp::Lt => s.index_is_bounded_for(l, coll),
+            CmpOp::Le => s.index_is_bounded_or_eq_for(l, coll) || s.index_is_bounded_for(l, coll),
             _ => false,
         };
         if proven { Outcome::Proven } else { Outcome::Unknown }
@@ -449,6 +455,129 @@ impl Checker for ContractChecker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vec_capacity_proof_follows_resolved_guard_and_receiver() {
+        use std::rc::Rc;
+
+        use rustc_driver::{Callbacks, Compilation};
+        use rustc_interface::interface::{Compiler, Config};
+        use rustc_session::config::Input;
+        use rustc_span::FileName;
+
+        struct CheckCapacity(bool);
+
+        impl Callbacks for CheckCapacity {
+            fn config(&mut self, config: &mut Config) {
+                config.input = Input::Str {
+                    name: FileName::Custom("capacity_proof.rs".into()),
+                    input: r"
+                        pub fn direct(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.capacity() { v.truncate(n); }
+                        }
+                        pub fn same_field(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
+                            if n <= pair.0.capacity() { pair.0.truncate(n); }
+                        }
+                        pub fn other_field(pair: &mut (Vec<u8>, Vec<u8>), n: usize) {
+                            if n <= pair.0.capacity() { pair.1.truncate(n); }
+                        }
+                        pub fn projected_write(pair: &mut (Vec<u8>, Vec<u8>), n: usize, new: Vec<u8>) {
+                            if n <= pair.0.capacity() {
+                                pair.0 = new;
+                                pair.0.truncate(n);
+                            }
+                        }
+                        fn change(v: &mut Vec<u8>) { v.shrink_to_fit(); }
+                        pub fn alias_call(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.capacity() {
+                                change(v);
+                                v.truncate(n);
+                            }
+                        }
+                        pub fn changed_index(v: &mut Vec<u8>, mut n: usize, next: usize) {
+                            if n <= v.capacity() {
+                                n = next;
+                                v.truncate(n);
+                            }
+                        }
+                        pub fn branches_agree(v: &mut Vec<u8>, n: usize, left: bool) {
+                            if left {
+                                if n <= v.capacity() {} else { return; }
+                            } else if n <= v.capacity() {} else { return; }
+                            v.truncate(n);
+                        }
+                        pub fn branches_disagree(pair: &mut (Vec<u8>, Vec<u8>), n: usize, left: bool) {
+                            let cap = if left { pair.0.capacity() } else { pair.1.capacity() };
+                            if n <= cap { pair.0.truncate(n); }
+                        }
+                        struct Other;
+                        impl Other { fn capacity(&self) -> usize { 16 } }
+                        pub fn other_accessor(v: &mut Vec<u8>, n: usize) {
+                            if n <= Other.capacity() { v.truncate(n); }
+                        }
+                    ".into(),
+                };
+            }
+
+            fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+                let [set_len] = crate::items::debug_resolve_path(tcx, "std::vec::Vec::set_len")[..]
+                    else { panic!("resolve Vec::set_len") };
+                let predicate = Pred::Cmp(Term::Param("n".into()), CmpOp::Le, Term::Capacity("self".into()));
+                for (name, expected) in [
+                    ("direct", Outcome::Proven),
+                    ("same_field", Outcome::Proven),
+                    ("other_field", Outcome::Unknown),
+                    ("projected_write", Outcome::Unknown),
+                    ("alias_call", Outcome::Unknown),
+                    ("changed_index", Outcome::Unknown),
+                    ("branches_agree", Outcome::Proven),
+                    ("branches_disagree", Outcome::Unknown),
+                    ("other_accessor", Outcome::Unknown),
+                ] {
+                    let def = tcx.hir_body_owners()
+                        .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)
+                        .unwrap();
+                    let body = tcx.optimized_mir(def.to_def_id());
+                    let flow = crate::analysis::compute_flow(tcx, body, &Rc::default());
+                    let mut probes = 0;
+                    for (bb, block) in body.basic_blocks.iter_enumerated() {
+                        let TerminatorKind::Call { func, args, .. } = &block.terminator.kind else { continue };
+                        let Some((callee, generic_args)) = func.const_fn_def() else { continue };
+                        if !crate::items::item(tcx, callee).is_method(crate::items::VEC, &["truncate"]) {
+                            continue;
+                        }
+                        let state = flow.state_before_terminator(tcx, body, bb).unwrap();
+                        // The safe probe has the same receiver and index signature.
+                        let call = Call {
+                            tcx, body, state: &state, args, callee: set_len, generic_args,
+                            params: HashMap::from([("self".into(), 0), ("n".into(), 1)]),
+                        };
+                        assert_eq!(call.eval(&predicate), expected, "{name}");
+                        probes += 1;
+                    }
+                    assert_eq!(probes, 1, "{name}");
+                }
+                self.0 = true;
+                Compilation::Stop
+            }
+        }
+
+        let sysroot = std::process::Command::new("rustc").args(["--print", "sysroot"]).output().unwrap();
+        assert!(sysroot.status.success());
+        let sysroot = String::from_utf8(sysroot.stdout).unwrap();
+        for mir_opt_level in [0, 1] {
+            let args = [
+                "rustc".to_owned(),
+                format!("--sysroot={}", sysroot.trim()),
+                "--crate-type=lib".into(),
+                format!("-Zmir-opt-level={mir_opt_level}"),
+                "capacity_proof.rs".into(),
+            ];
+            let mut callbacks = CheckCapacity(false);
+            rustc_driver::compiler_entrypoint(&args, &mut callbacks);
+            assert!(callbacks.0);
+        }
+    }
 
     #[test]
     fn int_ranges() {

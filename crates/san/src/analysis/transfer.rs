@@ -23,6 +23,7 @@ pub fn apply_statement<'tcx>(
     body: &Body<'tcx>,
     stmt: &Statement<'tcx>,
 ) {
+    state.capacity.statement(body, &stmt.kind);
     let assign = match &stmt.kind {
         StatementKind::Assign(assign) => assign,
         StatementKind::StorageLive(local) | StatementKind::StorageDead(local) => {
@@ -1207,6 +1208,7 @@ pub fn apply_terminator<'tcx>(
     term: &Terminator<'tcx>,
     summaries: &SummaryMap,
 ) {
+    state.capacity.terminator(tcx, &term.kind);
     match &term.kind {
         TerminatorKind::Call { func, args, destination, .. } => {
             if destination.projection.is_empty() {
@@ -2248,6 +2250,7 @@ pub fn refine_switchint_edge<'tcx>(
     }
 
     if is_true_edge {
+        state.capacity.true_edge(discr_local);
         // Discriminant nonzero → the comparison held.
         if let Some(&lhs) = state.lt_facts.get(&discr_local) {
             state.bounded.insert(lhs);
