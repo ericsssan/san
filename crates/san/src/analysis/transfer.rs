@@ -1016,7 +1016,7 @@ pub fn apply_statement<'tcx>(
                             let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                             *e = (*e).min(product_u64);
                             // Flag overflow only when product can exceed isize::MAX.
-                            if product > target_isize_max(tcx) {
+                            if exceeds_target_isize_max(tcx, product) {
                                 state.mul_overflow.insert(dst_local);
                             } else {
                                 state.mul_overflow.remove(&dst_local);
@@ -1048,7 +1048,7 @@ pub fn apply_statement<'tcx>(
                                 let sum_u64 = sum.min(u64::MAX as u128) as u64;
                                 let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                                 *e = (*e).min(sum_u64);
-                                if sum > target_isize_max(tcx) {
+                                if exceeds_target_isize_max(tcx, sum) {
                                     state.mul_overflow.insert(dst_local);
                                 } else {
                                     state.mul_overflow.remove(&dst_local);
@@ -1083,7 +1083,7 @@ pub fn apply_statement<'tcx>(
                             let product_u64 = product.min(u64::MAX as u128) as u64;
                             let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                             *e = (*e).min(product_u64);
-                            if product > target_isize_max(tcx) {
+                            if exceeds_target_isize_max(tcx, product) {
                                 state.mul_overflow.insert(dst_local);
                             } else {
                                 state.mul_overflow.remove(&dst_local);
@@ -1109,7 +1109,7 @@ pub fn apply_statement<'tcx>(
                                 let sum_u64 = sum.min(u64::MAX as u128) as u64;
                                 let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                                 *e = (*e).min(sum_u64);
-                                if sum > target_isize_max(tcx) {
+                                if exceeds_target_isize_max(tcx, sum) {
                                     state.mul_overflow.insert(dst_local);
                                 } else {
                                     state.mul_overflow.remove(&dst_local);
@@ -2852,10 +2852,13 @@ pub fn seed_param_type_facts<'tcx>(
     }
 }
 
-/// `isize::MAX` of the target being compiled for (not the host's): the
-/// largest valid allocation size. On a 32-bit target it is `2^31 - 1`.
-fn target_isize_max(tcx: TyCtxt<'_>) -> u128 {
-    isize_max_for_bits(tcx.data_layout.pointer_size().bits())
+/// Whether the size exceeds the largest valid allocation size for the compilation target.
+fn exceeds_target_isize_max(tcx: TyCtxt<'_>, size: u128) -> bool {
+    exceeds_isize_max_for_bits(size, tcx.data_layout.pointer_size().bits())
+}
+
+fn exceeds_isize_max_for_bits(size: u128, bits: u64) -> bool {
+    size > isize_max_for_bits(bits)
 }
 
 /// `isize::MAX` for a pointer width of `bits` bits.
@@ -2865,12 +2868,25 @@ fn isize_max_for_bits(bits: u64) -> u128 {
 
 #[cfg(test)]
 mod isize_max_tests {
-    use super::isize_max_for_bits;
+    use super::{exceeds_isize_max_for_bits, isize_max_for_bits};
 
     #[test]
     fn isize_max_follows_pointer_width() {
         assert_eq!(isize_max_for_bits(16), i16::MAX as u128);
         assert_eq!(isize_max_for_bits(32), (1u128 << 31) - 1);
         assert_eq!(isize_max_for_bits(64), i64::MAX as u128);
+    }
+
+    #[test]
+    fn allocation_size_boundary_follows_pointer_width() {
+        for (bits, limit) in [(32, i32::MAX as u128), (64, i64::MAX as u128)] {
+            for (size, exceeds) in [(limit - 1, false), (limit, false), (limit + 1, true)] {
+                assert_eq!(
+                    exceeds_isize_max_for_bits(size, bits),
+                    exceeds,
+                    "{size} bytes on a {bits}-bit target"
+                );
+            }
+        }
     }
 }
