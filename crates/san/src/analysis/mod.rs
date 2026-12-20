@@ -1,3 +1,4 @@
+pub(crate) mod capacity;
 pub mod dataflow;
 pub mod object;
 pub mod precond;

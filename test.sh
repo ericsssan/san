@@ -368,6 +368,8 @@ declare -A EXPECTED=(
 # Keys must be negative fixtures (EXPECTED=""); anything else is a FAIL.
 # Give each entry a comment saying why the checker cannot yet stay quiet.
 declare -A KNOWN_FP=(
+    # The convention-matched heapless set_len has no resolved standard Vec accessor.
+    [heapless_unchecked_safe]="vec_set_len@src/main.rs:18"
     # unsafe_fn_call backstop on Shared::as_ref: crossbeam_epoch proves the guard is pinned, not that the pointer is valid, so it does not silence the backstop
     [epoch_guard_safe]="unsafe_fn_call@src/main.rs:11"
     # from_u8_unchecked(b'A'): the checker reads bounds of locals only, not constant operands

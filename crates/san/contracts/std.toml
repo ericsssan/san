@@ -79,9 +79,8 @@ unchecked = ["mid must also lie on a UTF-8 char boundary (`is_char_boundary(mid)
 # `std::vec::Vec::set_len`, plus any other `unsafe fn set_len`: hand-rolled
 # Vec-like containers (arr, arenavec, ...; RUSTSEC-2020-0034,
 # RUSTSEC-2021-0040) name the method by convention. A safe `set_len` has no
-# precondition. The initialisation obligation is not checked (san has no
-# fact for it); a length proven within capacity is the common safe idiom, so
-# it alone does not raise a finding.
+# precondition. Capacity guards can prove the requirement for the resolved
+# standard Vec operation. The initialisation obligation is not checked.
 [[fn]]
 paths = ["std::vec::Vec::set_len"]
 convention = { name = "set_len", unsafe_only = true }
