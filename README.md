@@ -547,6 +547,8 @@ fixtures/        one small crate per case, positive and `_safe` negative (the te
 - Every fixture's findings must also match `fixtures/findings.snap` exactly:
   one `<fixture> <rule>@<file>:<line> <level> [<severity>] <message>` per
   finding, with both the compiler diagnostic level and san's severity.
+  The snapshot compares the message on the diagnostic header line and omits
+  multiline message continuations.
   Findings without a location use `<rule>@no-location`. Changes to the
   findings, their locations, severities, or messages fail the run. After
   an intended change, `./test.sh --update-snapshot [fixture ...]` rewrites the
