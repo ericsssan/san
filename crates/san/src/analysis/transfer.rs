@@ -1,9 +1,11 @@
+use std::collections::BTreeSet;
+
 use rustc_middle::mir::{
     AggregateKind, BasicBlock, BinOp, Body, CastKind, Local, Operand, ProjectionElem, Rvalue,
     Statement, StatementKind, Terminator, TerminatorKind,
 };
 use rustc_middle::ty::adjustment::PointerCoercion;
-use rustc_middle::ty::{Ty, TyCtxt, TyKind, UintTy};
+use rustc_middle::ty::{Ty, TyCtxt, TyKind, TypingEnv, UintTy};
 
 use crate::analysis::object::{HeapState, InitState, ObjectId};
 use crate::analysis::state::BlockState;
@@ -49,16 +51,24 @@ pub fn apply_statement<'tcx>(
     // flagged, while the buggy fall-through path (no such store) stays flagged.
     state.invalidate_owner(dst.local);
 
-    // A store through a deref or into a field (`*v = Vec::new()`,
-    // `s.len = 0`) may replace the collection behind `dst`, so its length
-    // facts no longer hold. Element writes (`s[i] = x`) keep the length.
-    if !dst.projection.is_empty()
-        && !dst.projection.iter().any(|e| {
-            matches!(e, ProjectionElem::Index(_) | ProjectionElem::ConstantIndex { .. } | ProjectionElem::Subslice { .. })
-        })
-    {
-        let base = state.deref_base(dst.local);
-        state.forget_length_facts(base);
+    // A projected write can replace a collection behind a reference or
+    // stored inside an aggregate.
+    if !dst.projection.is_empty() {
+        state.forget_collection_facts_through(dst.local);
+        let write_targets = collection_write_targets(state, tcx, body, rvalue);
+        if !write_targets.is_empty() {
+            // Field and index paths share a local key. Keep the old
+            // candidates because other fields may still hold them.
+            if dst.projection.iter().any(|elem| matches!(elem, ProjectionElem::Deref)) {
+                let mut destinations =
+                    state.collection_write_targets.get(&dst.local).cloned().unwrap_or_default();
+                destinations.insert(state.deref_base(dst.local));
+                for local in destinations {
+                    state.collection_write_targets.entry(local).or_default().extend(&write_targets);
+                }
+            }
+            state.collection_write_targets.entry(dst.local).or_default().extend(write_targets);
+        }
     }
 
     // Store into projection (field/deref) → handle tracked source locals carefully.
@@ -136,23 +146,22 @@ pub fn apply_statement<'tcx>(
     update_owner_alias(state, body, dst_local, rvalue);
     update_fn_ptr_target(state, dst_local, rvalue);
 
+    let mutable_borrow = match rvalue {
+        Rvalue::Ref(_, kind, place) if kind.mutability().is_mut() => Some(place),
+        Rvalue::RawPtr(kind, place) if kind.to_mutbl_lossy().is_mut() => Some(place),
+        _ => None,
+    };
+    let write_targets = collection_write_targets(state, tcx, body, rvalue);
+    state.collection_write_targets.remove(&dst_local);
+    if !write_targets.is_empty() {
+        state.collection_write_targets.insert(dst_local, write_targets);
+    }
+
     // Reassigning `dst` invalidates any spare-capacity fact keyed on it (and any
     // proof that the collection it named has spare capacity). The specific
     // handlers below re-establish `ref_base`/`len_of`/`cap_of`/spare facts.
     state.ref_base.remove(&dst_local);
-    state.len_of.remove(&dst_local);
-    state.cap_of.remove(&dst_local);
-    state.spare_if_true.remove(&dst_local);
-    state.spare_if_false.remove(&dst_local);
-    state.has_spare.remove(&dst_local);
-    state.full_if_true.remove(&dst_local);
-    state.full_if_false.remove(&dst_local);
-    state.is_full.remove(&dst_local);
-    state.nonempty_if_false.remove(&dst_local);
-    // A write to (a field of) `dst` may replace the collection it holds, so a
-    // `len()` result or `is_empty()` condition taken from the old value no
-    // longer describes it.
-    state.forget_length_facts(dst_local);
+    state.forget_collection_facts(dst_local);
     // value-range clears
     state.nonzero.remove(&dst_local);
     state.nonzero_if_true.remove(&dst_local);
@@ -174,12 +183,6 @@ pub fn apply_statement<'tcx>(
     state.keys_are_ne.retain(|&(a, b)| a != dst_local && b != dst_local);
     state.eq_locals.retain(|&(a, b)| a != dst_local && b != dst_local);
     state.cast_origin.remove(&dst_local);
-    // Collection-specific bounds: clear conditional facts keyed on dst_local,
-    // and remove any (idx, coll) pairs involving dst_local.
-    state.lt_for.remove(&dst_local);
-    state.le_for.remove(&dst_local);
-    state.index_bounded_for.retain(|&(i, c)| i != dst_local && c != dst_local);
-    state.index_bounded_or_eq_for.retain(|&(i, c)| i != dst_local && c != dst_local);
     state.const_ptr_cast.remove(&dst_local);
     state.mul_overflow.remove(&dst_local);
     state.layout_overflow.remove(&dst_local);
@@ -207,16 +210,10 @@ pub fn apply_statement<'tcx>(
     // facts here. Whole-collection `&mut v` borrows are handled where they are
     // used (the call-argument loop and closure captures below), so that the
     // receiver borrow of `v.get_unchecked_mut(0)` itself does not drop them.
-    let mut_field_borrow = match rvalue {
-        Rvalue::Ref(_, kind, place) if kind.mutability().is_mut() => Some(place),
-        Rvalue::RawPtr(kind, place) if kind.to_mutbl_lossy().is_mut() => Some(place),
-        _ => None,
-    };
-    if let Some(place) = mut_field_borrow
+    if let Some(place) = mutable_borrow
         && place.projection.iter().any(|p| matches!(p, ProjectionElem::Field(..)))
     {
-        let base = state.deref_base(place.local);
-        state.forget_length_facts(base);
+        state.forget_collection_facts_through(place.local);
     }
 
     // A closure capturing a collection by mutable reference (`|| v.clear()`)
@@ -230,8 +227,7 @@ pub fn apply_statement<'tcx>(
                 && let TyKind::Ref(_, _, m) | TyKind::RawPtr(_, m) = p.ty(body, tcx).ty.kind()
                 && m.is_mut()
             {
-                let base = state.deref_base(p.local);
-                state.forget_length_facts(base);
+                state.forget_collection_facts_through(p.local);
             }
         }
     }
@@ -1223,7 +1219,7 @@ pub fn apply_terminator<'tcx>(
             // concrete IMPL's def_id, so we resolve the instance first.
             let callee = func.const_fn_def()
                 .map(|(id, substs)| {
-                    use rustc_middle::ty::{Instance, InstanceKind, TypingEnv};
+                    use rustc_middle::ty::{Instance, InstanceKind};
                     // Trait method calls use the TRAIT's def_id in MIR; our summary map
                     // keys on the concrete IMPL's def_id.  Only attempt resolution for
                     // AssocFn items (trait methods) to avoid ICEs on generic contexts.
@@ -1324,29 +1320,29 @@ pub fn apply_terminator<'tcx>(
             state.invalidate_owner(destination.local);
             state.owner_alias.remove(&destination.local);
 
-            // A call that takes a collection by `&mut`/`*mut` may change its
-            // length, invalidating a prior `len < capacity` proof. (Shared `&`
-            // receivers like `len()`/`capacity()` cannot, so they are skipped —
-            // otherwise an innocent `v.len()` inside the guarded block would drop
-            // the proof.) Applied to ALL calls, including unknown callees, so a
-            // stale spare proof never survives a possible mutation.
-            for arg in args.iter() {
-                if let Some(l) = operand_local(&arg.node) {
-                    let mutates = matches!(
-                        body.local_decls[l].ty.kind(),
-                        TyKind::Ref(_, _, rustc_middle::ty::Mutability::Mut)
-                            | TyKind::RawPtr(_, rustc_middle::ty::Mutability::Mut)
-                    );
-                    if mutates {
-                        let base = state.deref_base(l);
-                        state.forget_length_facts(base);
-                    }
+            // Mutable arguments and shared references with interior
+            // mutability may change facts about their referents. Use the
+            // argument place type so projected arguments participate too.
+            for arg in args {
+                let (Operand::Copy(place) | Operand::Move(place)) = &arg.node else { continue };
+                let may_write = match place.ty(body, tcx).ty.kind() {
+                    TyKind::Ref(_, ty, mutability) => mutability.is_mut()
+                        || !ty.is_freeze(tcx, TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id())),
+                    TyKind::RawPtr(_, mutability) => mutability.is_mut(),
+                    _ => false,
+                };
+                if may_write {
+                    state.forget_collection_facts_through(place.local);
                 }
             }
 
-            // The call (re)defines its destination, or a field of it: the
-            // collection there is a new value.
-            state.forget_length_facts(destination.local);
+            if destination.projection.is_empty() {
+                state.ref_base.remove(&destination.local);
+                state.collection_write_targets.remove(&destination.local);
+                state.forget_collection_facts(destination.local);
+            } else {
+                state.forget_collection_facts_through(destination.local);
+            }
 
             let Some(def_id) = callee else {
                 escape_raw_ptr_args(state, body, args);
@@ -1361,20 +1357,6 @@ pub fn apply_terminator<'tcx>(
             }
             let dest = destination.local;
 
-            // Spare-capacity bookkeeping. `dest` is redefined by the call, so any
-            // spare-fact keyed on it is stale; clear it (then re-establish for
-            // len/capacity calls below).
-            state.ref_base.remove(&dest);
-            state.len_of.remove(&dest);
-            state.cap_of.remove(&dest);
-            state.spare_if_true.remove(&dest);
-            state.spare_if_false.remove(&dest);
-            state.has_spare.remove(&dest);
-            state.full_if_true.remove(&dest);
-            state.full_if_false.remove(&dest);
-            state.is_full.remove(&dest);
-            state.nonempty_if_false.remove(&dest);
-            state.nonempty.remove(&dest);
             // value-range clears for dest
             state.nonzero.remove(&dest);
             state.nonzero_if_true.remove(&dest);
@@ -1396,10 +1378,6 @@ pub fn apply_terminator<'tcx>(
             state.keys_are_ne.retain(|&(a, b)| a != dest && b != dest);
             state.eq_locals.retain(|&(a, b)| a != dest && b != dest);
             state.cast_origin.remove(&dest);
-            state.lt_for.remove(&dest);
-            state.le_for.remove(&dest);
-            state.index_bounded_for.retain(|&(i, c)| i != dest && c != dest);
-            state.index_bounded_or_eq_for.retain(|&(i, c)| i != dest && c != dest);
             // Record `len()`/`capacity()` results so a following comparison can be
             // attributed to the receiver collection.
             // `coll.is_empty()` on a std sequence: non-empty on the false edge.
@@ -2120,6 +2098,39 @@ fn update_fn_ptr_target<'tcx>(state: &mut BlockState, dst: Local, rvalue: &Rvalu
             state.fn_ptr_targets.remove(&dst);
         }
     }
+}
+
+/// Roots reachable through references carried by this value. Projection
+/// paths are merged at the enclosing local, so these are write candidates only.
+fn collection_write_targets<'tcx>(
+    state: &BlockState,
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    rvalue: &Rvalue<'tcx>,
+) -> BTreeSet<Local> {
+    let mut targets = BTreeSet::new();
+    let mut add_operand = |operand: &Operand<'tcx>| {
+        if let Operand::Copy(place) | Operand::Move(place) = operand {
+            if let Some(roots) = state.collection_write_targets.get(&place.local) {
+                targets.extend(roots);
+            }
+            if matches!(place.ty(body, tcx).ty.kind(), TyKind::Ref(..) | TyKind::RawPtr(..)) {
+                targets.insert(place.local);
+            }
+        }
+    };
+    match rvalue {
+        Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) => {
+            if let Some(roots) = state.collection_write_targets.get(&place.local) {
+                targets.extend(roots);
+            }
+            targets.insert(place.local);
+        }
+        Rvalue::Use(operand, _) => add_operand(operand),
+        Rvalue::Aggregate(_, operands) => operands.iter().for_each(add_operand),
+        _ => {}
+    }
+    targets
 }
 
 fn rvalue_local<'tcx>(rvalue: &Rvalue<'tcx>) -> Option<Local> {

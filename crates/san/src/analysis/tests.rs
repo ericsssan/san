@@ -1,7 +1,4 @@
-//! Unit tests for the parts of the analysis that need no compiler session:
-//! the abstract domains in `BlockState`, their join/widen operators, and the
-//! small lattices (`HeapState`, `InitState`, `ProtocolState`). `Local`s are
-//! plain indices here; nothing touches a `TyCtxt` or a MIR body.
+//! Tests for the abstract domains and MIR transfer functions.
 
 use std::collections::BTreeSet;
 
@@ -287,6 +284,158 @@ fn index_bounds_are_tied_to_their_collection() {
     s.index_bounded_for.insert((i, a));
     assert!(s.index_is_bounded_for(i, a));
     assert!(!s.index_is_bounded_for(i, b), "`if i < a.len()` says nothing about b");
+}
+
+#[test]
+fn collection_invalidation_discards_only_affected_guards() {
+    let (v, w, index, len, cap, lt, le, other_cmp) =
+        (l(1), l(2), l(3), l(4), l(5), l(6), l(7), l(8));
+    let mut s = BlockState::default();
+    s.len_of.insert(len, v);
+    s.cap_of.insert(cap, v);
+    s.const_lower.insert(len, 2);
+    s.lt_for.insert(lt, (index, v));
+    s.le_for.insert(le, (index, v));
+    s.le_for.insert(other_cmp, (index, w));
+    s.index_bounded_for.insert((index, v));
+    s.index_bounded_or_eq_for.extend([(index, v), (index, w)]);
+    s.spare_if_true.insert(lt, v);
+    s.full_if_false.insert(le, v);
+    s.has_spare.insert(v);
+    s.is_full.insert(v);
+
+    assert!(s.index_is_bounded_for(index, v));
+    assert!(s.index_is_bounded_or_eq_for(index, v));
+    assert_eq!(s.collection_min_len(v), 2);
+
+    let mut changed = s.clone();
+    changed.forget_collection_facts(v);
+    assert!(!changed.index_is_bounded_for(index, v));
+    assert!(!changed.index_is_bounded_or_eq_for(index, v));
+    assert_eq!(changed.collection_min_len(v), 0);
+    assert_eq!(changed.local_lower_bound(len), Some(2));
+    assert!(!changed.cap_of.contains_key(&cap));
+    assert!(!changed.has_spare.contains(&v));
+    assert!(!changed.is_full.contains(&v));
+
+    let (joined, _) = s.join_with(&changed);
+    assert!(!joined.lt_for.contains_key(&lt));
+    assert!(!joined.le_for.contains_key(&le));
+    assert!(!joined.spare_if_true.contains_key(&lt));
+    assert!(!joined.full_if_false.contains_key(&le));
+    assert!(joined.index_is_bounded_or_eq_for(index, w));
+    assert_eq!(joined.le_for.get(&other_cmp), Some(&(index, w)));
+}
+
+#[test]
+fn collection_invalidation_follows_possible_mutable_borrow_targets() {
+    let (v, w, unrelated, borrow, index) = (l(1), l(2), l(3), l(4), l(5));
+    let mut left = BlockState::default();
+    left.index_bounded_for.extend([(index, v), (index, w), (index, unrelated)]);
+    left.ref_base.insert(borrow, v);
+    left.collection_write_targets.insert(borrow, BTreeSet::from([v]));
+    let mut right = left.clone();
+    right.ref_base.insert(borrow, w);
+    right.collection_write_targets.insert(borrow, BTreeSet::from([w]));
+
+    let (mut joined, _) = left.join_with(&right);
+    assert_eq!(joined.deref_base(borrow), borrow);
+    joined.forget_collection_facts_through(borrow);
+    assert!(!joined.index_is_bounded_for(index, v));
+    assert!(!joined.index_is_bounded_for(index, w));
+    assert!(joined.index_is_bounded_for(index, unrelated));
+}
+
+#[test]
+fn collection_invalidation_through_projected_assignment() {
+    use rustc_driver::{Callbacks, Compilation};
+    use rustc_interface::interface::{Compiler, Config};
+    use rustc_middle::mir::{START_BLOCK, TerminatorKind};
+    use rustc_middle::ty::TyCtxt;
+    use rustc_session::config::Input;
+    use rustc_span::FileName;
+
+    use super::transfer::{apply_statement, apply_terminator};
+
+    struct CheckTransfer(bool);
+
+    impl Callbacks for CheckTransfer {
+        fn config(&mut self, config: &mut Config) {
+            config.input = Input::Str {
+                name: FileName::Custom("collection_transfer.rs".into()),
+                input: r"
+                    pub fn change(target: &mut Vec<u8>, previous: &mut Vec<u8>, _other: &Vec<u8>) {
+                        let mut slot = (previous,);
+                        slot.0 = target;
+                        let stored = slot.0;
+                        read(stored);
+                        reset(stored);
+                    }
+                    fn read(_: &Vec<u8>) {}
+                    fn reset(v: &mut Vec<u8>) { v.clear(); }
+                ".into(),
+            };
+        }
+
+        fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+            let def = tcx.hir_body_owners()
+                .find(|&def| tcx.item_name(def.to_def_id()).as_str() == "change")
+                .expect("find transfer test function");
+            let body = tcx.optimized_mir(def.to_def_id());
+            let mut state = BlockState::default();
+            let mut arguments = body.args_iter();
+            let target = arguments.next().unwrap();
+            let other = arguments.nth(1).unwrap();
+            state.nonempty.extend([target, other]);
+
+            let mut block = START_BLOCK;
+            let mut calls = 0;
+            loop {
+                let data = &body.basic_blocks[block];
+                for statement in &data.statements {
+                    apply_statement(&mut state, tcx, body, statement);
+                }
+                let terminator = &data.terminator;
+                match &terminator.kind {
+                    TerminatorKind::Call { target: Some(next), .. } => {
+                        assert!(state.nonempty.contains(&target));
+                        apply_terminator(&mut state, tcx, body, block, terminator, &Default::default());
+                        calls += 1;
+                        assert_eq!(
+                            state.nonempty.contains(&target),
+                            calls == 1,
+                            "the read preserves the fact and the reset invalidates it",
+                        );
+                        assert!(state.nonempty.contains(&other));
+                        block = *next;
+                    }
+                    TerminatorKind::Goto { target, .. } => block = *target,
+                    TerminatorKind::Return => break,
+                    kind => panic!("unexpected terminator: {kind:?}"),
+                }
+            }
+            assert_eq!(calls, 2);
+            self.0 = true;
+            Compilation::Stop
+        }
+    }
+
+    let sysroot = std::process::Command::new("rustc")
+        .arg("--print=sysroot")
+        .output()
+        .expect("query pinned rustc sysroot");
+    assert!(sysroot.status.success());
+    let sysroot = String::from_utf8(sysroot.stdout).expect("rustc sysroot is UTF-8");
+    let args = [
+        "rustc".to_owned(),
+        format!("--sysroot={}", sysroot.trim()),
+        "--crate-type=lib".to_owned(),
+        "-Zmir-opt-level=0".to_owned(),
+        "collection_transfer.rs".to_owned(),
+    ];
+    let mut callbacks = CheckTransfer(false);
+    rustc_driver::compiler_entrypoint(&args, &mut callbacks);
+    assert!(callbacks.0, "rustc did not run collection transfer checks");
 }
 
 #[test]
