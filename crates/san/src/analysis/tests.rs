@@ -347,7 +347,7 @@ fn collection_invalidation_follows_possible_mutable_borrow_targets() {
 }
 
 #[test]
-fn collection_invalidation_through_projected_assignment() {
+fn collection_invalidation_through_projected_assignment_and_aggregate_calls() {
     use rustc_driver::{Callbacks, Compilation};
     use rustc_interface::interface::{Compiler, Config};
     use rustc_middle::mir::{START_BLOCK, TerminatorKind};
@@ -364,13 +364,18 @@ fn collection_invalidation_through_projected_assignment() {
             config.input = Input::Str {
                 name: FileName::Custom("collection_transfer.rs".into()),
                 input: r"
-                    pub fn change(target: &mut Vec<u8>, previous: &mut Vec<u8>, _other: &Vec<u8>) {
+                    pub fn projected(target: &mut Vec<u8>, previous: &mut Vec<u8>, _other: &Vec<u8>) {
                         let mut slot = (previous,);
                         slot.0 = target;
                         let stored = slot.0;
                         read(stored);
                         reset(stored);
                     }
+                    pub fn aggregate(target: &mut Vec<u8>, _previous: &Vec<u8>, _other: &Vec<u8>) {
+                        read(target);
+                        reset_aggregate((target,));
+                    }
+                    fn reset_aggregate(v: (&mut Vec<u8>,)) { v.0.clear(); }
                     fn read(_: &Vec<u8>) {}
                     fn reset(v: &mut Vec<u8>) { v.clear(); }
                 ".into(),
@@ -378,43 +383,45 @@ fn collection_invalidation_through_projected_assignment() {
         }
 
         fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
-            let def = tcx.hir_body_owners()
-                .find(|&def| tcx.item_name(def.to_def_id()).as_str() == "change")
-                .expect("find transfer test function");
-            let body = tcx.optimized_mir(def.to_def_id());
-            let mut state = BlockState::default();
-            let mut arguments = body.args_iter();
-            let target = arguments.next().unwrap();
-            let other = arguments.nth(1).unwrap();
-            state.nonempty.extend([target, other]);
+            for name in ["projected", "aggregate"] {
+                let def = tcx.hir_body_owners()
+                    .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)
+                    .expect("find transfer test function");
+                let body = tcx.optimized_mir(def.to_def_id());
+                let mut state = BlockState::default();
+                let mut arguments = body.args_iter();
+                let target = arguments.next().unwrap();
+                let other = arguments.nth(1).unwrap();
+                state.nonempty.extend([target, other]);
 
-            let mut block = START_BLOCK;
-            let mut calls = 0;
-            loop {
-                let data = &body.basic_blocks[block];
-                for statement in &data.statements {
-                    apply_statement(&mut state, tcx, body, statement);
-                }
-                let terminator = &data.terminator;
-                match &terminator.kind {
-                    TerminatorKind::Call { target: Some(next), .. } => {
-                        assert!(state.nonempty.contains(&target));
-                        apply_terminator(&mut state, tcx, body, block, terminator, &Default::default());
-                        calls += 1;
-                        assert_eq!(
-                            state.nonempty.contains(&target),
-                            calls == 1,
-                            "the read preserves the fact and the reset invalidates it",
-                        );
-                        assert!(state.nonempty.contains(&other));
-                        block = *next;
+                let mut block = START_BLOCK;
+                let mut calls = 0;
+                loop {
+                    let data = &body.basic_blocks[block];
+                    for statement in &data.statements {
+                        apply_statement(&mut state, tcx, body, statement);
                     }
-                    TerminatorKind::Goto { target, .. } => block = *target,
-                    TerminatorKind::Return => break,
-                    kind => panic!("unexpected terminator: {kind:?}"),
+                    let terminator = &data.terminator;
+                    match &terminator.kind {
+                        TerminatorKind::Call { target: Some(next), .. } => {
+                            assert!(state.nonempty.contains(&target));
+                            apply_terminator(&mut state, tcx, body, block, terminator, &Default::default());
+                            calls += 1;
+                            assert_eq!(
+                                state.nonempty.contains(&target),
+                                calls == 1,
+                                "{name}: the read preserves the fact and the reset invalidates it",
+                            );
+                            assert!(state.nonempty.contains(&other));
+                            block = *next;
+                        }
+                        TerminatorKind::Goto { target, .. } => block = *target,
+                        TerminatorKind::Return => break,
+                        kind => panic!("unexpected terminator: {kind:?}"),
+                    }
                 }
+                assert_eq!(calls, 2);
             }
-            assert_eq!(calls, 2);
             self.0 = true;
             Compilation::Stop
         }
