@@ -126,6 +126,10 @@ the range of the argument's type (every `u8` fits in a `u32`). For
 `i64` value fits in `u8` when both bounds hold on every path to the cast and
 still apply to the value being cast.
 
+The checker discards affected collection facts after writes or calls that may
+change the collection. At a control-flow join, it retains a pending collection
+guard only when all incoming paths agree on what the guard proves.
+
 A contract with no `audit` requirement and no `unchecked` preconditions is
 *complete*: proving it proves the call safe, so the generic `unsafe_fn_call`
 finding stays quiet there too.
