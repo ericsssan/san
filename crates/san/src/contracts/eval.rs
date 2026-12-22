@@ -14,8 +14,7 @@
 //! |------------------------|---------------------------------------------------------|
 //! | `x != k`               | constant `x`; `nonzero` (k = 0); bounds that exclude `k` |
 //! | `x != y`               | constants; `locals_are_ne`                              |
-//! | `i < c.len()`          | `index_is_bounded_for(i, c)`, else `local_is_bounded(i)`; constant `i` below `collection_min_len(c)` |
-//! | `n <= c.len()` | `index_is_bounded_or_eq_for(n, c)`, `index_is_bounded_for(n, c)`; constant `n` up to `collection_min_len(c)` |
+//! | `i < c.len()`, `n <= c.len()` | A matching guard from a resolved length accessor or slice/string metadata |
 //! | `n <= c.capacity()` | For `Vec::set_len`, zero, one on a receiver proven nonempty by `Vec::is_empty`, or a guard using `Vec::capacity` or `Vec::len` on the same receiver |
 //! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` for unsigned locals |
 //! | signed cast range | signed comparison bounds can also prove that the range fits |
@@ -25,7 +24,7 @@
 
 use std::collections::HashMap;
 
-use rustc_middle::mir::{Body, Local, Operand, TerminatorKind};
+use rustc_middle::mir::{Body, Operand, TerminatorKind};
 use rustc_middle::ty::{self, GenericArgs, Ty, TyCtxt};
 use rustc_span::Spanned;
 
@@ -225,14 +224,6 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
         lower <= upper && lower >= lo && upper <= hi
     }
 
-    /// The collection local behind parameter `name` (through references).
-    fn collection(&self, name: &str) -> Option<Local> {
-        match self.arg(name)? {
-            Operand::Move(p) | Operand::Copy(p) => Some(self.state.deref_base(p.local)),
-            _ => None,
-        }
-    }
-
     fn eval(&self, pred: &Pred) -> Outcome {
         match pred {
             Pred::Audit => Outcome::Unknown,
@@ -273,7 +264,9 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
         let (Some(index), Some(receiver)) = (self.arg(index), self.arg(collection)) else {
             return Outcome::Unknown;
         };
-        if self.const_value(index) == Some(0) || self.state.capacity.proves(self.body, index, receiver) {
+        if self.const_value(index) == Some(0)
+            || self.state.collection_bounds.proves_capacity(self.body, index, receiver)
+        {
             Outcome::Proven
         } else {
             Outcome::Unknown
@@ -282,24 +275,12 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
 
     fn eval_len(&self, lhs: &Term, op: CmpOp, coll_param: &str) -> Outcome {
         let Term::Param(x) = lhs else { return Outcome::Unknown };
-        let Some(coll) = self.collection(coll_param) else { return Outcome::Unknown };
-        let Some(arg) = self.arg(x) else { return Outcome::Unknown };
-        if let Some(k) = self.const_value(arg) {
-            let min_len = i128::from(self.state.collection_min_len(coll));
-            let ok = match op {
-                CmpOp::Lt => k < min_len,
-                CmpOp::Le => k <= min_len,
-                CmpOp::Ne => false,
-            };
-            return if ok { Outcome::Proven } else { Outcome::Unknown };
-        }
-        let Some(l) = operand_local(arg) else { return Outcome::Unknown };
-        let s = self.state;
-        let proven = match op {
-            CmpOp::Lt => s.index_is_bounded_for(l, coll),
-            CmpOp::Le => s.index_is_bounded_or_eq_for(l, coll) || s.index_is_bounded_for(l, coll),
-            _ => false,
+        let (Some(index), Some(receiver)) = (self.arg(x), self.arg(coll_param)) else {
+            return Outcome::Unknown;
         };
+        let proven = (op == CmpOp::Le && self.const_value(index) == Some(0))
+            || (matches!(op, CmpOp::Le | CmpOp::Lt)
+                && self.state.collection_bounds.proves_length(self.body, index, receiver, op == CmpOp::Lt));
         if proven { Outcome::Proven } else { Outcome::Unknown }
     }
 
@@ -457,7 +438,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vec_capacity_proof_follows_resolved_guard_and_receiver() {
+    fn collection_proof_follows_resolved_guard_and_receiver() {
         use std::rc::Rc;
 
         use rustc_driver::{Callbacks, Compilation};
@@ -553,6 +534,44 @@ mod tests {
                         pub fn other_is_empty(v: &mut Vec<u8>) {
                             if !Other.is_empty() { v.truncate(1); }
                         }
+                        pub fn same_slice(s: &[u8], n: usize) {
+                            if n <= s.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn other_slice(s: &[u8], other: &[u8], n: usize) {
+                            if n <= s.len() { let _ = other.split_at(n); }
+                        }
+                        pub fn same_slice_constant(s: &[u8]) {
+                            if s.len() >= 3 { let _ = s.split_at(2); }
+                        }
+                        pub fn other_slice_constant(s: &[u8], other: &[u8]) {
+                            if s.len() >= 3 { let _ = other.split_at_checked(2); }
+                        }
+                        pub fn reassigned_slice<'a>(mut s: &'a [u8], other: &'a [u8], n: usize) {
+                            if n <= s.len() {
+                                s = other;
+                                let _ = s.split_at(n);
+                            }
+                        }
+                        pub fn same_str(s: &str, n: usize) {
+                            if n <= s.len() { let _ = s.split_at_checked(n); }
+                        }
+                        pub fn other_str(s: &str, other: &str, n: usize) {
+                            if n <= s.len() { let _ = other.split_at_checked(n); }
+                        }
+                        pub fn same_mutable_slice(s: &mut [u8], n: usize) {
+                            if n <= s.len() { let _ = s.split_at_mut(n); }
+                        }
+                        fn replace_slice<'a>(s: &mut &'a [u8], other: &'a [u8]) { *s = other; }
+                        pub fn stale_slice<'a>(mut s: &'a [u8], other: &'a [u8], n: usize) {
+                            if n <= s.len() {
+                                replace_slice(&mut s, other);
+                                let _ = s.split_at(n);
+                            }
+                        }
+                        impl Other { fn len(&self) -> usize { 16 } }
+                        pub fn unrelated_len(s: &[u8], n: usize) {
+                            if n <= Other.len() { let _ = s.split_at(n); }
+                        }
                     ".into(),
                 };
             }
@@ -560,7 +579,6 @@ mod tests {
             fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
                 let [set_len] = crate::items::debug_resolve_path(tcx, "std::vec::Vec::set_len")[..]
                     else { panic!("resolve Vec::set_len") };
-                let predicate = Pred::Cmp(Term::Param("n".into()), CmpOp::Le, Term::Capacity("self".into()));
                 for (name, expected) in [
                     ("direct", Outcome::Proven),
                     ("same_field", Outcome::Proven),
@@ -581,6 +599,16 @@ mod tests {
                     ("branches_disagree", Outcome::Unknown),
                     ("other_accessor", Outcome::Unknown),
                     ("other_is_empty", Outcome::Unknown),
+                    ("same_slice", Outcome::Proven),
+                    ("other_slice", Outcome::Unknown),
+                    ("same_slice_constant", Outcome::Proven),
+                    ("other_slice_constant", Outcome::Unknown),
+                    ("reassigned_slice", Outcome::Unknown),
+                    ("same_str", Outcome::Proven),
+                    ("other_str", Outcome::Unknown),
+                    ("same_mutable_slice", Outcome::Proven),
+                    ("stale_slice", Outcome::Unknown),
+                    ("unrelated_len", Outcome::Unknown),
                 ] {
                     let def = tcx.hir_body_owners()
                         .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)
@@ -591,13 +619,21 @@ mod tests {
                     for (bb, block) in body.basic_blocks.iter_enumerated() {
                         let TerminatorKind::Call { func, args, .. } = &block.terminator.kind else { continue };
                         let Some((callee, generic_args)) = func.const_fn_def() else { continue };
-                        if !crate::items::item(tcx, callee).is_method(crate::items::VEC, &["truncate"]) {
+                        let item = crate::items::item(tcx, callee);
+                        let (callee, measure) = if item.is_method(crate::items::VEC, &["truncate"]) {
+                            (set_len, Term::Capacity("self".into()))
+                        } else if item.is_method(crate::items::SLICE, &["split_at", "split_at_mut", "split_at_checked"])
+                            || item.is_method(crate::items::STR, &["split_at_checked"])
+                        {
+                            (callee, Term::Len("self".into()))
+                        } else {
                             continue;
-                        }
+                        };
+                        let predicate = Pred::Cmp(Term::Param("n".into()), CmpOp::Le, measure);
                         let state = flow.state_before_terminator(tcx, body, bb).unwrap();
                         // The safe probe has the same receiver and index signature.
                         let call = Call {
-                            tcx, body, state: &state, args, callee: set_len, generic_args,
+                            tcx, body, state: &state, args, callee, generic_args,
                             params: HashMap::from([("self".into(), 0), ("n".into(), 1)]),
                         };
                         assert_eq!(call.eval(&predicate), expected, "{name}");
