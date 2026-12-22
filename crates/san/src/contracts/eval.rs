@@ -572,6 +572,55 @@ mod tests {
                         pub fn unrelated_len(s: &[u8], n: usize) {
                             if n <= Other.len() { let _ = s.split_at(n); }
                         }
+                        pub fn implicit_vec(v: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let _ = v.split_at(n); }
+                        }
+                        pub fn implicit_vec_mut(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() { let _ = v.split_at_mut(n); }
+                        }
+                        pub fn implicit_other_vec(v: &Vec<u8>, other: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let _ = other.split_at_checked(n); }
+                        }
+                        pub fn implicit_string(s: &String, n: usize) {
+                            if n <= s.len() { let _ = s.split_at_checked(n); }
+                        }
+                        fn view(s: &[u8]) -> &[u8] { s }
+                        pub fn local_shared_slice(s: &[u8], n: usize) {
+                            let local = view(s);
+                            if n <= local.len() { let _ = local.split_at(n); }
+                        }
+                        pub fn after_assert(s: &[u8], n: usize, value: u8) -> u8 {
+                            if n <= s.len() {
+                                let next = value + 1;
+                                let _ = s.split_at(n);
+                                return next;
+                            }
+                            0
+                        }
+                        pub struct Plain { pub marker: u8 }
+                        pub fn after_trivial_drop(s: &[u8], n: usize, plain: Plain) {
+                            if n <= s.len() {
+                                std::mem::drop(plain);
+                                let _ = s.split_at(n);
+                            }
+                        }
+                        pub struct WithDrop;
+                        impl Drop for WithDrop { fn drop(&mut self) {} }
+                        pub fn after_destructor(s: &[u8], n: usize, value: WithDrop) {
+                            if n <= s.len() {
+                                std::mem::drop(value);
+                                let _ = s.split_at(n);
+                            }
+                        }
+                        pub fn strict_constant_at(s: &[u8]) {
+                            if s.len() > 2 { let _ = s.split_at(3); }
+                        }
+                        pub fn strict_constant_inside(s: &[u8]) {
+                            if s.len() > 2 { let _ = s.split_at(2); }
+                        }
+                        pub fn strict_constant_past(s: &[u8]) {
+                            if s.len() > 2 { let _ = s.split_at_checked(4); }
+                        }
                     ".into(),
                 };
             }
@@ -609,6 +658,17 @@ mod tests {
                     ("same_mutable_slice", Outcome::Proven),
                     ("stale_slice", Outcome::Unknown),
                     ("unrelated_len", Outcome::Unknown),
+                    ("implicit_vec", Outcome::Proven),
+                    ("implicit_vec_mut", Outcome::Proven),
+                    ("implicit_other_vec", Outcome::Unknown),
+                    ("implicit_string", Outcome::Proven),
+                    ("local_shared_slice", Outcome::Proven),
+                    ("after_assert", Outcome::Proven),
+                    ("after_trivial_drop", Outcome::Proven),
+                    ("after_destructor", Outcome::Unknown),
+                    ("strict_constant_at", Outcome::Proven),
+                    ("strict_constant_inside", Outcome::Proven),
+                    ("strict_constant_past", Outcome::Unknown),
                 ] {
                     let def = tcx.hir_body_owners()
                         .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)
@@ -637,6 +697,12 @@ mod tests {
                             params: HashMap::from([("self".into(), 0), ("n".into(), 1)]),
                         };
                         assert_eq!(call.eval(&predicate), expected, "{name}");
+                        if matches!(name, "strict_constant_at" | "strict_constant_inside") {
+                            let Pred::Cmp(index, _, measure) = &predicate else { unreachable!() };
+                            let strict = Pred::Cmp(index.clone(), CmpOp::Lt, measure.clone());
+                            let expected = if name == "strict_constant_at" { Outcome::Unknown } else { Outcome::Proven };
+                            assert_eq!(call.eval(&strict), expected, "{name} with a strict requirement");
+                        }
                         probes += 1;
                     }
                     assert_eq!(probes, 1, "{name}");

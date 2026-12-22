@@ -4,7 +4,7 @@ use rustc_middle::mir::{
     BasicBlock, BinOp, Body, Local, Operand, Place, ProjectionElem, Rvalue, StatementKind,
     TerminatorKind, UnOp,
 };
-use rustc_middle::ty::{TyCtxt, TyKind, UintTy};
+use rustc_middle::ty::{TyCtxt, TyKind, TypingEnv, UintTy};
 
 use super::transfer::{const_u64, operand_local};
 use crate::items;
@@ -32,6 +32,7 @@ enum Measure {
 enum Accessor {
     Read(Measure),
     IsEmpty(Measure),
+    FullView,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -95,16 +96,22 @@ impl CollectionBounds {
         if let Some(receiver) = self.borrows.get(&local) {
             return Some(receiver.clone());
         }
-        // Reference arguments can serve as roots. A local loaded or returned
-        // from elsewhere needs an explicit borrow with a known place.
-        (local.as_usize() > 0
-            && local.as_usize() <= body.arg_count
-            && matches!(body.local_decls[local].ty.kind(), TyKind::Ref(..)))
+        // A shared slice or str local carries its own length metadata. It can
+        // serve as a root without identifying where the view was created.
+        (Self::shared_sequence(body, local)
+            || (local.as_usize() > 0
+                && local.as_usize() <= body.arg_count
+                && matches!(body.local_decls[local].ty.kind(), TyKind::Ref(..))))
         .then_some(Receiver {
             root: local,
             deref: true,
             fields: Vec::new(),
         })
+    }
+
+    fn shared_sequence(body: &Body<'_>, local: Local) -> bool {
+        matches!(body.local_decls[local].ty.kind(), TyKind::Ref(_, ty, mutability)
+            if !mutability.is_mut() && matches!(ty.kind(), TyKind::Slice(_) | TyKind::Str))
     }
 
     fn borrowed_place(&self, body: &Body<'_>, place: Place<'_>) -> Option<Receiver> {
@@ -229,6 +236,14 @@ impl CollectionBounds {
                             self.reads.insert(local, receiver.clone());
                         }
                     }
+                    Rvalue::Use(op, _) if Self::shared_sequence(body, local) => {
+                        if let Some(receiver) =
+                            operand_local(op).and_then(|src| self.referent(body, src))
+                            && receiver.root != local
+                        {
+                            self.borrows.insert(local, receiver);
+                        }
+                    }
                     Rvalue::UnaryOp(UnOp::PtrMetadata, operand) => {
                         if let TyKind::Ref(_, pointee, _) = operand.ty(body, tcx).kind()
                             && matches!(pointee.kind(), TyKind::Slice(_) | TyKind::Str)
@@ -251,11 +266,26 @@ impl CollectionBounds {
         }
     }
 
-    fn accessor<'tcx>(tcx: TyCtxt<'tcx>, func: &Operand<'tcx>) -> Option<Accessor> {
+    fn accessor<'tcx>(
+        tcx: TyCtxt<'tcx>,
+        body: &Body<'tcx>,
+        func: &Operand<'tcx>,
+        receiver: Option<&Operand<'tcx>>,
+    ) -> Option<Accessor> {
         let (id, _) = func.const_fn_def()?;
         let item = items::item(tcx, id);
         if item.is_method(items::VEC, &["capacity"]) {
             return Some(Accessor::Read(Measure::Capacity));
+        }
+        if item.name_in(&["deref", "deref_mut"])
+            && item.is_any_or_impl(&["std::ops::Deref::deref", "std::ops::DerefMut::deref_mut"])
+            && let TyKind::Ref(_, ty, _) = receiver?.ty(body, tcx).kind()
+            && (items::ty_matches(tcx, *ty, items::VEC)
+                || items::ty_matches(tcx, *ty, items::STRING))
+        {
+            // These standard Deref implementations expose the full logical
+            // length, with no user-defined code in the conversion.
+            return Some(Accessor::FullView);
         }
         if !item.name_in(&["len", "is_empty"]) {
             return None;
@@ -279,27 +309,76 @@ impl CollectionBounds {
         }
     }
 
-    pub fn terminator<'tcx>(&mut self, tcx: TyCtxt<'tcx>, term: &TerminatorKind<'tcx>) {
+    pub fn terminator<'tcx>(
+        &mut self,
+        tcx: TyCtxt<'tcx>,
+        body: &Body<'tcx>,
+        term: &TerminatorKind<'tcx>,
+    ) {
         match term {
             TerminatorKind::Call {
-                func, destination, ..
-            } if destination.projection.is_empty() && Self::accessor(tcx, func).is_some() => {
+                func,
+                args,
+                destination,
+                ..
+            } if destination.projection.is_empty()
+                && Self::accessor(tcx, body, func, args.first().map(|arg| &arg.node)).is_some() =>
+            {
                 self.forget(destination.local);
+            }
+            TerminatorKind::Call {
+                func,
+                args,
+                destination,
+                ..
+            } if destination.projection.is_empty()
+                && let Some((id, _)) = func.const_fn_def()
+                && items::item(tcx, id).name_is("drop")
+                && items::def_is(tcx, id, "std::mem::drop")
+                && let [arg] = &**args
+                && arg
+                    .node
+                    .place()
+                    .is_none_or(|place| place.projection.is_empty())
+                && !arg.node.ty(body, tcx).needs_drop(
+                    tcx,
+                    TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id()),
+                ) =>
+            {
+                if let Operand::Move(place) = &arg.node {
+                    self.forget(place.local);
+                }
+                self.forget(destination.local);
+            }
+            TerminatorKind::Drop { place, .. }
+                if place.projection.is_empty()
+                    && !place.ty(body, tcx).ty.needs_drop(
+                        tcx,
+                        TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id()),
+                    ) =>
+            {
+                self.forget(place.local)
             }
             TerminatorKind::Goto { .. }
             | TerminatorKind::SwitchInt { .. }
+            | TerminatorKind::Assert { .. }
             | TerminatorKind::Return => {}
             _ => *self = Self::default(),
         }
     }
 
-    pub fn call_return<'tcx>(
+    pub fn terminator_edge<'tcx>(
         &mut self,
         tcx: TyCtxt<'tcx>,
         body: &Body<'tcx>,
         term: &TerminatorKind<'tcx>,
         succ: BasicBlock,
     ) {
+        if let TerminatorKind::Assert { target, .. } = term
+            && *target != succ
+        {
+            *self = Self::default();
+        }
         if let TerminatorKind::Call {
             func,
             args,
@@ -309,8 +388,9 @@ impl CollectionBounds {
         } = term
             && succ == *target
             && destination.projection.is_empty()
-            && let Some(accessor) = Self::accessor(tcx, func)
-            && let Some(local) = args.first().and_then(|arg| operand_local(&arg.node))
+            && let Some(arg) = args.first()
+            && let Some(accessor) = Self::accessor(tcx, body, func, Some(&arg.node))
+            && let Some(local) = operand_local(&arg.node)
             && let Some(receiver) = self.referent(body, local)
         {
             match accessor {
@@ -326,6 +406,10 @@ impl CollectionBounds {
                     };
                     self.comparisons.insert(destination.local, (guard, false));
                 }
+                Accessor::FullView if receiver.root != destination.local => {
+                    self.borrows.insert(destination.local, receiver);
+                }
+                Accessor::FullView => {}
             }
         }
     }
@@ -400,7 +484,12 @@ impl CollectionBounds {
                 && guard.receiver == receiver
                 && guard.measure == measure
             {
-                index < k || (index == k && (guard.strict || !strict))
+                let min_len = k.saturating_add(u64::from(guard.strict));
+                if strict {
+                    index < min_len
+                } else {
+                    index <= min_len
+                }
             } else {
                 false
             }

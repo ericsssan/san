@@ -1208,7 +1208,7 @@ pub fn apply_terminator<'tcx>(
     term: &Terminator<'tcx>,
     summaries: &SummaryMap,
 ) {
-    state.collection_bounds.terminator(tcx, &term.kind);
+    state.collection_bounds.terminator(tcx, body, &term.kind);
     match &term.kind {
         TerminatorKind::Call { func, args, destination, .. } => {
             if destination.projection.is_empty() {
