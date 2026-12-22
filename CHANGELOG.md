@@ -25,10 +25,11 @@ First release, planned as 0.1.0.
 ### Fixed
 
 - Length contracts require a verified length source and the same receiver at
-  the guard and call. Standard full-view deref and local shared references can
-  carry proofs through successful assertions and drops without drop glue.
-  Opaque calls, destructor drops, and unresolved view conversions remain
-  conservative.
+  the guard and call. Standard full-view deref and local shared or mutable
+  references can carry proofs across disjoint field writes, successful
+  assertions, resolved `std::convert::identity` calls, and drops without drop
+  glue. Opaque calls, destructor drops, and unresolved view conversions
+  remain conservative.
 - Unit test for the target-width `isize::MAX` bound used by
   `alloc_size_overflow` and `layout_unchecked` (#19).
 - Contracts: `x.unchecked_cast::<u128>()` on a `u128` no longer warns;

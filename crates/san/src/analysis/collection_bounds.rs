@@ -96,22 +96,48 @@ impl CollectionBounds {
         if let Some(receiver) = self.borrows.get(&local) {
             return Some(receiver.clone());
         }
-        // A shared slice or str local carries its own length metadata. It can
-        // serve as a root without identifying where the view was created.
-        (Self::shared_sequence(body, local)
-            || (local.as_usize() > 0
-                && local.as_usize() <= body.arg_count
-                && matches!(body.local_decls[local].ty.kind(), TyKind::Ref(..))))
-        .then_some(Receiver {
+        // A reference local identifies its current referent until it is
+        // overwritten. Unknown origins do not relate separate locals to
+        // one another; only a tracked borrow or reference copy can do that.
+        Self::is_reference(body, local).then_some(Receiver {
             root: local,
             deref: true,
             fields: Vec::new(),
         })
     }
 
-    fn shared_sequence(body: &Body<'_>, local: Local) -> bool {
-        matches!(body.local_decls[local].ty.kind(), TyKind::Ref(_, ty, mutability)
-            if !mutability.is_mut() && matches!(ty.kind(), TyKind::Slice(_) | TyKind::Str))
+    fn is_reference(body: &Body<'_>, local: Local) -> bool {
+        matches!(body.local_decls[local].ty.kind(), TyKind::Ref(..))
+    }
+
+    fn write_projection<'tcx>(&mut self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, place: Place<'tcx>) {
+        let fields: Option<Vec<_>> = place
+            .iter_projections()
+            .map(
+                |(base, elem)| match (base.ty(&body.local_decls, tcx).ty.kind(), elem) {
+                    (TyKind::Tuple(_), ProjectionElem::Field(field, _)) => Some(field.as_usize()),
+                    (TyKind::Adt(adt, _), ProjectionElem::Field(field, _)) if adt.is_struct() => {
+                        Some(field.as_usize())
+                    }
+                    _ => None,
+                },
+            )
+            .collect();
+        let Some(fields) = fields else {
+            *self = Self::default();
+            return;
+        };
+        // Direct field writes can replace either an ancestor or a descendant
+        // of a tracked place. Distinct struct and tuple fields are disjoint.
+        let unaffected = |receiver: &Receiver| {
+            receiver.root != place.local
+                || !(receiver.fields.starts_with(&fields) || fields.starts_with(&receiver.fields))
+        };
+        self.borrows.retain(|_, receiver| unaffected(receiver));
+        self.reads.retain(|_, (receiver, _)| unaffected(receiver));
+        self.comparisons
+            .retain(|_, (guard, _)| unaffected(&guard.receiver));
+        self.bounds.retain(|guard| unaffected(&guard.receiver));
     }
 
     fn borrowed_place(&self, body: &Body<'_>, place: Place<'_>) -> Option<Receiver> {
@@ -236,7 +262,7 @@ impl CollectionBounds {
                             self.reads.insert(local, receiver.clone());
                         }
                     }
-                    Rvalue::Use(op, _) if Self::shared_sequence(body, local) => {
+                    Rvalue::Use(op, _) if Self::is_reference(body, local) => {
                         if let Some(receiver) =
                             operand_local(op).and_then(|src| self.referent(body, src))
                             && receiver.root != local
@@ -261,9 +287,37 @@ impl CollectionBounds {
                     _ => {}
                 }
             }
+            StatementKind::Assign(assign) => self.write_projection(tcx, body, assign.0),
             StatementKind::Nop => {}
             _ => *self = Self::default(),
         }
+    }
+
+    fn preserves_unrelated_facts<'tcx>(
+        tcx: TyCtxt<'tcx>,
+        body: &Body<'tcx>,
+        func: &Operand<'tcx>,
+        arg: &Operand<'tcx>,
+    ) -> bool {
+        let Some((id, _)) = func.const_fn_def() else {
+            return false;
+        };
+        let item = items::item(tcx, id);
+        if arg
+            .place()
+            .is_some_and(|place| !place.projection.is_empty())
+        {
+            return false;
+        }
+        if item.name_is("identity") {
+            return item.is("std::convert::identity");
+        }
+        item.name_is("drop")
+            && item.is("std::mem::drop")
+            && !arg.ty(body, tcx).needs_drop(
+                tcx,
+                TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id()),
+            )
     }
 
     fn accessor<'tcx>(
@@ -332,18 +386,8 @@ impl CollectionBounds {
                 destination,
                 ..
             } if destination.projection.is_empty()
-                && let Some((id, _)) = func.const_fn_def()
-                && items::item(tcx, id).name_is("drop")
-                && items::def_is(tcx, id, "std::mem::drop")
                 && let [arg] = &**args
-                && arg
-                    .node
-                    .place()
-                    .is_none_or(|place| place.projection.is_empty())
-                && !arg.node.ty(body, tcx).needs_drop(
-                    tcx,
-                    TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id()),
-                ) =>
+                && Self::preserves_unrelated_facts(tcx, body, func, &arg.node) =>
             {
                 if let Operand::Move(place) = &arg.node {
                     self.forget(place.local);

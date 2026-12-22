@@ -141,11 +141,13 @@ guard only when all incoming paths agree on what the guard proves.
 
 Length contracts recognize standard length accessors, slice and string
 metadata, and the full view from standard `Vec` and `String` deref. A local
-shared slice or string reference can carry its own length proof. Calls with
-unknown effects, drops that may run destructors, and assertion unwind edges
-discard these facts. Proofs can survive a successful MIR assertion and a drop
-that needs no drop glue. Conversions such as `as_slice()` and arbitrary
-`Deref` implementations do not establish a link to the original receiver.
+shared or mutable reference can carry a proof for its current referent.
+An assignment to a disjoint struct or tuple field preserves the proof.
+Successful MIR assertions, resolved `std::convert::identity` calls, and drops
+that need no drop glue can preserve unrelated facts. Opaque calls, destructor
+drops, assertion unwind edges, and writes through uncertain projections
+discard them. Conversions such as `as_slice()` and arbitrary `Deref`
+implementations leave the link to the original receiver unknown.
 
 A contract with no `audit` requirement and no `unchecked` preconditions is
 *complete*: proving it proves the call safe, so the generic `unsafe_fn_call`

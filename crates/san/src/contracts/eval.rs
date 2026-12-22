@@ -589,6 +589,58 @@ mod tests {
                             let local = view(s);
                             if n <= local.len() { let _ = local.split_at(n); }
                         }
+                        fn mutable_view(s: &mut [u8]) -> &mut [u8] { s }
+                        pub fn local_mutable_slice(s: &mut [u8], n: usize) {
+                            let local = mutable_view(s);
+                            if n <= local.len() { let _ = local.split_at_mut(n); }
+                        }
+                        pub fn reassigned_mutable_slice<'a>(s: &'a mut [u8], other: &'a mut [u8], n: usize) {
+                            let mut local = mutable_view(s);
+                            if n <= local.len() {
+                                local = other;
+                                let _ = local.split_at_mut(n);
+                            }
+                        }
+                        fn vector_ref(v: &mut Vec<u8>) -> &mut Vec<u8> { v }
+                        pub fn local_vec_ref(v: &mut Vec<u8>, n: usize) {
+                            let local = vector_ref(v);
+                            if n <= local.len() { let _ = local.split_at_mut(n); }
+                        }
+                        pub fn mutated_vec_ref(v: &mut Vec<u8>, n: usize) {
+                            let local = vector_ref(v);
+                            if n <= local.len() {
+                                local.clear();
+                                let _ = local.split_at_mut_checked(n);
+                            }
+                        }
+                        pub fn after_identity(s: &[u8], n: usize, tag: u8) -> u8 {
+                            if n <= s.len() {
+                                let tag = std::convert::identity(tag);
+                                let _ = s.split_at(n);
+                                return tag;
+                            }
+                            0
+                        }
+                        fn identity(v: &mut Vec<u8>) { v.clear(); }
+                        pub fn after_custom_identity(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() {
+                                identity(v);
+                                let _ = v.split_at_checked(n);
+                            }
+                        }
+                        pub fn sibling_field_write(mut pair: (Vec<u8>, usize), n: usize) -> usize {
+                            if n <= pair.0.len() {
+                                pair.1 = n;
+                                let _ = pair.0.split_at(n);
+                            }
+                            pair.1
+                        }
+                        pub fn receiver_field_write(mut pair: (Vec<u8>, usize), n: usize, new: Vec<u8>) {
+                            if n <= pair.0.len() {
+                                pair.0 = new;
+                                let _ = pair.0.split_at_checked(n);
+                            }
+                        }
                         pub fn after_assert(s: &[u8], n: usize, value: u8) -> u8 {
                             if n <= s.len() {
                                 let next = value + 1;
@@ -663,6 +715,14 @@ mod tests {
                     ("implicit_other_vec", Outcome::Unknown),
                     ("implicit_string", Outcome::Proven),
                     ("local_shared_slice", Outcome::Proven),
+                    ("local_mutable_slice", Outcome::Proven),
+                    ("reassigned_mutable_slice", Outcome::Unknown),
+                    ("local_vec_ref", Outcome::Proven),
+                    ("mutated_vec_ref", Outcome::Unknown),
+                    ("after_identity", Outcome::Proven),
+                    ("after_custom_identity", Outcome::Unknown),
+                    ("sibling_field_write", Outcome::Proven),
+                    ("receiver_field_write", Outcome::Unknown),
                     ("after_assert", Outcome::Proven),
                     ("after_trivial_drop", Outcome::Proven),
                     ("after_destructor", Outcome::Unknown),
@@ -682,7 +742,7 @@ mod tests {
                         let item = crate::items::item(tcx, callee);
                         let (callee, measure) = if item.is_method(crate::items::VEC, &["truncate"]) {
                             (set_len, Term::Capacity("self".into()))
-                        } else if item.is_method(crate::items::SLICE, &["split_at", "split_at_mut", "split_at_checked"])
+                        } else if item.is_method(crate::items::SLICE, &["split_at", "split_at_mut", "split_at_checked", "split_at_mut_checked"])
                             || item.is_method(crate::items::STR, &["split_at_checked"])
                         {
                             (callee, Term::Len("self".into()))
