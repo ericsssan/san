@@ -8,6 +8,33 @@ fn split_guarded(data: &[u8], mid: usize) -> (&[u8], &[u8]) {
     }
 }
 
+/// The guard is on the `Vec`, the split on a view of all of it.
+pub fn split_as_slice(v: &Vec<u8>, mid: usize) -> usize {
+    if mid <= v.len() {
+        let s = v.as_slice();
+        let (a, b) = unsafe { s.split_at_unchecked(mid) };
+        return a.len() + b.len();
+    }
+    0
+}
+
+pub fn split_full_range(v: &Vec<u8>, mid: usize) -> usize {
+    if mid <= v.len() {
+        let s = &v[..];
+        let (a, b) = unsafe { s.split_at_unchecked(mid) };
+        return a.len() + b.len();
+    }
+    0
+}
+
+pub fn split_auto_deref(v: &Vec<u8>, mid: usize) -> usize {
+    if mid <= v.len() {
+        let (a, b) = unsafe { v.split_at_unchecked(mid) };
+        return a.len() + b.len();
+    }
+    0
+}
+
 fn main() {
     let data: Vec<u8> = vec![1, 2, 3, 4];
     let (l, r) = data.split_at(2);

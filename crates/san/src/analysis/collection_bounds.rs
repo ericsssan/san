@@ -6,6 +6,7 @@ use rustc_middle::mir::{
     TerminatorKind, UnOp,
 };
 use rustc_middle::ty::{TyCtxt, TyKind, TypingEnv, UintTy};
+use rustc_span::Spanned;
 
 use super::transfer::{const_u64, operand_local};
 use crate::items;
@@ -34,6 +35,8 @@ enum Accessor {
     Read(Measure),
     IsEmpty(Measure),
     FullView,
+    /// A shared slice of the whole `Vec`: `as_slice()` or `[..]`.
+    SharedView,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -50,6 +53,10 @@ struct Guard {
 pub(crate) struct CollectionBounds {
     address_taken: Option<Rc<HashSet<Local>>>,
     borrows: HashMap<Local, Receiver>,
+    /// Shared slice references that span all of an unchanged `Vec`. The view
+    /// keeps its own identity in `borrows`, so its own length facts can
+    /// outlive this link when the owner may have changed.
+    views: HashMap<Local, Receiver>,
     copies: HashMap<Local, Local>,
     reads: HashMap<Local, (Receiver, Measure)>,
     comparisons: HashMap<Local, (Guard, bool)>,
@@ -110,6 +117,8 @@ impl CollectionBounds {
         };
         self.borrows
             .retain(|local, receiver| stable_local(*local) && stable_receiver(receiver));
+        // The owner is always a `Vec`, whose length an indirect write may change.
+        self.views.clear();
         self.copies
             .retain(|local, source| stable_local(*local) && stable_local(*source));
         self.reads.retain(|local, (receiver, measure)| {
@@ -122,12 +131,15 @@ impl CollectionBounds {
 
     pub fn intersect(&mut self, other: &Self) -> bool {
         let before = self.borrows.len()
+            + self.views.len()
             + self.copies.len()
             + self.reads.len()
             + self.comparisons.len()
             + self.bounds.len();
         self.borrows
             .retain(|key, value| other.borrows.get(key) == Some(value));
+        self.views
+            .retain(|key, value| other.views.get(key) == Some(value));
         self.copies
             .retain(|key, value| other.copies.get(key) == Some(value));
         self.reads
@@ -137,6 +149,7 @@ impl CollectionBounds {
         self.bounds.retain(|value| other.bounds.contains(value));
         before
             != self.borrows.len()
+                + self.views.len()
                 + self.copies.len()
                 + self.reads.len()
                 + self.comparisons.len()
@@ -146,6 +159,8 @@ impl CollectionBounds {
     fn forget(&mut self, local: Local) {
         self.borrows
             .retain(|key, receiver| *key != local && receiver.root != local);
+        self.views
+            .retain(|key, owner| *key != local && owner.root != local);
         self.copies
             .retain(|key, source| *key != local && *source != local);
         self.reads
@@ -169,6 +184,27 @@ impl CollectionBounds {
             deref: true,
             fields: Vec::new(),
         })
+    }
+
+    /// The `Vec` whose full contents `receiver` is a shared view of.
+    fn view_owner(&self, receiver: &Receiver) -> Option<&Receiver> {
+        (receiver.deref && receiver.fields.is_empty())
+            .then(|| self.views.get(&receiver.root))
+            .flatten()
+    }
+
+    /// Point `local` at `receiver`, keeping the view link if it has one. The
+    /// source temporary may die before `local` does.
+    fn bind_reference(&mut self, local: Local, receiver: Receiver) {
+        if receiver.root == local {
+            return;
+        }
+        if let Some(owner) = self.view_owner(&receiver).cloned()
+            && owner.root != local
+        {
+            self.views.insert(local, owner);
+        }
+        self.borrows.insert(local, receiver);
     }
 
     fn is_reference(body: &Body<'_>, local: Local) -> bool {
@@ -209,6 +245,7 @@ impl CollectionBounds {
                 || !(receiver.fields.starts_with(&fields) || fields.starts_with(&receiver.fields))
         };
         self.borrows.retain(|_, receiver| unaffected(receiver));
+        self.views.retain(|_, owner| unaffected(owner));
         self.reads.retain(|_, (receiver, _)| unaffected(receiver));
         self.comparisons
             .retain(|_, (guard, _)| unaffected(&guard.receiver));
@@ -329,10 +366,8 @@ impl CollectionBounds {
                 self.forget(local);
                 match value {
                     Rvalue::Ref(_, _, place) => {
-                        if let Some(receiver) = self.borrowed_place(body, *place)
-                            && receiver.root != local
-                        {
-                            self.borrows.insert(local, receiver);
+                        if let Some(receiver) = self.borrowed_place(body, *place) {
+                            self.bind_reference(local, receiver);
                         }
                     }
                     Rvalue::Use(op, _)
@@ -353,9 +388,8 @@ impl CollectionBounds {
                     Rvalue::Use(op, _) if Self::is_reference(body, local) => {
                         if let Some(receiver) =
                             operand_local(op).and_then(|src| self.referent(body, src))
-                            && receiver.root != local
                         {
-                            self.borrows.insert(local, receiver);
+                            self.bind_reference(local, receiver);
                         }
                     }
                     Rvalue::UnaryOp(UnOp::PtrMetadata, operand) => {
@@ -412,16 +446,28 @@ impl CollectionBounds {
         tcx: TyCtxt<'tcx>,
         body: &Body<'tcx>,
         func: &Operand<'tcx>,
-        receiver: Option<&Operand<'tcx>>,
+        args: &[Spanned<Operand<'tcx>>],
     ) -> Option<Accessor> {
         let (id, _) = func.const_fn_def()?;
         let item = items::item(tcx, id);
+        let arg_ty = |index: usize| Some(args.get(index)?.node.ty(body, tcx));
         if item.is_method(items::VEC, &["capacity"]) {
             return Some(Accessor::Read(Measure::Capacity));
         }
+        if item.is_method(items::VEC, &["as_slice"]) {
+            return Some(Accessor::SharedView);
+        }
+        if item.name_is("index")
+            && item.is_or_impl("std::ops::Index::index")
+            && let TyKind::Ref(_, ty, _) = arg_ty(0)?.kind()
+            && items::ty_matches(tcx, *ty, items::VEC)
+            && items::ty_matches(tcx, arg_ty(1)?, "std::ops::RangeFull")
+        {
+            return Some(Accessor::SharedView);
+        }
         if item.name_in(&["deref", "deref_mut"])
             && item.is_any_or_impl(&["std::ops::Deref::deref", "std::ops::DerefMut::deref_mut"])
-            && let TyKind::Ref(_, ty, _) = receiver?.ty(body, tcx).kind()
+            && let TyKind::Ref(_, ty, _) = arg_ty(0)?.kind()
             && (items::ty_matches(tcx, *ty, items::VEC)
                 || items::ty_matches(tcx, *ty, items::STRING))
         {
@@ -464,7 +510,7 @@ impl CollectionBounds {
                 destination,
                 ..
             } if destination.projection.is_empty()
-                && Self::accessor(tcx, body, func, args.first().map(|arg| &arg.node)).is_some() =>
+                && Self::accessor(tcx, body, func, args).is_some() =>
             {
                 self.forget(destination.local);
             }
@@ -538,7 +584,7 @@ impl CollectionBounds {
             && succ == *target
             && destination.projection.is_empty()
             && let Some(arg) = args.first()
-            && let Some(accessor) = Self::accessor(tcx, body, func, Some(&arg.node))
+            && let Some(accessor) = Self::accessor(tcx, body, func, args)
             && let Some(local) = operand_local(&arg.node)
             && let Some(receiver) = self.referent(body, local)
         {
@@ -560,6 +606,10 @@ impl CollectionBounds {
                     self.borrows.insert(destination.local, receiver);
                 }
                 Accessor::FullView => {}
+                Accessor::SharedView if receiver.root != destination.local => {
+                    self.views.insert(destination.local, receiver);
+                }
+                Accessor::SharedView => {}
             }
         }
     }
@@ -618,6 +668,19 @@ impl CollectionBounds {
         else {
             return false;
         };
+        let owner = self.view_owner(&receiver).cloned();
+        self.proves_for(index, receiver, measure, strict)
+            || (measure == Measure::Length
+                && owner.is_some_and(|owner| self.proves_for(index, owner, measure, strict)))
+    }
+
+    fn proves_for(
+        &self,
+        index: &Operand<'_>,
+        receiver: Receiver,
+        measure: Measure,
+        strict: bool,
+    ) -> bool {
         if let Some(index) = self.index(index) {
             let mut guard = Guard {
                 value: Bound::Local(index),

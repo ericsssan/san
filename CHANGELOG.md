@@ -30,6 +30,8 @@ First release, planned as 0.1.0.
   assertions, resolved `std::convert::identity` calls, and drops without drop
   glue. Opaque calls, destructor drops, and unresolved view conversions
   remain conservative.
+- Contracts: a length guard on a `Vec` now covers `v.as_slice()` and `&v[..]`
+  until the `Vec` may have changed (#16).
 - Unit test for the target-width `isize::MAX` bound used by
   `alloc_size_overflow` and `layout_unchecked` (#19).
 - Contracts: `x.unchecked_cast::<u128>()` on a `u128` no longer warns;
