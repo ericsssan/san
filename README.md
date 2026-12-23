@@ -150,7 +150,11 @@ only when MIR can establish that the receiver reference, index, and saved
 length are in unaliased local storage. A write to the elements of a slice
 cannot change the reference's length. Facts about mutable `Vec` or `String`
 state, aliased storage, destructor drops, and assertion unwind edges
-remain conservative. Conversions such as `as_slice()` and arbitrary
+remain conservative.
+
+A guard on a `Vec` also covers a shared slice of all of it from the resolved
+`Vec::as_slice` or `&v[..]`, as long as nothing may have changed the `Vec`
+since. Partial ranges, `as_mut_slice()`, and user-defined `as_slice()` or
 `Deref` implementations leave the link to the original receiver unknown.
 
 A contract with no `audit` requirement and no `unchecked` preconditions is

@@ -14,7 +14,7 @@
 //! |------------------------|---------------------------------------------------------|
 //! | `x != k`               | constant `x`; `nonzero` (k = 0); bounds that exclude `k` |
 //! | `x != y`               | constants; `locals_are_ne`                              |
-//! | `i < c.len()`, `n <= c.len()` | A matching guard from a resolved length accessor or slice/string metadata |
+//! | `i < c.len()`, `n <= c.len()` | A matching guard from a resolved length accessor or slice/string metadata, on `c` or on the `Vec` that `c` is a full view of |
 //! | `n <= c.capacity()` | For `Vec::set_len`, zero, one on a receiver proven nonempty by `Vec::is_empty`, or a guard using `Vec::capacity` or `Vec::len` on the same receiver |
 //! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` for unsigned locals |
 //! | signed cast range | signed comparison bounds can also prove that the range fits |
@@ -722,6 +722,147 @@ mod tests {
                         pub fn strict_constant_past(s: &[u8]) {
                             if s.len() > 2 { let _ = s.split_at_checked(4); }
                         }
+                        use std::cell::{RefCell, UnsafeCell};
+                        use std::ops::{Deref, Index, RangeFull};
+                        pub struct Held<'a> { v: &'a mut Vec<u8> }
+                        fn clear_held(held: Held) { held.v.clear(); }
+                        pub struct Fake { full: Vec<u8>, part: Vec<u8> }
+                        impl Fake {
+                            fn len(&self) -> usize { self.full.len() }
+                            fn as_slice(&self) -> &[u8] { &self.part }
+                        }
+                        impl Index<RangeFull> for Fake {
+                            type Output = [u8];
+                            fn index(&self, _: RangeFull) -> &[u8] { &self.part }
+                        }
+                        pub struct Lying { full: Vec<u8>, part: Vec<u8> }
+                        impl Lying { fn len(&self) -> usize { self.full.len() } }
+                        impl Deref for Lying {
+                            type Target = Vec<u8>;
+                            fn deref(&self) -> &Vec<u8> { &self.part }
+                        }
+                        trait Odd { fn as_slice(&self) -> &[u8]; }
+                        impl Odd for Vec<u8> { fn as_slice(&self) -> &[u8] { &[] } }
+                        pub fn view_as_slice(v: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_owned_vec(v: Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_before_guard(v: &Vec<u8>, n: usize) {
+                            let s = v.as_slice(); if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_chained(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() { let _ = v.as_slice().split_at(n); }
+                        }
+                        pub fn view_copied(v: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = { let first = v.as_slice(); &*first }; let _ = s.split_at(n); }
+                        }
+                        pub fn view_full_range(v: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = &v[..]; let _ = s.split_at(n); }
+                        }
+                        pub fn view_deref(v: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s: &[u8] = v; let _ = s.split_at(n); }
+                        }
+                        pub fn view_constant(v: &Vec<u8>) {
+                            if v.len() >= 3 { let s = v.as_slice(); let _ = s.split_at(2); }
+                        }
+                        pub fn view_field(pair: &(Vec<u8>, Vec<u8>), n: usize) {
+                            if n <= pair.0.len() { let s = pair.0.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_own_guard_after_call(v: &Vec<u8>, n: usize, slot: &mut usize) {
+                            let s = v.as_slice(); if n <= s.len() { update(slot, n); let _ = s.split_at(n); }
+                        }
+                        pub fn view_paths_agree(v: &Vec<u8>, n: usize, left: bool) {
+                            let s = if left { v.as_slice() } else { &v[..] }; if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_cleared(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() { v.clear(); let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_cleared_by_ref(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() { { let r = &mut *v; r.clear(); } let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_cleared_by_call(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() { identity(v); let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_cleared_by_aggregate(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() { clear_held(Held { v: &mut *v }); let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_range_owner_cleared(v: &mut Vec<u8>, n: usize) {
+                            if n <= v.len() { v.clear(); let s = &v[..]; let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_replaced(v: &mut Vec<u8>, n: usize, new: Vec<u8>) {
+                            if n <= v.len() { *v = new; let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_local_owner_replaced(mut v: Vec<u8>, n: usize, new: Vec<u8>) {
+                            if n <= v.len() { v = new; let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_changed_after_view(v: &Vec<u8>, p: *mut Vec<u8>, n: usize) {
+                            let s = v.as_slice(); if n <= v.len() { unsafe { (*p).clear(); } let _ = s.split_at(n); }
+                        }
+                        pub fn view_stale_before_guard(v: &Vec<u8>, p: *mut Vec<u8>, n: usize) {
+                            let s = v.as_slice(); unsafe { (*p).push(0); } if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_ref_reassigned<'a>(mut v: &'a Vec<u8>, other: (&'a Vec<u8>, u8), n: usize) {
+                            let s = v.as_slice(); v = other.0; if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_ref_reassigned_after_guard<'a>(mut v: &'a Vec<u8>, other: (&'a Vec<u8>, u8), n: usize) {
+                            if n <= v.len() { v = other.0; let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_reassigned<'a>(v: &'a Vec<u8>, other: (&'a [u8], u8), n: usize) {
+                            let mut s = v.as_slice(); let _ = s.len(); s = other.0; if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_reassigned_by_ref<'a>(v: &'a Vec<u8>, other: &'a [u8], n: usize) {
+                            let mut s = v.as_slice(); replace_slice(&mut s, other); if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_index_changed(v: &Vec<u8>, mut n: usize, next: (usize, u8)) {
+                            if n <= v.len() { n = next.0; let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_other_vec(v: &Vec<u8>, other: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = other.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_other_range(v: &Vec<u8>, other: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = &other[..]; let _ = s.split_at(n); }
+                        }
+                        pub fn view_other_field(pair: &(Vec<u8>, Vec<u8>), n: usize) {
+                            if n <= pair.0.len() { let s = pair.1.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_partial_range(v: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = &v[1..]; let _ = s.split_at(n); }
+                        }
+                        pub fn view_one_path_guarded(v: &Vec<u8>, n: usize, left: bool) {
+                            if left { if n > v.len() { return; } } let s = v.as_slice(); let _ = s.split_at(n);
+                        }
+                        pub fn view_one_path_linked(v: &Vec<u8>, other: &Vec<u8>, n: usize, left: bool) {
+                            let s = if left { v.as_slice() } else { other.as_slice() }; if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_one_path_cleared(v: &mut Vec<u8>, n: usize, left: bool) {
+                            if n <= v.len() { if left { v.clear(); } let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_custom_as_slice(v: &Fake, n: usize) {
+                            if n <= v.len() { let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_custom_len(v: &Lying, n: usize) {
+                            if n <= v.len() { let s = v.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_custom_deref(v: &Lying, n: usize) {
+                            if n <= v.len() { let s: &[u8] = v; let _ = s.split_at(n); }
+                        }
+                        pub fn view_custom_index(v: &Fake, n: usize) {
+                            if n <= v.len() { let s = &v[..]; let _ = s.split_at(n); }
+                        }
+                        pub fn view_trait_as_slice(v: &Vec<u8>, n: usize) {
+                            if n <= v.len() { let s = Odd::as_slice(v); let _ = s.split_at(n); }
+                        }
+                        pub fn view_refcell(v: &RefCell<Vec<u8>>, n: usize) {
+                            if n <= v.borrow().len() { let r = v.borrow(); let s = r.as_slice(); let _ = s.split_at(n); }
+                        }
+                        pub fn view_unsafe_cell(v: &UnsafeCell<Vec<u8>>, n: usize) {
+                            unsafe { if n <= (*v.get()).len() { let s = (*v.get()).as_slice(); let _ = s.split_at(n); } }
+                        }
+                        pub fn view_raw_owner(v: *const Vec<u8>, n: usize) {
+                            unsafe { if n <= (*v).len() { let s = (*v).as_slice(); let _ = s.split_at(n); } }
+                        }
                     ".into(),
                 };
             }
@@ -786,6 +927,46 @@ mod tests {
                     ("strict_constant_at", Outcome::Proven),
                     ("strict_constant_inside", Outcome::Proven),
                     ("strict_constant_past", Outcome::Unknown),
+                    ("view_as_slice", Outcome::Proven),
+                    ("view_owned_vec", Outcome::Proven),
+                    ("view_before_guard", Outcome::Proven),
+                    ("view_chained", Outcome::Proven),
+                    ("view_copied", Outcome::Proven),
+                    ("view_full_range", Outcome::Proven),
+                    ("view_deref", Outcome::Proven),
+                    ("view_constant", Outcome::Proven),
+                    ("view_field", Outcome::Proven),
+                    ("view_own_guard_after_call", Outcome::Proven),
+                    ("view_paths_agree", Outcome::Proven),
+                    ("view_owner_cleared", Outcome::Unknown),
+                    ("view_owner_cleared_by_ref", Outcome::Unknown),
+                    ("view_owner_cleared_by_call", Outcome::Unknown),
+                    ("view_owner_cleared_by_aggregate", Outcome::Unknown),
+                    ("view_range_owner_cleared", Outcome::Unknown),
+                    ("view_owner_replaced", Outcome::Unknown),
+                    ("view_local_owner_replaced", Outcome::Unknown),
+                    ("view_owner_changed_after_view", Outcome::Unknown),
+                    ("view_stale_before_guard", Outcome::Unknown),
+                    ("view_owner_ref_reassigned", Outcome::Unknown),
+                    ("view_owner_ref_reassigned_after_guard", Outcome::Unknown),
+                    ("view_reassigned", Outcome::Unknown),
+                    ("view_reassigned_by_ref", Outcome::Unknown),
+                    ("view_index_changed", Outcome::Unknown),
+                    ("view_other_vec", Outcome::Unknown),
+                    ("view_other_range", Outcome::Unknown),
+                    ("view_other_field", Outcome::Unknown),
+                    ("view_partial_range", Outcome::Unknown),
+                    ("view_one_path_guarded", Outcome::Unknown),
+                    ("view_one_path_linked", Outcome::Unknown),
+                    ("view_one_path_cleared", Outcome::Unknown),
+                    ("view_custom_as_slice", Outcome::Unknown),
+                    ("view_custom_len", Outcome::Unknown),
+                    ("view_custom_deref", Outcome::Unknown),
+                    ("view_custom_index", Outcome::Unknown),
+                    ("view_trait_as_slice", Outcome::Unknown),
+                    ("view_refcell", Outcome::Unknown),
+                    ("view_unsafe_cell", Outcome::Unknown),
+                    ("view_raw_owner", Outcome::Unknown),
                 ] {
                     let def = tcx.hir_body_owners()
                         .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)
