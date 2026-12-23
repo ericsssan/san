@@ -111,7 +111,7 @@ const WIDEN_AFTER: usize = 2;
 fn run_fixpoint<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
-    initial_state: BlockState,
+    mut initial_state: BlockState,
     summaries: &SummaryMap,
 ) -> Vec<Option<BlockState>> {
     let num_blocks = body.basic_blocks.len();
@@ -121,6 +121,7 @@ fn run_fixpoint<'tcx>(
     let mut changes: Vec<usize> = vec![0; num_blocks];
 
     // Seed the entry block.
+    initial_state.collection_bounds.seed_address_taken(body);
     entry_states[0] = Some(initial_state);
 
     let mut worklist: VecDeque<BasicBlock> = VecDeque::new();

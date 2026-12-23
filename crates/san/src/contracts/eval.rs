@@ -660,8 +660,57 @@ mod tests {
                         impl Drop for WithDrop { fn drop(&mut self) {} }
                         pub fn after_destructor(s: &[u8], n: usize, value: WithDrop) {
                             if n <= s.len() {
-                                std::mem::drop(value);
+                                { let _value = value; }
                                 let _ = s.split_at(n);
+                            }
+                        }
+                        fn update(slot: &mut usize, value: usize) { *slot = value; }
+                        pub fn slice_after_call(s: &[u8], n: usize, slot: &mut usize) {
+                            if n <= s.len() {
+                                update(slot, n);
+                                let _ = s.split_at(n);
+                            }
+                        }
+                        pub fn str_after_write(s: &str, n: usize, slot: &mut usize) {
+                            if n <= s.len() {
+                                *slot = n;
+                                let _ = s.split_at_checked(n);
+                            }
+                        }
+                        pub fn index_changed_by_call(s: &[u8], mut n: usize, next: usize) {
+                            if n <= s.len() {
+                                update(&mut n, next);
+                                let _ = s.split_at_checked(n);
+                            }
+                        }
+                        pub fn index_changed_by_write(s: &[u8], mut n: usize, next: usize) {
+                            if n <= s.len() {
+                                let slot = &mut n;
+                                *slot = next;
+                                let _ = s.split_at_checked(n);
+                            }
+                        }
+                        pub fn saved_len_after_call(s: &[u8], n: usize, slot: &mut usize) {
+                            let saved = s.len();
+                            update(slot, n);
+                            if n <= saved { let _ = s.split_at(n); }
+                        }
+                        pub fn saved_len_changed_by_call(s: &[u8], n: usize, next: usize) {
+                            let mut saved = s.len();
+                            update(&mut saved, next);
+                            if n <= saved { let _ = s.split_at_checked(n); }
+                        }
+                        pub fn str_reassigned_through_ref<'a>(mut s: &'a str, other: &'a str, n: usize) {
+                            if n <= s.len() {
+                                let slot = &mut s;
+                                *slot = other;
+                                let _ = s.split_at_checked(n);
+                            }
+                        }
+                        pub fn string_changed_after_guard(s: &mut String, n: usize) {
+                            if n <= s.len() {
+                                s.clear();
+                                let _ = s.split_at_checked(n);
                             }
                         }
                         pub fn strict_constant_at(s: &[u8]) {
@@ -726,6 +775,14 @@ mod tests {
                     ("after_assert", Outcome::Proven),
                     ("after_trivial_drop", Outcome::Proven),
                     ("after_destructor", Outcome::Unknown),
+                    ("slice_after_call", Outcome::Proven),
+                    ("str_after_write", Outcome::Proven),
+                    ("index_changed_by_call", Outcome::Unknown),
+                    ("index_changed_by_write", Outcome::Unknown),
+                    ("saved_len_after_call", Outcome::Proven),
+                    ("saved_len_changed_by_call", Outcome::Unknown),
+                    ("str_reassigned_through_ref", Outcome::Unknown),
+                    ("string_changed_after_guard", Outcome::Unknown),
                     ("strict_constant_at", Outcome::Proven),
                     ("strict_constant_inside", Outcome::Proven),
                     ("strict_constant_past", Outcome::Unknown),

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use rustc_middle::mir::{
     BasicBlock, BinOp, Body, Local, Operand, Place, ProjectionElem, Rvalue, StatementKind,
@@ -41,12 +42,13 @@ struct Guard {
     receiver: Receiver,
     measure: Measure,
     strict: bool,
+    unaliased_length: bool,
 }
 
-/// Proofs from standard accessors and slice metadata. Unknown calls and indirect
-/// writes discard this state because they can reach a receiver or index by alias.
+/// Proofs from standard accessors and slice metadata.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CollectionBounds {
+    address_taken: Option<Rc<HashSet<Local>>>,
     borrows: HashMap<Local, Receiver>,
     copies: HashMap<Local, Local>,
     reads: HashMap<Local, (Receiver, Measure)>,
@@ -55,6 +57,69 @@ pub(crate) struct CollectionBounds {
 }
 
 impl CollectionBounds {
+    pub fn seed_address_taken(&mut self, body: &Body<'_>) {
+        let mut address_taken = HashSet::new();
+        for block in body.basic_blocks.iter() {
+            // Inline assembly may expose storage without an explicit borrow.
+            if matches!(block.terminator.kind, TerminatorKind::InlineAsm { .. }) {
+                return;
+            }
+            for statement in &block.statements {
+                if let StatementKind::Assign(assignment) = &statement.kind
+                    && let Rvalue::Ref(_, _, place) | Rvalue::RawPtr(_, place) = &assignment.1
+                    && !matches!(place.projection.first(), Some(ProjectionElem::Deref))
+                {
+                    address_taken.insert(place.local);
+                }
+            }
+        }
+        self.address_taken = Some(Rc::new(address_taken));
+    }
+
+    fn clear_facts(&mut self) {
+        let address_taken = self.address_taken.take();
+        *self = Self {
+            address_taken,
+            ..Self::default()
+        };
+    }
+
+    fn forget_aliased_facts(&mut self, body: &Body<'_>) {
+        let Some(address_taken) = &self.address_taken else {
+            self.clear_facts();
+            return;
+        };
+        let stable_local = |local| !address_taken.contains(&local);
+        let stable_receiver = |receiver: &Receiver| {
+            // An indirect write may change elements, but it cannot change
+            // slice/str metadata in a reference whose storage is unaliased.
+            receiver.deref
+                && receiver.fields.is_empty()
+                && stable_local(receiver.root)
+                && matches!(body.local_decls[receiver.root].ty.kind(),
+                    TyKind::Ref(_, ty, _) if matches!(ty.kind(), TyKind::Slice(_) | TyKind::Str))
+        };
+        let stable_guard = |guard: &Guard| {
+            guard.measure == Measure::Length
+                && guard.unaliased_length
+                && stable_receiver(&guard.receiver)
+                && match guard.value {
+                    Bound::Local(index) => stable_local(index),
+                    Bound::Constant(_) => true,
+                }
+        };
+        self.borrows
+            .retain(|local, receiver| stable_local(*local) && stable_receiver(receiver));
+        self.copies
+            .retain(|local, source| stable_local(*local) && stable_local(*source));
+        self.reads.retain(|local, (receiver, measure)| {
+            *measure == Measure::Length && stable_local(*local) && stable_receiver(receiver)
+        });
+        self.comparisons
+            .retain(|local, (guard, _)| stable_local(*local) && stable_guard(guard));
+        self.bounds.retain(stable_guard);
+    }
+
     pub fn intersect(&mut self, other: &Self) -> bool {
         let before = self.borrows.len()
             + self.copies.len()
@@ -124,7 +189,17 @@ impl CollectionBounds {
             )
             .collect();
         let Some(fields) = fields else {
-            *self = Self::default();
+            // Indexing a local aggregate writes its own storage. An array
+            // element may overlap a tracked field of that same local.
+            if place
+                .projection
+                .iter()
+                .any(|elem| matches!(elem, ProjectionElem::Deref))
+            {
+                self.forget_aliased_facts(body);
+            } else {
+                self.forget(place.local);
+            }
             return;
         };
         // Direct field writes can replace either an ancestor or a descendant
@@ -172,23 +247,28 @@ impl CollectionBounds {
         lhs: &Operand<'tcx>,
         rhs: &Operand<'tcx>,
     ) -> Option<(Guard, bool)> {
-        let read = |operand| operand_local(operand).and_then(|local| self.reads.get(&local));
-        let (op, value, receiver, measure) = if let Some((receiver, measure)) = read(rhs) {
-            (op, lhs, receiver, *measure)
-        } else {
-            let (receiver, measure) = read(lhs)?;
-            if *measure == Measure::Capacity {
-                return None;
-            }
-            let reversed = match op {
-                BinOp::Lt => BinOp::Gt,
-                BinOp::Le => BinOp::Ge,
-                BinOp::Gt => BinOp::Lt,
-                BinOp::Ge => BinOp::Le,
-                other => other,
-            };
-            (reversed, rhs, receiver, Measure::Length)
+        let read = |operand| {
+            let local = operand_local(operand)?;
+            self.reads.get(&local).map(|read| (local, read))
         };
+        let (op, value, saved, receiver, measure) =
+            if let Some((saved, (receiver, measure))) = read(rhs) {
+                (op, lhs, saved, receiver, *measure)
+            } else {
+                let (saved, (receiver, measure)) = read(lhs)?;
+                if *measure == Measure::Capacity {
+                    return None;
+                }
+                let reversed = match op {
+                    BinOp::Lt => BinOp::Gt,
+                    BinOp::Le => BinOp::Ge,
+                    BinOp::Gt => BinOp::Lt,
+                    BinOp::Ge => BinOp::Le,
+                    other => other,
+                };
+                (reversed, rhs, saved, receiver, Measure::Length)
+            };
+        let unaliased_length = self.local_unaliased(saved);
         let (edge, strict) = match op {
             BinOp::Le => (true, false),
             BinOp::Lt => (true, true),
@@ -202,6 +282,7 @@ impl CollectionBounds {
                     receiver: receiver.clone(),
                     measure: Measure::Length,
                     strict: false,
+                    unaliased_length,
                 };
                 return Some((guard, op == BinOp::Ne));
             }
@@ -220,9 +301,16 @@ impl CollectionBounds {
                 receiver: receiver.clone(),
                 measure,
                 strict,
+                unaliased_length,
             },
             edge,
         ))
+    }
+
+    fn local_unaliased(&self, local: Local) -> bool {
+        self.address_taken
+            .as_ref()
+            .is_some_and(|taken| !taken.contains(&local))
     }
 
     pub fn statement<'tcx>(
@@ -289,7 +377,7 @@ impl CollectionBounds {
             }
             StatementKind::Assign(assign) => self.write_projection(tcx, body, assign.0),
             StatementKind::Nop => {}
-            _ => *self = Self::default(),
+            _ => self.clear_facts(),
         }
     }
 
@@ -403,11 +491,28 @@ impl CollectionBounds {
             {
                 self.forget(place.local)
             }
+            TerminatorKind::Call {
+                args, destination, ..
+            } => {
+                self.forget_aliased_facts(body);
+                for arg in args.iter() {
+                    if let Operand::Move(place) = &arg.node
+                        && place.projection.is_empty()
+                    {
+                        self.forget(place.local);
+                    }
+                }
+                if destination.projection.is_empty() {
+                    self.forget(destination.local);
+                } else {
+                    self.write_projection(tcx, body, *destination);
+                }
+            }
             TerminatorKind::Goto { .. }
             | TerminatorKind::SwitchInt { .. }
             | TerminatorKind::Assert { .. }
             | TerminatorKind::Return => {}
-            _ => *self = Self::default(),
+            _ => self.clear_facts(),
         }
     }
 
@@ -421,7 +526,7 @@ impl CollectionBounds {
         if let TerminatorKind::Assert { target, .. } = term
             && *target != succ
         {
-            *self = Self::default();
+            self.clear_facts();
         }
         if let TerminatorKind::Call {
             func,
@@ -447,6 +552,7 @@ impl CollectionBounds {
                         receiver,
                         measure,
                         strict: false,
+                        unaliased_length: self.local_unaliased(destination.local),
                     };
                     self.comparisons.insert(destination.local, (guard, false));
                 }
@@ -513,12 +619,20 @@ impl CollectionBounds {
             return false;
         };
         if let Some(index) = self.index(index) {
-            return self.bounds.contains(&Guard {
+            let mut guard = Guard {
                 value: Bound::Local(index),
                 receiver,
                 measure,
                 strict,
-            });
+                unaliased_length: true,
+            };
+            if self.bounds.contains(&guard) {
+                return true;
+            }
+            // Address-taken length slots only restrict propagation across
+            // effects. A guard may still prove a requirement before a write.
+            guard.unaliased_length = false;
+            return self.bounds.contains(&guard);
         }
         let Some(index) = const_u64(index) else {
             return false;
