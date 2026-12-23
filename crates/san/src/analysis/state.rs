@@ -8,7 +8,7 @@ use crate::analysis::typestate::{ProtocolId, ProtocolState, TypestateMap};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BlockState {
-    pub(crate) capacity: super::capacity::CapacityFacts,
+    pub(crate) collection_bounds: super::collection_bounds::CollectionBounds,
     pub heap: HeapMap,
     /// Each Local may point to a set of abstract objects (join = union).
     pub points_to: HashMap<Local, BTreeSet<ObjectId>>,
@@ -289,7 +289,7 @@ impl BlockState {
     /// Merge `other` into `self`. Returns `(merged, changed)`.
     pub fn join_with(&self, other: &Self) -> (Self, bool) {
         let mut result = self.clone();
-        let mut changed = result.capacity.intersect(&other.capacity);
+        let mut changed = result.collection_bounds.intersect(&other.collection_bounds);
 
         for (id, state) in &other.heap {
             let entry = result.heap.entry(*id).or_insert_with(|| {

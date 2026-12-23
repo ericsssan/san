@@ -139,6 +139,20 @@ The checker discards affected collection facts after writes or calls that may
 change the collection. At a control-flow join, it retains a pending collection
 guard only when all incoming paths agree on what the guard proves.
 
+Length contracts recognize standard length accessors, slice and string
+metadata, and the full view from standard `Vec` and `String` deref. A local
+shared or mutable reference can carry a proof for its current referent.
+An assignment to a disjoint struct or tuple field preserves the proof.
+Successful MIR assertions, resolved `std::convert::identity` calls, and drops
+that need no drop glue can preserve unrelated facts. Across other calls and
+indirect assignments, a slice or string reference's length proof survives
+only when MIR can establish that the receiver reference, index, and saved
+length are in unaliased local storage. A write to the elements of a slice
+cannot change the reference's length. Facts about mutable `Vec` or `String`
+state, aliased storage, destructor drops, and assertion unwind edges
+remain conservative. Conversions such as `as_slice()` and arbitrary
+`Deref` implementations leave the link to the original receiver unknown.
+
 A contract with no `audit` requirement and no `unchecked` preconditions is
 *complete*: proving it proves the call safe, so the generic `unsafe_fn_call`
 finding stays quiet there too.

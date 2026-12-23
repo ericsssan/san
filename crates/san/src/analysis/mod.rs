@@ -1,4 +1,4 @@
-pub(crate) mod capacity;
+pub(crate) mod collection_bounds;
 pub mod dataflow;
 pub mod object;
 pub mod precond;

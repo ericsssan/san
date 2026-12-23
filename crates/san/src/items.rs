@@ -296,7 +296,7 @@ pub fn def_in_crate(tcx: TyCtxt<'_>, def_id: DefId, krate: &str) -> bool {
     crate_matches(tcx, def_id.krate, krate)
 }
 
-fn ty_matches<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, path: &str) -> bool {
+pub(crate) fn ty_matches<'tcx>(tcx: TyCtxt<'tcx>, ty: Ty<'tcx>, path: &str) -> bool {
     if !is_prim(path) {
         return match ty.kind() {
             ty::Adt(adt, _) => resolve(tcx, path).contains(&adt.did()),
