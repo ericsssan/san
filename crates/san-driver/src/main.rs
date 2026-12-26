@@ -42,6 +42,7 @@ impl Callbacks for SanCallbacks {
         // cargo's cache.
         let sarif_dir = env::var(san_sarif::FINDINGS_DIR_ENV).ok();
         let snapshot_diagnostics = env::var(SNAPSHOT_DIAGNOSTICS_ENV).ok();
+        let unresolved = env::var(san_sarif::UNRESOLVED_ENV).ok();
         config.track_state = Some(Box::new(move |sess| {
             sess.env_depinfo.borrow_mut().insert((
                 Symbol::intern(san_sarif::FINDINGS_DIR_ENV),
@@ -50,6 +51,10 @@ impl Callbacks for SanCallbacks {
             sess.env_depinfo.borrow_mut().insert((
                 Symbol::intern(SNAPSHOT_DIAGNOSTICS_ENV),
                 snapshot_diagnostics.as_deref().map(Symbol::intern),
+            ));
+            sess.env_depinfo.borrow_mut().insert((
+                Symbol::intern(san_sarif::UNRESOLVED_ENV),
+                unresolved.as_deref().map(Symbol::intern),
             ));
         }));
     }
@@ -61,7 +66,10 @@ impl Callbacks for SanCallbacks {
         if self.skip {
             return Compilation::Continue;
         }
-        let findings = san::run_checks(tcx);
+        // Dependency mode prints only findings, so it does not list these.
+        let list_unresolved =
+            self.dep.is_none() && env::var_os(san_sarif::UNRESOLVED_ENV).is_some();
+        let san::Report { findings, unresolved } = san::run_checks(tcx, list_unresolved);
         // Emit via span_warn for IDE / normal builds (workspace members).
         // Also emit directly to stderr so findings are visible when cargo
         // applies --cap-lints allow to dependency crates (RUSTC_WRAPPER mode).
@@ -92,6 +100,19 @@ impl Callbacks for SanCallbacks {
             } else {
                 dcx.span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
             }
+        }
+        // Notes, not warnings: they are no findings, stay out of the SARIF log
+        // and cannot change the exit code.
+        if list_unresolved {
+            for u in &unresolved {
+                dcx.span_note(u.span, format!("[san::{}] unresolved: {}", u.rule_id, u.message));
+            }
+            dcx.note(format!(
+                "san: {} call(s) with unresolved contract obligations in crate `{}`; \
+                 only calls to functions with a safety contract are listed",
+                unresolved.len(),
+                tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE),
+            ));
         }
         if let Some(dir) = env::var_os(san_sarif::FINDINGS_DIR_ENV) {
             let dir = PathBuf::from(dir);

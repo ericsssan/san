@@ -30,6 +30,10 @@ use std::path::{Path, PathBuf};
 /// Set by `cargo san --sarif`; not intended to be set by hand.
 pub const FINDINGS_DIR_ENV: &str = "SAN_SARIF_DIR";
 
+/// Set (by `cargo san --unresolved`) to have the driver also list the contract
+/// preconditions it neither checked nor reported.
+pub const UNRESOLVED_ENV: &str = "SAN_UNRESOLVED";
+
 /// Repository root, passed to `san-driver` so it can prefer macro call sites
 /// inside the repository. Set by `cargo san --sarif`.
 pub const ROOT_ENV: &str = "SAN_SARIF_ROOT";
