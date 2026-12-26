@@ -333,6 +333,69 @@ fn point(iv: Interval) -> Option<i128> {
     }
 }
 
+/// The outcome of each requirement of `contract` at one call.
+fn evaluate<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    state: Option<&BlockState>,
+    contract: &'static Contract,
+    callee: rustc_hir::def_id::DefId,
+    generic_args: GenericArgs<'tcx>,
+    args: &[Spanned<Operand<'tcx>>],
+) -> Vec<Outcome> {
+    let Some(state) = state else {
+        return vec![Outcome::Unknown; contract.requires.len()];
+    };
+    let params = super::param_names(tcx, callee, contract)
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| (n, i))
+        .collect();
+    let call = Call { tcx, body, state, args, callee, generic_args, params };
+    contract.requires.iter().map(|r| call.eval(&r.pred)).collect()
+}
+
+/// The calls in `body` whose contract requirements are all proven, so no
+/// contract finding is made, while the contract still lists preconditions san
+/// does not check. A call with an unproven requirement is not returned: its
+/// finding already names those preconditions.
+pub fn unresolved_obligations<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    flow: &FlowResults,
+) -> Vec<Finding> {
+    let mut unresolved = Vec::new();
+    for (bb, block) in body.basic_blocks.iter_enumerated() {
+        let terminator = &block.terminator;
+        let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
+        let Some((callee, generic_args)) = func.const_fn_def() else { continue };
+        for contract in ContractSet::std().lookup(tcx, callee) {
+            if contract.unchecked.is_empty() {
+                continue;
+            }
+            let state = flow.state_before_terminator(tcx, body, bb);
+            let outcomes =
+                evaluate(tcx, body, state.as_ref(), contract, callee, generic_args, args);
+            if outcomes.iter().any(|&o| o != Outcome::Proven) {
+                continue;
+            }
+            let proven: Vec<&str> = contract.requires.iter().map(|r| r.id.as_str()).collect();
+            unresolved.push(Finding {
+                rule_id: contract.rule.as_str(),
+                severity: Severity::Info,
+                span: terminator.source_info.span,
+                message: format!(
+                    "`{}` — proven: `{}`; not checked: {}",
+                    contract.name,
+                    proven.join("`, `"),
+                    contract.unchecked.join("; ")
+                ),
+            });
+        }
+    }
+    unresolved
+}
+
 /// The finding for a call whose contract isn't proven, if any.
 fn check_call<'tcx>(
     tcx: TyCtxt<'tcx>,
@@ -344,18 +407,7 @@ fn check_call<'tcx>(
     args: &[Spanned<Operand<'tcx>>],
     span: rustc_span::Span,
 ) -> Option<Finding> {
-    let outcomes: Vec<Outcome> = match state {
-        None => vec![Outcome::Unknown; contract.requires.len()],
-        Some(state) => {
-            let params = super::param_names(tcx, callee, contract)
-                .into_iter()
-                .enumerate()
-                .map(|(i, n)| (n, i))
-                .collect();
-            let call = Call { tcx, body, state, args, callee, generic_args, params };
-            contract.requires.iter().map(|r| call.eval(&r.pred)).collect()
-        }
-    };
+    let outcomes = evaluate(tcx, body, state, contract, callee, generic_args, args);
     if outcomes.iter().all(|&o| o == Outcome::Proven) {
         return None;
     }
@@ -815,6 +867,9 @@ mod tests {
                         pub fn view_reassigned_by_ref<'a>(v: &'a Vec<u8>, other: &'a [u8], n: usize) {
                             let mut s = v.as_slice(); replace_slice(&mut s, other); if n <= v.len() { let _ = s.split_at(n); }
                         }
+                        pub fn view_reassigned_to_param<'a>(v: &'a Vec<u8>, other: &'a [u8], n: usize) {
+                            let mut s = v.as_slice(); let _ = s.len(); s = other; if n <= v.len() { let _ = s.split_at(n); }
+                        }
                         pub fn view_index_changed(v: &Vec<u8>, mut n: usize, next: (usize, u8)) {
                             if n <= v.len() { n = next.0; let s = v.as_slice(); let _ = s.split_at(n); }
                         }
@@ -951,6 +1006,7 @@ mod tests {
                     ("view_owner_ref_reassigned_after_guard", Outcome::Unknown),
                     ("view_reassigned", Outcome::Unknown),
                     ("view_reassigned_by_ref", Outcome::Unknown),
+                    ("view_reassigned_to_param", Outcome::Unknown),
                     ("view_index_changed", Outcome::Unknown),
                     ("view_other_vec", Outcome::Unknown),
                     ("view_other_range", Outcome::Unknown),

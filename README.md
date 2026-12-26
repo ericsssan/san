@@ -96,7 +96,7 @@ unchecked = ["every element in old_len..new_len must be initialised"]
 | `params` | Parameter names by position. Without it the names come from the function's signature, and in debug builds every name a predicate uses must be one of them. |
 | `name`, `rule` | The finding reads ``[san::<rule>] `<name>` — <msg>``. |
 | `requires` | The requirements, each with an `id`, a predicate `pred` and the message `msg` shown when it isn't proven. |
-| `unchecked` | Preconditions san can't check. They are added to the message, but never reported on their own. |
+| `unchecked` | Preconditions san can't check. They are added to the message, but never reported on their own (see [unresolved obligations](#unresolved-obligations)). |
 
 **Predicates** are a small subset of Rust's boolean expressions, the same
 syntax `#[requires(..)]` from `#![feature(contracts)]` uses:
@@ -156,6 +156,25 @@ A guard on a `Vec` also covers a shared slice of all of it from the resolved
 `Vec::as_slice` or `&v[..]`, as long as nothing may have changed the `Vec`
 since. Partial ranges, `as_mut_slice()`, and user-defined `as_slice()` or
 `Deref` implementations leave the link to the original receiver unknown.
+
+### Unresolved obligations
+
+A call whose requirements are all proven is silent, even if its contract lists
+`unchecked` preconditions, such as element initialization for `set_len`.
+`cargo san --unresolved` notes each such call:
+
+```
+note: [san::vec_set_len] unresolved: `set_len` — proven: `cap`; not checked: every element in old_len..new_len must be initialised; ...
+note: san: 1 call(s) with unresolved contract obligations in crate `demo`; only calls to functions with a safety contract are listed
+```
+
+These are notes, not findings: they don't change the exit code and are not
+written to the SARIF log. A call with an unproven requirement is left out,
+because its finding already names the unchecked preconditions. The generic
+`unsafe_fn_call` finding can appear at a listed call; it does not name them.
+An empty list does not mean that all `unsafe` code was checked: calls without
+a contract and other unsafe operations are never listed. `--unresolved` does
+not work with `--deps`.
 
 A contract with no `audit` requirement and no `unchecked` preconditions is
 *complete*: proving it proves the call safe, so the generic `unsafe_fn_call`

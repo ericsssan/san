@@ -8,7 +8,7 @@ use std::process::{self, Command, Stdio};
 mod deps;
 
 const USAGE: &str = "\
-Usage: cargo san [--sarif <FILE>] [CARGO CHECK OPTIONS]
+Usage: cargo san [--sarif <FILE>] [--unresolved] [CARGO CHECK OPTIONS]
        cargo san --deps [--direct] [--dep <SPEC>]... [--keep-env <VAR>]...
                  [--sarif <FILE>] [CARGO CHECK OPTIONS]
 
@@ -17,6 +17,9 @@ Options:
                        (for GitHub code scanning). Paths in the log are
                        relative to the git repository root. With --deps,
                        a separate log of dependency findings (see README).
+    --unresolved       Also note each call whose checked safety requirements
+                       are proven but whose contract has preconditions san
+                       does not check. Not with --deps.
 
 Dependency audit (builds third-party code: run it in a sandbox):
     --deps             Analyze the project's dependencies instead of its
@@ -53,6 +56,7 @@ fn find_san_driver() -> Option<PathBuf> {
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Args {
     sarif: Option<PathBuf>,
+    unresolved: bool,
     /// Dependency mode (`--deps`, `--dep`).
     deps: Option<deps::DepsArgs>,
     help: bool,
@@ -90,6 +94,10 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             out.cargo.push(arg.clone());
             out.cargo.extend(it.by_ref().cloned());
             break;
+        }
+        if arg == "--unresolved" {
+            out.unresolved = true;
+            continue;
         }
         if arg == "--deps" {
             deps_mode = true;
@@ -131,6 +139,9 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     }
     if deps_options && !deps_mode {
         return Err("`--direct` and `--keep-env` require `--deps`".into());
+    }
+    if out.unresolved && deps_mode {
+        return Err("`--unresolved` does not work with `--deps`".into());
     }
     out.deps = deps_mode.then_some(deps);
     Ok(out)
@@ -503,8 +514,12 @@ fn run(args: &Args) -> i32 {
         san_sarif::FINDINGS_DIR_ENV,
         san_sarif::ROOT_ENV,
         san_sarif::EXCLUDE_ENV,
+        san_sarif::UNRESOLVED_ENV,
     ] {
         cmd.env_remove(var);
+    }
+    if args.unresolved {
+        cmd.env(san_sarif::UNRESOLVED_ENV, "1");
     }
     cmd.envs(sarif_env.iter().cloned());
 
@@ -663,6 +678,7 @@ mod tests {
             a,
             Args {
                 sarif: None,
+                unresolved: false,
                 deps: None,
                 help: false,
                 cargo: s(&["--all-targets", "-p", "foo"])
@@ -679,6 +695,15 @@ mod tests {
         let a = parse_args(&s(&["-p", "x", "--sarif=san.sarif"])).unwrap();
         assert_eq!(a.sarif, Some(PathBuf::from("san.sarif")));
         assert_eq!(a.cargo, s(&["-p", "x"]));
+    }
+
+    #[test]
+    fn unresolved_flag_is_consumed_and_excludes_deps() {
+        let a = parse_args(&s(&["--unresolved", "--workspace"])).unwrap();
+        assert!(a.unresolved);
+        assert_eq!(a.cargo, s(&["--workspace"]));
+        assert!(parse_args(&s(&["--unresolved", "--deps"])).is_err());
+        assert!(!parse_args(&s(&["--", "--unresolved"])).unwrap().unresolved);
     }
 
     #[test]

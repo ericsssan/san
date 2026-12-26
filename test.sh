@@ -705,6 +705,32 @@ for name in "${ran[@]}"; do
     run_fixture "$name"
 done
 
+# SAN_UNRESOLVED (`cargo san --unresolved`) notes the calls whose unchecked
+# contract preconditions no finding names. Built without `cargo clean` between
+# the two settings, so this also checks that toggling it re-runs the analysis.
+check_unresolved() {
+    local name="$1" want="$2" manifest="$FIXTURES_DIR/$1/Cargo.toml" off on
+    cargo clean --manifest-path "$manifest" -q 2>/dev/null || true
+    if off=$(RUSTC_WORKSPACE_WRAPPER="$DRIVER" cargo build --manifest-path "$manifest" 2>&1) &&
+        on=$(SAN_UNRESOLVED=1 RUSTC_WORKSPACE_WRAPPER="$DRIVER" cargo build --manifest-path "$manifest" 2>&1) &&
+        ! grep -q "unresolved" <<<"$off" &&
+        [[ $(grep -c "\] unresolved: " <<<"$on") -eq $want ]]; then
+        echo "  PASS  $name (unresolved obligations)"
+        inc pass
+    else
+        echo "  FAIL  $name  (expected $want unresolved notes, and none without SAN_UNRESOLVED)"
+        inc fail
+    fi
+}
+# Only the guarded calls are listed, also in the positive fixture, whose other
+# calls have findings that name the precondition.
+for name in "${ran[@]}"; do
+    case "$name" in
+        vec_set_len_safe) check_unresolved "$name" 3 ;;
+        vec_set_len) check_unresolved "$name" 2 ;;
+    esac
+done
+
 if $UPDATE_SNAPSHOT; then
     # Keep the lines of fixtures that did not run and still exist; replace
     # the lines of those that ran.
