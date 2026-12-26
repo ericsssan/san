@@ -118,6 +118,7 @@ declare -A EXPECTED=(
     [wrapper_realloc_uaf]="use_after_free"
     [slice_chunks_unchecked]="slice_chunks_unchecked"
     [split_at_unchecked]="split_at_unchecked"
+    [contract_shared_site]="split_at_unchecked"
     [slice_disjoint_unchecked]="disjoint_unchecked_mut"
     [slice_disjoint_unchecked_safe]=""
     [slice_swap_unchecked]="slice_swap_unchecked"
@@ -703,6 +704,67 @@ else
 fi
 for name in "${ran[@]}"; do
     run_fixture "$name"
+done
+
+# SAN_UNRESOLVED (`cargo san --unresolved`) notes the calls whose unchecked
+# contract preconditions no finding names. Built without `cargo clean` between
+# the two settings, so this also checks that toggling it re-runs the analysis.
+# Arguments after the count go to `cargo build`.
+check_unresolved() {
+    local name="$1" want="$2" manifest="$FIXTURES_DIR/$1/Cargo.toml" off on
+    shift 2
+    local label="$name${*:+ $*} (unresolved obligations)"
+    cargo clean --manifest-path "$manifest" -q 2>/dev/null || true
+    if off=$(RUSTC_WORKSPACE_WRAPPER="$DRIVER" cargo build --manifest-path "$manifest" "$@" 2>&1) &&
+        on=$(SAN_UNRESOLVED=1 RUSTC_WORKSPACE_WRAPPER="$DRIVER" cargo build --manifest-path "$manifest" "$@" 2>&1) &&
+        ! grep -q "unresolved" <<<"$off" &&
+        [[ $(grep -c "\] unresolved: " <<<"$on") -eq $want ]]; then
+        echo "  PASS  $label"
+        inc pass
+    else
+        echo "  FAIL  $label  (expected $want unresolved notes, and none without SAN_UNRESOLVED)"
+        inc fail
+    fi
+}
+
+# A release build must report the findings recorded for the debug build.
+check_release_findings() {
+    local name="$1" output status=0 findings snap
+    local manifest="$FIXTURES_DIR/$name/Cargo.toml"
+    cargo clean --manifest-path "$manifest" -q 2>/dev/null || true
+    output=$(SAN_SNAPSHOT_DIAGNOSTICS=1 RUSTC_WORKSPACE_WRAPPER="$DRIVER" \
+        cargo build --release --manifest-path "$manifest" 2>&1) || status=$?
+    output=$(LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' <<<"$output")
+    findings=$(san_findings <<<"$output" | LC_ALL=C sort)
+    snap=$(snapshot_diff "$name" "$findings")
+    if [[ $status -eq 0 && -z $snap ]]; then
+        echo "  PASS  $name --release (findings)"
+        inc pass
+    else
+        echo "  FAIL  $name --release  (exit $status; findings differ from fixtures/findings.snap:$snap)"
+        inc fail
+    fi
+}
+
+# Only the proven calls are listed, also in the positive fixtures, whose other
+# calls have findings that name the precondition. In contract_shared_site the
+# finding at the listed position is for another contract.
+for name in "${ran[@]}"; do
+    case "$name" in
+        vec_set_len_safe) check_unresolved "$name" 3 ;;
+        contract_shared_site) check_unresolved "$name" 1 ;;
+        vec_set_len)
+            check_unresolved "$name" 2
+            check_unresolved "$name" 2 --release
+            # Comparing only: --update-snapshot records the debug build.
+            if ! $UPDATE_SNAPSHOT; then check_release_findings "$name"; fi
+            ;;
+        # Lost in release with only MIR inlining off: the other passes of
+        # optimized profiles rewrite these operations.
+        field_owned_double_free | mem_transmute)
+            if ! $UPDATE_SNAPSHOT; then check_release_findings "$name"; fi
+            ;;
+    esac
 done
 
 if $UPDATE_SNAPSHOT; then
