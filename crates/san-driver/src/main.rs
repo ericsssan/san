@@ -40,6 +40,8 @@ impl Callbacks for SanCallbacks {
         // operations, so analyze the MIR an unoptimized build produces.
         config.opts.unstable_opts.mir_opt_level = Some(1);
         config.opts.unstable_opts.inline_mir = Some(false);
+        // Nor is any pass turned on by name (`-Zmir-enable-passes`).
+        config.opts.unstable_opts.mir_enable_passes.clear();
 
         // Record the SARIF findings directory in the dep-info so cargo
         // re-runs the analysis when it changes. `cargo san --sarif` uses a

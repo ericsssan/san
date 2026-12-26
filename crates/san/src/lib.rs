@@ -51,6 +51,17 @@ pub trait Checker: Send + Sync {
         Vec::new()
     }
 
+    /// [`Checker::check`], with the contract each finding reports, if any:
+    /// two contracts applied at one position are separate findings.
+    fn check_by_contract<'tcx>(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        body: &mir::Body<'tcx>,
+        flow: &analysis::FlowResults,
+    ) -> Vec<(Option<&'static contracts::Contract>, Finding)> {
+        self.check(tcx, body, flow).into_iter().map(|f| (None, f)).collect()
+    }
+
     fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
         let _ = tcx;
         Vec::new()
@@ -432,7 +443,7 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
 
     // Crate-level (HIR) checks — flow is not applicable here.
     for checker in CHECKERS {
-        findings.extend(checker.check_crate(tcx));
+        findings.extend(checker.check_crate(tcx).into_iter().map(|f| (None, f)));
     }
 
     // Per-body MIR checks. Flow is computed once per body and passed to every
@@ -476,7 +487,7 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
         flow.precond_summaries = Some(std::rc::Rc::clone(&precond_summaries));
         let no_facts = analysis::FlowResults::without_facts(body, &summaries);
         for checker in CHECKERS {
-            findings.extend(checker.check(tcx, body, &flow));
+            findings.extend(checker.check_by_contract(tcx, body, &flow));
             if !checker.proves_whole_contract() {
                 continue;
             }
@@ -495,15 +506,15 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
     // user-written tokens a macro passes through keep their own, non-expansion
     // spans). A derive written in the project itself is the user's code, so
     // its findings stay.
-    findings.retain(|f| !synthesized_by_macro(tcx, f.span));
+    findings.retain(|(_, f)| !synthesized_by_macro(tcx, f.span));
 
     // The backstop stays quiet at a call a whole-contract checker examined
     // (it either reported the call or proved it safe). Done before the
     // deduplication below, which would otherwise let an examined copy of a
     // macro call site stand in for an unexamined one.
-    findings.retain(|f| f.rule_id != "unsafe_fn_call" || !examined.contains(&f.span));
+    findings.retain(|(_, f)| f.rule_id != "unsafe_fn_call" || !examined.contains(&f.span));
 
-    // Deduplicate by (rule_id, source position). A single source location is
+    // Deduplicate by (rule_id, source position, contract). A single source location is
     // frequently reached by many MIR bodies — e.g. a `get_unchecked_mut` inside
     // a `macro_rules!` body is one source span shared by every macro expansion,
     // and generic helpers are analyzed once per monomorphization. We key on the
@@ -511,9 +522,14 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
     // expansion carries a distinct `SyntaxContext`: the spans render to the same
     // file:line:col but compare unequal. Byte positions are global within the
     // crate's source map, so (lo, hi) identifies a unique source location.
-    // Collapsing duplicates removes no distinct finding — no false-negative risk.
+    // One position can apply several contracts of a rule (a macro used on a
+    // `str` and on a slice), whose preconditions differ.
     let mut seen = std::collections::HashSet::new();
-    findings.retain(|f| seen.insert((f.rule_id, f.span.lo(), f.span.hi())));
+    findings.retain(|(contract, f)| {
+        let contract = contract.map(std::ptr::from_ref);
+        seen.insert((f.rule_id, f.span.lo(), f.span.hi(), contract))
+    });
+    let mut findings: Vec<Finding> = findings.into_iter().map(|(_, f)| f).collect();
 
     // `unsafe_fn_call` is a backstop: it should fire only where no more-specific
     // checker already spoke. Drop any of its findings whose call-site span

@@ -20,7 +20,8 @@ First release, planned as 0.1.0.
 - `cargo san --sarif <FILE>`: SARIF 2.1.0 output for GitHub code scanning.
 - `cargo san --unresolved`: notes on the contract preconditions that are
   neither checked nor named by a finding.
-- Calls are checked the same way in release builds.
+- Calls are checked the same way in release builds. Code under
+  `cfg(debug_assertions)` differs by profile.
 - `cargo san --deps` / `--dep`: audit of dependencies that contain `unsafe`.
 - Fixture test suite (`test.sh`) with a findings snapshot and a list of known
   false positives.
