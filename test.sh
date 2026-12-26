@@ -727,28 +727,31 @@ check_unresolved() {
     fi
 }
 
-# A release build must report the findings recorded for the debug build.
-check_release_findings() {
-    local name="$1" output status=0 findings snap
+# A release build, or one with other RUSTFLAGS, must report the findings
+# recorded for the plain debug build. Arguments after the label go to
+# `cargo build`.
+check_same_findings() {
+    local name="$1" label="$2" output status=0 findings snap
+    shift 2
     local manifest="$FIXTURES_DIR/$name/Cargo.toml"
     cargo clean --manifest-path "$manifest" -q 2>/dev/null || true
     output=$(SAN_SNAPSHOT_DIAGNOSTICS=1 RUSTC_WORKSPACE_WRAPPER="$DRIVER" \
-        cargo build --release --manifest-path "$manifest" 2>&1) || status=$?
+        cargo build --manifest-path "$manifest" "$@" 2>&1) || status=$?
     output=$(LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g' <<<"$output")
     findings=$(san_findings <<<"$output" | LC_ALL=C sort)
     snap=$(snapshot_diff "$name" "$findings")
     if [[ $status -eq 0 && -z $snap ]]; then
-        echo "  PASS  $name --release (findings)"
+        echo "  PASS  $name $label (findings)"
         inc pass
     else
-        echo "  FAIL  $name --release  (exit $status; findings differ from fixtures/findings.snap:$snap)"
+        echo "  FAIL  $name $label  (exit $status; findings differ from fixtures/findings.snap:$snap)"
         inc fail
     fi
 }
 
 # Only the proven calls are listed, also in the positive fixtures, whose other
 # calls have findings that name the precondition. In contract_shared_site the
-# finding at the listed position is for another contract.
+# finding at the first listed position is for another contract.
 for name in "${ran[@]}"; do
     case "$name" in
         vec_set_len_safe) check_unresolved "$name" 3 ;;
@@ -757,12 +760,17 @@ for name in "${ran[@]}"; do
             check_unresolved "$name" 2
             check_unresolved "$name" 2 --release
             # Comparing only: --update-snapshot records the debug build.
-            if ! $UPDATE_SNAPSHOT; then check_release_findings "$name"; fi
+            if ! $UPDATE_SNAPSHOT; then check_same_findings "$name" --release --release; fi
             ;;
         # Lost in release with only MIR inlining off: the other passes of
         # optimized profiles rewrite these operations.
         field_owned_double_free | mem_transmute)
-            if ! $UPDATE_SNAPSHOT; then check_release_findings "$name"; fi
+            # MIR passes turned on by name are turned off again.
+            if [[ $name == field_owned_double_free ]] && ! $UPDATE_SNAPSHOT; then
+                RUSTFLAGS="-Zmir-enable-passes=+Inline" \
+                    check_same_findings "$name" "-Zmir-enable-passes=+Inline"
+            fi
+            if ! $UPDATE_SNAPSHOT; then check_same_findings "$name" --release --release; fi
             ;;
     esac
 done

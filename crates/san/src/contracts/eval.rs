@@ -473,6 +473,15 @@ impl ContractChecker {
 
 impl Checker for ContractChecker {
     fn check<'tcx>(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &FlowResults) -> Vec<Finding> {
+        self.check_by_contract(tcx, body, flow).into_iter().map(|(_, f)| f).collect()
+    }
+
+    fn check_by_contract<'tcx>(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        body: &Body<'tcx>,
+        flow: &FlowResults,
+    ) -> Vec<(Option<&'static Contract>, Finding)> {
         let set = ContractSet::std();
         set.debug_validate(tcx);
         let mut findings = Vec::new();
@@ -486,7 +495,7 @@ impl Checker for ContractChecker {
                     continue;
                 }
                 let state = state.get_or_insert_with(|| flow.state_before_terminator(tcx, body, bb));
-                findings.extend(check_call(
+                let finding = check_call(
                     tcx,
                     body,
                     state.as_ref(),
@@ -495,7 +504,8 @@ impl Checker for ContractChecker {
                     generic_args,
                     args,
                     terminator.source_info.span,
-                ));
+                );
+                findings.extend(finding.map(|f| (Some(contract), f)));
             }
         }
         findings
