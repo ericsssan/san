@@ -35,6 +35,12 @@ struct SelectedDep {
 
 impl Callbacks for SanCallbacks {
     fn config(&mut self, config: &mut interface::Config) {
+        // The checkers match the operations written in the source. The MIR
+        // passes that optimized profiles add inline calls and rewrite
+        // operations, so analyze the MIR an unoptimized build produces.
+        config.opts.unstable_opts.mir_opt_level = Some(1);
+        config.opts.unstable_opts.inline_mir = Some(false);
+
         // Record the SARIF findings directory in the dep-info so cargo
         // re-runs the analysis when it changes. `cargo san --sarif` uses a
         // fresh directory per run, which guarantees every workspace crate is

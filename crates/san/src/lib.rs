@@ -466,12 +466,12 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
     let mut examined: std::collections::HashSet<rustc_span::Span> =
         std::collections::HashSet::new();
 
-    let mut unresolved = Vec::new();
+    let mut obligations = Vec::new();
     for &def_id in &local_fns {
         let body = tcx.optimized_mir(def_id);
         let mut flow = analysis::compute_flow(tcx, body, &summaries);
         if list_unresolved {
-            unresolved.extend(contracts::eval::unresolved_obligations(tcx, body, &flow));
+            obligations.extend(contracts::eval::obligations(tcx, body, &flow));
         }
         flow.precond_summaries = Some(std::rc::Rc::clone(&precond_summaries));
         let no_facts = analysis::FlowResults::without_facts(body, &summaries);
@@ -537,16 +537,13 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
 
     // Unresolved obligations follow the findings' rules for macro code and
     // repeated source positions. Where another body at the same position got a
-    // finding that names them, they are already reported.
-    unresolved.retain(|u| !synthesized_by_macro(tcx, u.span));
-    unresolved.retain(|u| {
-        !findings.iter().any(|f| {
-            f.rule_id == u.rule_id && f.span.lo() == u.span.lo() && f.span.hi() == u.span.hi()
-        })
-    });
-    let mut seen = std::collections::HashSet::new();
-    unresolved.retain(|u| seen.insert((u.rule_id, u.span.lo(), u.span.hi())));
-    unresolved.sort_by_key(|u| (u.span.lo(), u.span.hi()));
+    // finding for the same contract, that finding names them.
+    obligations.retain(|o| !synthesized_by_macro(tcx, o.span));
+    let mut seen: std::collections::HashSet<_> =
+        obligations.iter().filter(|o| !o.proven).map(|o| o.key()).collect();
+    obligations.retain(|o| o.proven && seen.insert(o.key()));
+    obligations.sort_by_key(|o| (o.span.lo(), o.span.hi()));
+    let unresolved = obligations.iter().map(|o| o.entry()).collect();
 
     Report { findings, unresolved }
 }

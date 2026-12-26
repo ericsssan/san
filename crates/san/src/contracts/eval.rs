@@ -355,16 +355,47 @@ fn evaluate<'tcx>(
     contract.requires.iter().map(|r| call.eval(&r.pred)).collect()
 }
 
-/// The calls in `body` whose contract requirements are all proven, so no
-/// contract finding is made, while the contract still lists preconditions san
-/// does not check. A call with an unproven requirement is not returned: its
-/// finding already names those preconditions.
-pub fn unresolved_obligations<'tcx>(
+/// One call to a function whose contract lists preconditions san does not
+/// check.
+pub struct Obligation {
+    contract: &'static Contract,
+    /// Whether every requirement is proven. If not, the call has a finding,
+    /// which names the unchecked preconditions.
+    pub proven: bool,
+    pub span: rustc_span::Span,
+}
+
+impl Obligation {
+    /// The contract and source position: equal for the copies of one call in
+    /// several bodies, different for two contracts applied at one position.
+    pub fn key(&self) -> (*const Contract, rustc_span::BytePos, rustc_span::BytePos) {
+        (self.contract, self.span.lo(), self.span.hi())
+    }
+
+    /// The `--unresolved` entry for a proven call.
+    pub fn entry(&self) -> Finding {
+        let proven: Vec<&str> = self.contract.requires.iter().map(|r| r.id.as_str()).collect();
+        Finding {
+            rule_id: self.contract.rule.as_str(),
+            severity: Severity::Info,
+            span: self.span,
+            message: format!(
+                "`{}` — proven: `{}`; not checked: {}",
+                self.contract.name,
+                proven.join("`, `"),
+                self.contract.unchecked.join("; ")
+            ),
+        }
+    }
+}
+
+/// The calls in `body` whose contracts have unchecked preconditions.
+pub fn obligations<'tcx>(
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
     flow: &FlowResults,
-) -> Vec<Finding> {
-    let mut unresolved = Vec::new();
+) -> Vec<Obligation> {
+    let mut obligations = Vec::new();
     for (bb, block) in body.basic_blocks.iter_enumerated() {
         let terminator = &block.terminator;
         let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
@@ -376,24 +407,14 @@ pub fn unresolved_obligations<'tcx>(
             let state = flow.state_before_terminator(tcx, body, bb);
             let outcomes =
                 evaluate(tcx, body, state.as_ref(), contract, callee, generic_args, args);
-            if outcomes.iter().any(|&o| o != Outcome::Proven) {
-                continue;
-            }
-            let proven: Vec<&str> = contract.requires.iter().map(|r| r.id.as_str()).collect();
-            unresolved.push(Finding {
-                rule_id: contract.rule.as_str(),
-                severity: Severity::Info,
+            obligations.push(Obligation {
+                contract,
+                proven: outcomes.iter().all(|&o| o == Outcome::Proven),
                 span: terminator.source_info.span,
-                message: format!(
-                    "`{}` — proven: `{}`; not checked: {}",
-                    contract.name,
-                    proven.join("`, `"),
-                    contract.unchecked.join("; ")
-                ),
             });
         }
     }
-    unresolved
+    obligations
 }
 
 /// The finding for a call whose contract isn't proven, if any.
