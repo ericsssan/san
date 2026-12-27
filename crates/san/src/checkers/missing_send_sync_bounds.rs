@@ -7,12 +7,13 @@
 use crate::{Checker, Finding, Severity};
 use rustc_hir as hir;
 use rustc_hir::{GenericBound, GenericParamKind, ItemKind, Safety, WherePredicateKind};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct MissingSendSyncBounds;
 
 impl Checker for MissingSendSyncBounds {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -84,7 +85,7 @@ impl Checker for MissingSendSyncBounds {
                 if bounded.contains(param) {
                     continue;
                 }
-                findings.push(Finding {
+                findings.push((item_id.owner_id.def_id, Finding {
                     rule_id: "missing_send_sync_bounds",
                     severity: Severity::Warning,
                     span: item.span,
@@ -92,7 +93,7 @@ impl Checker for MissingSendSyncBounds {
                         "`unsafe impl {trait_name}` is missing `{param}: {required_bound}` — \
                          non-{trait_name} types can cross thread boundaries"
                     ),
-                });
+                }));
             }
         }
 

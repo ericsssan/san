@@ -20,12 +20,13 @@
 /// RustSec: RUSTSEC-2024-0020 (mio) — `static mut` RUNTIME caused a data race.
 use crate::{Checker, Finding, Severity};
 use rustc_hir::{ItemKind, Mutability};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct StaticMut;
 
 impl Checker for StaticMut {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -33,7 +34,7 @@ impl Checker for StaticMut {
             let ItemKind::Static(Mutability::Mut, ident, _ty, _body) = &item.kind else { continue };
 
             let name = ident.name;
-            findings.push(Finding {
+            findings.push((item_id.owner_id.def_id, Finding {
                 rule_id: "static_mut",
                 severity: Severity::Warning,
                 span: item.span,
@@ -41,7 +42,7 @@ impl Checker for StaticMut {
                     "`static mut {name}` — unguarded mutable global; concurrent access \
                      is a data race (UB); use AtomicT, OnceLock, or Mutex instead"
                 ),
-            });
+            }));
         }
 
         findings

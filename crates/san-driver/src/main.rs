@@ -77,7 +77,7 @@ impl Callbacks for SanCallbacks {
         }
         // Dependency mode prints only findings, so it does not list these.
         let list_unresolved =
-            self.dep.is_none() && env::var_os(san_sarif::UNRESOLVED_ENV).is_some();
+            self.dep.is_none() && san_sarif::env_set(san_sarif::UNRESOLVED_ENV).is_some();
         let san::Report { findings, unresolved } = san::run_checks(tcx, list_unresolved);
         // Emit via span_warn for IDE / normal builds (workspace members).
         // Also emit directly to stderr so findings are visible when cargo
@@ -90,10 +90,11 @@ impl Callbacks for SanCallbacks {
         // dependency, from the records written below.
         // With a baseline it prints only the new ones, the same way.
         let quiet = self.dep.is_some()
-            || (env::var_os(san_sarif::QUIET_ENV).is_some()
-                && env::var_os(san_sarif::FINDINGS_DIR_ENV).is_some());
+            || (san_sarif::env_set(san_sarif::QUIET_ENV).is_some()
+                && san_sarif::env_set(san_sarif::FINDINGS_DIR_ENV).is_some());
         let snapshot_diagnostics = env::var_os(SNAPSHOT_DIAGNOSTICS_ENV).is_some();
-        for d in findings.iter().filter(|_| !quiet) {
+        for shown in san::identity::for_display(&findings).iter().filter(|_| !quiet) {
+            let d = shown.diagnostic;
             let f = &d.finding;
             let message = if snapshot_diagnostics {
                 let severity = match f.severity {
@@ -110,27 +111,30 @@ impl Callbacks for SanCallbacks {
                 let loc = sm.span_to_diagnostic_string(f.span);
                 eprintln!("warning[san::{}]: {message}", f.rule_id);
                 eprintln!("  --> {loc}");
-                eprintln!("  = note: id {}", d.id);
+                for id in &shown.ids {
+                    eprintln!("  = note: id {id}");
+                }
                 for line in &d.detail {
                     eprintln!("  = note: {line}");
                 }
             } else {
                 let mut diag =
                     dcx.struct_span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
-                add_explanation(&mut diag, d);
+                add_explanation(&mut diag, shown);
                 diag.emit();
             }
         }
         // Notes, not warnings: they are no findings, stay out of the SARIF log
         // and cannot change the exit code.
         if list_unresolved {
-            for d in &unresolved {
-                let u = &d.finding;
+            let unresolved = san::identity::for_display(&unresolved);
+            for shown in &unresolved {
+                let u = &shown.diagnostic.finding;
                 let mut diag = dcx.struct_span_note(
                     u.span,
                     format!("[san::{}] unresolved: {}", u.rule_id, u.message),
                 );
-                add_explanation(&mut diag, d);
+                add_explanation(&mut diag, shown);
                 diag.emit();
             }
             dcx.note(format!(
@@ -140,7 +144,7 @@ impl Callbacks for SanCallbacks {
                 tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE),
             ));
         }
-        if let Some(dir) = env::var_os(san_sarif::FINDINGS_DIR_ENV) {
+        if let Some(dir) = san_sarif::env_set(san_sarif::FINDINGS_DIR_ENV) {
             let dir = PathBuf::from(dir);
             match &self.dep {
                 // A dependency: prefer locations inside its own package, and
@@ -164,13 +168,12 @@ impl Callbacks for SanCallbacks {
     }
 }
 
-/// The identifier and explanation under a printed diagnostic.
-fn add_explanation(
-    diag: &mut rustc_errors::Diag<'_>,
-    d: &san::identity::Diagnostic,
-) {
-    diag.note(format!("id {}", d.id));
-    for line in &d.detail {
+/// The identifiers and explanation under a printed diagnostic.
+fn add_explanation(diag: &mut rustc_errors::Diag<'_>, shown: &san::identity::Shown<'_>) {
+    for id in &shown.ids {
+        diag.note(format!("id {id}"));
+    }
+    for line in &shown.diagnostic.detail {
         if line.starts_with("verify") {
             diag.help(line.clone());
         } else {
@@ -230,8 +233,8 @@ fn write_sarif_records(
                 },
                 message: f.message.clone(),
                 id: d.id.clone(),
-                uses: d.uses.clone(),
                 detail: d.detail.join("\n"),
+                hidden: d.hidden,
             })
         })
         .collect();
@@ -308,7 +311,7 @@ fn locate(
 /// rustc without analysis. An unreadable selection file analyzes nothing;
 /// cargo san then reports the selected packages as missing.
 fn dependency_mode(args: &[String]) -> Option<Option<SelectedDep>> {
-    let file = env::var_os(san_sarif::deps::SELECT_ENV)?;
+    let file = san_sarif::env_set(san_sarif::deps::SELECT_ENV)?;
     let crate_name = args
         .iter()
         .position(|a| a == "--crate-name")

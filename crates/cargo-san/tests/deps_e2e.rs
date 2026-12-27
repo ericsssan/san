@@ -188,6 +188,9 @@ fn deps_mode_end_to_end() {
         ]
     );
     let results = run["results"].as_array().unwrap();
+    assert!(results.iter().all(|r| r["partialFingerprints"][san_sarif::FINGERPRINT_KEY]
+        .as_str()
+        .is_some_and(|id| id.starts_with("san1-"))));
     assert!(
         results
             .iter()

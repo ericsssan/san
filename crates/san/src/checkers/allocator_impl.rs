@@ -30,12 +30,13 @@
 /// Nightly-only: `#![feature(allocator_api)]`.
 use crate::{Checker, Finding, Severity};
 use rustc_hir::{ItemKind, Safety};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct AllocatorImpl;
 
 impl Checker for AllocatorImpl {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -58,7 +59,7 @@ impl Checker for AllocatorImpl {
                 continue;
             }
 
-            findings.push(Finding {
+            findings.push((item_id.owner_id.def_id, Finding {
                 rule_id: "allocator_impl",
                 severity: Severity::Warning,
                 span: item.span,
@@ -69,7 +70,7 @@ impl Checker for AllocatorImpl {
                           use-after-free; mixing allocator instances causes silent heap \
                           corruption"
                     .to_string(),
-            });
+            }));
         }
 
         findings

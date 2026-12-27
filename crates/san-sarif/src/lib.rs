@@ -38,6 +38,13 @@ pub const UNRESOLVED_ENV: &str = "SAN_UNRESOLVED";
 /// without printing them: cargo san prints the new ones itself.
 pub const QUIET_ENV: &str = "SAN_QUIET";
 
+/// The value of the variable `name`, if it has one. `cargo san` passes the
+/// variables it does not use as empty, so that the analyzed repository's
+/// `[env]` table cannot set them.
+pub fn env_set(name: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(name).filter(|v| !v.is_empty())
+}
+
 /// `text` with control and text-direction characters escaped. Messages quote
 /// the analyzed source, which must not be able to drive a terminal or a log.
 pub fn printable(text: &str) -> String {
@@ -125,8 +132,8 @@ pub struct Record {
     pub id: String,
     /// Explanation for a maintainer, one item per line (may be empty).
     pub detail: String,
-    /// One key per macro expansion reaching this finding; empty outside macros.
-    pub uses: Vec<String>,
+    /// Another rule reports the same code: logged and compared, not printed.
+    pub hidden: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -182,7 +189,7 @@ impl Record {
             escape_field(&self.message),
             escape_field(&self.id),
             escape_field(&self.detail),
-            escape_field(&self.uses.join(",")),
+            if self.hidden { "hidden" } else { "" },
         )
     }
 
@@ -199,8 +206,11 @@ impl Record {
         let message = unescape_field(it.next()?)?;
         let id = unescape_field(it.next()?)?;
         let detail = unescape_field(it.next()?)?;
-        let uses = unescape_field(it.next()?)?;
-        let uses = uses.split(',').filter(|u| !u.is_empty()).map(str::to_string).collect();
+        let hidden = match it.next()? {
+            "" => false,
+            "hidden" => true,
+            _ => return None,
+        };
         if it.next().is_some() || rule_id.is_empty() {
             return None;
         }
@@ -215,7 +225,7 @@ impl Record {
             message,
             id,
             detail,
-            uses,
+            hidden,
         })
     }
 }
@@ -381,55 +391,128 @@ fn record_file_stem(name: &str) -> Option<&str> {
     Some(stem)
 }
 
+/// The findings of one compiler invocation, that is of one target. A finding
+/// appears as often as it was made.
+pub type Target = Vec<Record>;
+
+fn read_target(path: &Path) -> io::Result<Target> {
+    Ok(fs::read_to_string(path)?.lines().filter_map(Record::from_line).collect())
+}
+
 /// Read every record file in `dir`, grouped by stem. Malformed lines are
-/// skipped; each group is sorted and de-duplicated like
-/// [`collect_records`]. Used by dependency mode, where the stem identifies
-/// the package.
-pub fn collect_records_by_stem(
-    dir: &Path,
-) -> io::Result<std::collections::BTreeMap<String, Vec<Record>>> {
-    let mut groups: std::collections::BTreeMap<String, BTreeSet<Record>> = Default::default();
+/// skipped. Used by dependency mode, where the stem identifies the package.
+pub fn collect_records_by_stem(dir: &Path) -> io::Result<BTreeMap<String, Vec<Target>>> {
+    let mut groups: BTreeMap<String, Vec<Target>> = Default::default();
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let Some(stem) = name.to_str().and_then(record_file_stem) else {
             continue;
         };
-        let set = groups.entry(stem.to_string()).or_default();
-        for line in fs::read_to_string(entry.path())?.lines() {
-            if let Some(r) = Record::from_line(line) {
-                set.insert(r);
-            }
-        }
+        groups.entry(stem.to_string()).or_default().push(read_target(&entry.path())?);
     }
-    Ok(groups
-        .into_iter()
-        .map(|(stem, set)| (stem, set.into_iter().collect()))
-        .collect())
+    Ok(groups)
 }
 
-/// Read every record file in `dir`. Malformed lines are skipped. The result
-/// is sorted and de-duplicated (the same source line is often analyzed more
-/// than once, e.g. as part of both the lib and its test target).
-pub fn collect_records(dir: &Path) -> io::Result<Vec<Record>> {
-    let mut set = BTreeSet::new();
+/// Read every record file in `dir`. Malformed lines are skipped.
+pub fn collect_records(dir: &Path) -> io::Result<Vec<Target>> {
     let entries = match fs::read_dir(dir) {
         Ok(e) => e,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
+    let mut targets = Vec::new();
     for entry in entries {
         let path = entry?.path();
-        if path.extension().is_none_or(|e| e != RECORD_FILE_EXT) {
-            continue;
+        if path.extension().is_some_and(|e| e == RECORD_FILE_EXT) {
+            targets.push(read_target(&path)?);
         }
-        for line in fs::read_to_string(&path)?.lines() {
-            if let Some(r) = Record::from_line(line) {
-                set.insert(r);
+    }
+    Ok(targets)
+}
+
+/// The distinct records of `targets`, sorted, each with the number of times
+/// the target that has the most of it has it. The same source is often
+/// analyzed more than once, e.g. as part of both the lib and its test target.
+pub fn group(targets: &[Target]) -> Vec<(Record, usize)> {
+    let mut all: BTreeMap<&Record, usize> = BTreeMap::new();
+    for target in targets {
+        let mut here: BTreeMap<&Record, usize> = BTreeMap::new();
+        for r in target {
+            *here.entry(r).or_default() += 1;
+        }
+        for (r, n) in here {
+            let most = all.entry(r).or_default();
+            *most = n.max(*most);
+        }
+    }
+    all.into_iter().map(|(r, n)| (r.clone(), n)).collect()
+}
+
+/// One SARIF result: a record, how often it was made, and the hidden findings
+/// about the same code, by identifier and count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entry<'a> {
+    pub record: &'a Record,
+    pub occurrences: usize,
+    pub grouped: Vec<(&'a str, usize)>,
+}
+
+/// Whether two records are about exactly the same source.
+pub fn same_code(a: &Record, b: &Record) -> bool {
+    (&a.path, a.start_line, a.start_column, a.end_line, a.end_column)
+        == (&b.path, b.start_line, b.start_column, b.end_line, b.end_column)
+}
+
+/// `records` (as [`group`] returns them) as results: a hidden finding goes
+/// with a printed one about exactly the same code, and is a result of its own
+/// otherwise.
+pub fn entries(records: &[(Record, usize)]) -> Vec<Entry<'_>> {
+    let at = |r: &Record| (r.path.clone(), r.start_line, r.start_column, r.end_line, r.end_column);
+    let mut entries: Vec<Entry<'_>> = Vec::new();
+    let mut printed = std::collections::HashMap::new();
+    for (record, occurrences) in records.iter().filter(|(r, _)| !r.hidden) {
+        printed.entry(at(record)).or_insert(entries.len());
+        entries.push(Entry { record, occurrences: *occurrences, grouped: Vec::new() });
+    }
+    for (record, occurrences) in records.iter().filter(|(r, _)| r.hidden) {
+        match printed.get(&at(record)) {
+            Some(&i) => entries[i].grouped.push((&record.id, *occurrences)),
+            None => {
+                entries.push(Entry { record, occurrences: *occurrences, grouped: Vec::new() });
             }
         }
     }
-    Ok(set.into_iter().collect())
+    entries.sort_by_key(|e| e.record);
+    entries
+}
+
+/// How many findings have one identifier.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub count: usize,
+    /// Those of them that are errors.
+    pub errors: usize,
+}
+
+/// The findings of `targets` by identifier: for each, the largest numbers any
+/// one target has, wherever in the sources they are.
+pub fn tally(targets: &[Target]) -> BTreeMap<String, Tally> {
+    let mut all: BTreeMap<String, Tally> = BTreeMap::new();
+    for target in targets {
+        let mut here: BTreeMap<&str, Tally> = BTreeMap::new();
+        for r in target {
+            let tally = here.entry(&r.id).or_default();
+            tally.count += 1;
+            tally.errors += usize::from(r.level == Level::Error);
+        }
+        for (id, n) in here {
+            let most = all.entry(id.to_string()).or_default();
+            most.count = most.count.max(n.count);
+            most.errors = most.errors.max(n.errors);
+        }
+    }
+    all
 }
 
 // ---------------------------------------------------------------------------
@@ -529,9 +612,9 @@ impl SourceScope {
     /// The scope `cargo san --sarif` passes to the driver via [`ROOT_ENV`]
     /// and [`EXCLUDE_ENV`], if set.
     pub fn from_env() -> Option<SourceScope> {
-        let root = std::env::var_os(ROOT_ENV)?;
+        let root = env_set(ROOT_ENV)?;
         let mut scope = SourceScope::new(Path::new(&root));
-        if let Some(list) = std::env::var_os(EXCLUDE_ENV) {
+        if let Some(list) = env_set(EXCLUDE_ENV) {
             for dir in std::env::split_paths(&list) {
                 scope = scope.exclude(&dir);
             }
@@ -606,7 +689,9 @@ pub struct Summary {
     pub omitted: usize,
 }
 
-/// Write a SARIF 2.1.0 log containing `records` as a single run.
+/// Write a SARIF 2.1.0 log of the findings of `targets` as a single run.
+/// Equal findings are one result, with an `occurrenceCount`; the run's
+/// `sanCounts` property counts all of them by identifier.
 ///
 /// Artifact URIs are relative to the scope's root (normally the repository
 /// root, so GitHub can map results onto files). Records in files outside the
@@ -617,31 +702,33 @@ pub struct Summary {
 /// with the number of left-out findings when there are any.
 pub fn write_sarif(
     out: &mut dyn Write,
-    records: &[Record],
+    targets: &[Target],
     scope: &SourceScope,
     info: &RunInfo,
 ) -> io::Result<Summary> {
-    let (json, summary) = render_sarif(records, scope, info);
+    let (json, summary) = render_sarif(targets, scope, info);
     out.write_all(json.as_bytes())?;
     Ok(summary)
 }
 
 /// Render the SARIF log as a string. See [`write_sarif`].
-pub fn render_sarif(records: &[Record], scope: &SourceScope, info: &RunInfo) -> (String, Summary) {
-    let located: Vec<(&Record, String)> = records
+pub fn render_sarif(targets: &[Target], scope: &SourceScope, info: &RunInfo) -> (String, Summary) {
+    let records = group(targets);
+    let results = entries(&records);
+    let located: Vec<(&Entry<'_>, String)> = results
         .iter()
-        .filter_map(|r| scope.relative(&r.path).map(|rel| (r, rel)))
+        .filter_map(|e| scope.relative(&e.record.path).map(|rel| (e, rel)))
         .collect();
     let summary = Summary {
         written: located.len(),
-        omitted: records.len() - located.len(),
+        omitted: results.len() - located.len(),
     };
 
     // Rules: the full catalog, plus any id we somehow do not know about so
     // every result's `ruleIndex` stays valid.
     let mut rule_ids: Vec<&str> = rules::RULES.iter().map(|r| r.id).collect();
     let mut extra: BTreeSet<&str> = BTreeSet::new();
-    for (r, _) in &located {
+    for r in located.iter().map(|(e, _)| e.record) {
         if rules::find(&r.rule_id).is_none() {
             extra.insert(&r.rule_id);
         }
@@ -688,7 +775,7 @@ pub fn render_sarif(records: &[Record], scope: &SourceScope, info: &RunInfo) -> 
     // would put the absolute local checkout path into the log. Consumers
     // (GitHub included) resolve it to the repository root.
     s.push_str("      \"columnKind\": \"unicodeCodePoints\",\n");
-    push_omitted(&mut s, records, scope);
+    push_counts(&mut s, targets);
 
     // invocation: success flag and notifications (incl. left-out findings)
     let mut notes = info.notifications.clone();
@@ -725,10 +812,11 @@ pub fn render_sarif(records: &[Record], scope: &SourceScope, info: &RunInfo) -> 
 
     // results
     s.push_str("      \"results\": [");
-    for (i, (r, rel)) in located.iter().enumerate() {
+    for (i, (entry, rel)) in located.iter().enumerate() {
+        let r = entry.record;
         s.push_str(if i == 0 { "\n" } else { ",\n" });
         let rule_index = rule_ids.iter().position(|id| *id == r.rule_id).unwrap_or(0);
-        push_result(&mut s, r, rule_index, rel);
+        push_result(&mut s, entry, rule_index, rel);
     }
     s.push_str(if located.is_empty() {
         "]\n"
@@ -800,7 +888,8 @@ fn push_rule(s: &mut String, id: &str) {
     s.push_str("            }");
 }
 
-fn push_result(s: &mut String, r: &Record, rule_index: usize, rel_path: &str) {
+fn push_result(s: &mut String, entry: &Entry<'_>, rule_index: usize, rel_path: &str) {
+    let Entry { record: r, occurrences, grouped } = entry;
     let artifact = format!(
         "{{ \"uri\": {}, \"uriBaseId\": {} }}",
         json_str(&encode_uri_path(rel_path)),
@@ -829,12 +918,18 @@ fn push_result(s: &mut String, r: &Record, rule_index: usize, rel_path: &str) {
             format!("{}\n{}", r.message, r.detail)
         })
     );
-    if !r.uses.is_empty() {
+    if *occurrences > 1 {
+        let _ = writeln!(s, "          \"occurrenceCount\": {occurrences},");
+    }
+    if !grouped.is_empty() {
+        let grouped: Vec<_> = grouped
+            .iter()
+            .map(|(id, n)| format!("{{ \"id\": {}, \"count\": {n} }}", json_str(id)))
+            .collect();
         let _ = writeln!(
             s,
-            "          \"occurrenceCount\": {},\n          \"properties\": {{ \"sanUses\": {} }},",
-            r.uses.len(),
-            json_strings(&r.uses)
+            "          \"properties\": {{ \"sanGrouped\": [{}] }},",
+            grouped.join(", ")
         );
     }
     if !r.id.is_empty() {
@@ -857,44 +952,28 @@ fn push_result(s: &mut String, r: &Record, rule_index: usize, rel_path: &str) {
     s.push_str("        }");
 }
 
-fn json_strings<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> String {
-    let items: Vec<_> = items.into_iter().map(|s| json_str(s.as_ref())).collect();
-    format!("[{}]", items.join(", "))
-}
-
-/// The run's `properties.sanOmitted`: the identifier and level, but no path, of
-/// each left-out finding, so `--baseline` can compare those too.
-fn push_omitted(s: &mut String, records: &[Record], scope: &SourceScope) {
-    // One entry per location, however many targets found it there.
-    let mut omitted: BTreeMap<_, (Level, BTreeSet<&str>)> = BTreeMap::new();
-    for r in records {
-        if r.id.is_empty() || scope.relative(&r.path).is_some() {
-            continue;
-        }
-        let at = (&r.id, &r.path, r.start_line, r.start_column, r.end_line, r.end_column);
-        let entry = omitted.entry(at).or_insert((r.level, BTreeSet::new()));
-        entry.0 = entry.0.min(r.level);
-        entry.1.extend(r.uses.iter().map(String::as_str));
-    }
-    if omitted.is_empty() {
-        return;
-    }
-    let entries: Vec<_> = omitted
+/// The run's `properties.sanCounts`: how many findings have each identifier
+/// ([`tally`]), those left out of the results included. `--baseline` compares
+/// these; no path or message is in them.
+fn push_counts(s: &mut String, targets: &[Target]) {
+    let entries: Vec<_> = tally(targets)
         .into_iter()
-        .map(|((id, ..), (level, uses))| {
+        .filter(|(id, _)| !id.is_empty())
+        .map(|(id, n)| {
             format!(
-                "        {{ \"id\": {}, \"level\": {}, \"uses\": {} }}",
-                json_str(id),
-                json_str(level.as_sarif()),
-                json_strings(uses)
+                "        {{ \"id\": {}, \"count\": {}, \"errors\": {} }}",
+                json_str(&id),
+                n.count,
+                n.errors
             )
         })
         .collect();
-    let _ = writeln!(
-        s,
-        "      \"properties\": {{ \"sanOmitted\": [\n{}\n      ] }},",
-        entries.join(",\n")
-    );
+    let entries = if entries.is_empty() {
+        String::new()
+    } else {
+        format!("\n{}\n      ", entries.join(",\n"))
+    };
+    let _ = writeln!(s, "      \"properties\": {{ \"sanCounts\": [{entries}] }},");
 }
 
 /// `use_after_free` → `UseAfterFree` (SARIF `reportingDescriptor.name`).

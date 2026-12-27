@@ -19,12 +19,13 @@
 /// Nightly-only: `#![feature(step_trait)]`.
 use crate::{Checker, Finding, Severity};
 use rustc_hir::{ItemKind, Safety};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct TrustedStepImpl;
 
 impl Checker for TrustedStepImpl {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -39,7 +40,7 @@ impl Checker for TrustedStepImpl {
                 continue;
             }
 
-            findings.push(Finding {
+            findings.push((item_id.owner_id.def_id, Finding {
                 rule_id: "trusted_step_impl",
                 severity: Severity::Warning,
                 span: item.span,
@@ -48,7 +49,7 @@ impl Checker for TrustedStepImpl {
                           range-iterator indexing UB (out-of-bounds reads, skipped elements); \
                           verify arithmetic wraps and boundary conditions are handled correctly"
                     .to_string(),
-            });
+            }));
         }
 
         findings

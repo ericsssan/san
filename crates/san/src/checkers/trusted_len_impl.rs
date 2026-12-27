@@ -26,12 +26,13 @@
 /// Nightly-only: `#![feature(trusted_len)]`.
 use crate::{Checker, Finding, Severity};
 use rustc_hir::{ItemKind, Safety};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct TrustedLenImpl;
 
 impl Checker for TrustedLenImpl {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -46,7 +47,7 @@ impl Checker for TrustedLenImpl {
                 continue;
             }
 
-            findings.push(Finding {
+            findings.push((item_id.owner_id.def_id, Finding {
                 rule_id: "trusted_len_impl",
                 severity: Severity::Warning,
                 span: item.span,
@@ -55,7 +56,7 @@ impl Checker for TrustedLenImpl {
                           `Vec::extend` to write past the allocation (OOB write UB); \
                           verify the count stays correct across all iterator states"
                     .to_string(),
-            });
+            }));
         }
 
         findings

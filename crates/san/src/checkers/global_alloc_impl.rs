@@ -29,12 +29,13 @@
 /// RustSec: RUSTSEC-2022-0070 (secp256k1), RUSTSEC-2022-0004 (bumpalo).
 use crate::{Checker, Finding, Severity};
 use rustc_hir::{ItemKind, Safety};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct GlobalAllocImpl;
 
 impl Checker for GlobalAllocImpl {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -49,7 +50,7 @@ impl Checker for GlobalAllocImpl {
                 continue;
             }
 
-            findings.push(Finding {
+            findings.push((item_id.owner_id.def_id, Finding {
                 rule_id: "global_alloc_impl",
                 severity: Severity::Warning,
                 span: item.span,
@@ -59,7 +60,7 @@ impl Checker for GlobalAllocImpl {
                           pointer on both success and failure; incorrect impl corrupts all \
                           heap allocations in the process"
                     .to_string(),
-            });
+            }));
         }
 
         findings

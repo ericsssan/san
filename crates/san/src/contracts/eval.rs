@@ -563,7 +563,7 @@ fn check_call<'tcx>(
     generic_args: GenericArgs<'tcx>,
     args: &[Spanned<Operand<'tcx>>],
     span: rustc_span::Span,
-) -> Option<(Finding, Vec<String>)> {
+) -> Option<(Finding, Vec<String>, Vec<String>)> {
     let outcomes = evaluate(tcx, body, state, contract, callee, generic_args, args);
     if outcomes.iter().all(|&o| o == Outcome::Proven) {
         return None;
@@ -595,13 +595,22 @@ fn check_call<'tcx>(
         span,
         message,
     };
-    Some((finding, explanation))
+    let unproven = contract
+        .requires
+        .iter()
+        .zip(&outcomes)
+        .filter(|(_, o)| **o != Outcome::Proven)
+        .map(|(r, _)| r.id.clone())
+        .collect();
+    Some((finding, explanation, unproven))
 }
 
 /// The contract a finding reports, and what to tell a maintainer about it.
 pub struct Applied {
     pub contract: &'static Contract,
     pub explanation: Vec<String>,
+    /// The ids of the requirements not proven at the call.
+    pub unproven: Vec<String>,
 }
 
 /// Checks every call against the built-in contracts. Registered twice: once
@@ -650,9 +659,9 @@ impl Checker for ContractChecker {
                     args,
                     terminator.source_info.span,
                 );
-                findings.extend(
-                    finding.map(|(f, explanation)| (Some(Applied { contract, explanation }), f)),
-                );
+                findings.extend(finding.map(|(f, explanation, unproven)| {
+                    (Some(Applied { contract, explanation, unproven }), f)
+                }));
             }
         }
         findings

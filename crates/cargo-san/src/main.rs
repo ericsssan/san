@@ -20,8 +20,9 @@ Options:
                        a separate log of dependency findings (see README).
     --baseline <FILE>  Reporting mode: print only the findings that are not in
                        FILE (a log from an earlier --sarif run), say whether
-                       the scan is complete, and exit 0 either way, even if
-                       the build or the completeness check failed.
+                       the scan is complete, and exit 0 whatever is found, even
+                       if the build or the completeness check failed. A --sarif
+                       log that cannot be written still exits non-zero.
     --unresolved       Also note each call whose checked safety requirements
                        are proven but whose contract has preconditions san
                        does not check. Not with --deps.
@@ -160,6 +161,22 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     Ok(out)
 }
 
+/// Give each of `vars` an empty value for the compiler, over any `[env]` entry:
+/// command-line `--config` comes before configuration files. Goes before a
+/// `--` separator.
+fn cargo_args_with_empty_env<'a>(
+    cargo_args: &mut Vec<String>,
+    vars: impl Iterator<Item = &'a str>,
+) {
+    let mut at = cargo_args.iter().position(|a| a == "--").unwrap_or(cargo_args.len());
+    for var in vars {
+        for setting in [format!("env.{var}.value=''"), format!("env.{var}.force=true")] {
+            cargo_args.splice(at..at, ["--config".to_string(), setting]);
+            at += 2;
+        }
+    }
+}
+
 /// Value of `flag` (e.g. `--manifest-path`) among the forwarded cargo
 /// arguments, if any.
 fn cargo_flag<'a>(cargo_args: &'a [String], flag: &str) -> Option<&'a str> {
@@ -227,6 +244,8 @@ struct Units {
     expected: HashMap<String, usize>,
     /// Units cargo reused from cache, so the driver never ran on them.
     fresh: Vec<String>,
+    /// The units by name and kind, to say what was checked.
+    checked: Vec<String>,
 }
 
 impl Units {
@@ -251,6 +270,13 @@ impl Units {
                 self.fresh.push(stem.clone());
             }
             *self.expected.entry(stem).or_insert(0) += 1;
+            let kind = msg["target"]["kind"][0].as_str().unwrap_or_default();
+            // Libraries and binaries have test variants of their own.
+            let test = msg["profile"]["test"] == true && kind != "test";
+            self.checked.push(match kind {
+                "custom-build" => "build script".to_string(),
+                _ => format!("{name} ({kind}{})", if test { " test" } else { "" }),
+            });
         }
         true
     }
@@ -538,7 +564,6 @@ fn run(args: &Args) -> i32 {
 
     let mut cmd = Command::new("cargo");
     cmd.arg("check")
-        .args(&cargo_args)
         .env("RUSTC_WORKSPACE_WRAPPER", &driver);
     for var in [
         san_sarif::FINDINGS_DIR_ENV,
@@ -558,6 +583,18 @@ fn run(args: &Args) -> i32 {
         cmd.env(san_sarif::QUIET_ENV, "1");
     }
     cmd.envs(sarif_env.iter().cloned());
+    // The repository's `[env]` table must not set the variables this run does
+    // not: one could silence the output or turn the analysis off.
+    let unused = [
+        (san_sarif::FINDINGS_DIR_ENV, args.sarif.is_none()),
+        (san_sarif::ROOT_ENV, args.sarif.is_none()),
+        (san_sarif::EXCLUDE_ENV, args.sarif.is_none()),
+        (san_sarif::UNRESOLVED_ENV, !args.unresolved),
+        (san_sarif::QUIET_ENV, args.baseline.is_none()),
+        (san_sarif::deps::SELECT_ENV, true),
+    ];
+    cargo_args_with_empty_env(&mut cargo_args, unused.iter().filter(|u| u.1).map(|u| u.0));
+    cmd.args(&cargo_args);
 
     let mut units = Units::default();
     let status = if check_units {
@@ -717,11 +754,11 @@ fn run(args: &Args) -> i32 {
                 .iter()
                 .map(|(_, text)| text.clone())
                 .collect();
-            let records = san_sarif::collect_records(&dir.0).unwrap_or_else(|e| {
+            let targets = san_sarif::collect_records(&dir.0).unwrap_or_else(|e| {
                 incomplete.push(format!("could not read the findings: {e}"));
                 Vec::new()
             });
-            baseline::report(baseline, &records, &scope, incomplete);
+            baseline::report(baseline, &targets, &scope, &units.checked, incomplete);
             // Reporting only: neither findings nor an incomplete scan fail.
             // A log that was asked for and not written does.
             return i32::from(log_failed);

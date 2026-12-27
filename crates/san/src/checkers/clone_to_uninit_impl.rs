@@ -22,12 +22,13 @@
 /// Stable since Rust 1.81.0.
 use crate::{Checker, Finding, Severity};
 use rustc_hir::{ItemKind, Safety};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct CloneToUninitImpl;
 
 impl Checker for CloneToUninitImpl {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -42,7 +43,7 @@ impl Checker for CloneToUninitImpl {
                 continue;
             }
 
-            findings.push(Finding {
+            findings.push((item_id.owner_id.def_id, Finding {
                 rule_id: "clone_to_uninit_impl",
                 severity: Severity::Warning,
                 span: item.span,
@@ -50,7 +51,7 @@ impl Checker for CloneToUninitImpl {
                           `dst` (aligned, correct size_of_val); partial initialization followed \
                           by a panic path is UB; the caller will call `assume_init` on `dst`"
                     .to_string(),
-            });
+            }));
         }
 
         findings

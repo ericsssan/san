@@ -435,8 +435,9 @@ fn report(name: &str, unsafe_exprs: u64, levels: &[Level]) -> DepReport {
                 message: "msg".into(),
                 id: String::new(),
                 detail: String::new(),
-                uses: Vec::new(),
+                hidden: false,
             })
+            .map(|r| (r, 1))
             .collect(),
     }
 }
@@ -545,11 +546,11 @@ fn sarif_locates_findings_per_dependency() {
     let mut hot = report("hot", 7, &[Level::Error, Level::Warning]);
     // A finding outside the package (e.g. build-script output) has no
     // location rather than an absolute path.
-    hot.findings[1].path = PathBuf::from("/secret/target/out/gen.rs");
+    hot.findings[1].0.path = PathBuf::from("/secret/target/out/gen.rs");
     let mut local = report("local", 2, &[Level::Note]);
     local.package.source = None;
     local.package.manifest_dir = PathBuf::from("/home/me/private/local");
-    local.findings[0].path = PathBuf::from("/home/me/private/local/src/a b.rs");
+    local.findings[0].0.path = PathBuf::from("/home/me/private/local/src/a b.rs");
     let text = render_sarif(&[hot, local], false, &[(Level::Error, "incomplete".into())]);
     assert!(
         !text.contains("/secret") && !text.contains("/home/me"),
@@ -602,9 +603,28 @@ fn sarif_locates_findings_per_dependency() {
 }
 
 #[test]
+fn hidden_findings_and_copies_are_logged_but_counted_as_printed() {
+    let mut hot = report("hot", 1, &[Level::Warning, Level::Warning]);
+    hot.findings[0].0.id = "san1-a".into();
+    hot.findings[0].1 = 2;
+    hot.findings[1].0.hidden = true;
+    let text = render_sarif(std::slice::from_ref(&hot), true, &[]);
+    let v: Value = serde_json::from_str(&text).unwrap();
+    let results = v["runs"][0]["results"].as_array().unwrap();
+    assert_eq!(results.len(), 2);
+    assert_eq!(results[0]["occurrenceCount"], 2);
+    assert_eq!(
+        results[0]["partialFingerprints"][san_sarif::FINGERPRINT_KEY],
+        "san1-a"
+    );
+    assert_eq!(v["runs"][0]["properties"]["dependencies"][0]["findings"]["total"], 1);
+    assert_eq!(render_findings(&[hot]).matches("box_from_raw").count(), 1);
+}
+
+#[test]
 fn findings_outside_the_package_show_no_local_path() {
     let mut r = report("hot", 1, &[Level::Warning]);
-    r.findings[0].path = PathBuf::from("/home/me/target/debug/build/hot-1/out/bindings.rs");
+    r.findings[0].0.path = PathBuf::from("/home/me/target/debug/build/hot-1/out/bindings.rs");
     let text = render_findings(&[r]);
     assert!(
         text.contains("  warning  <outside the package>/bindings.rs:1:1  [san::box_from_raw]"),

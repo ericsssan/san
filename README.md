@@ -291,13 +291,18 @@ explanation is part of the result's message, and the identifier is in
 `partialFingerprints` under `sanFindingId/v1`.
 
 The identifier does not depend on line numbers. It is computed from the
-package, crate and file, the rule and contract, the enclosing item, and the
-flagged source text (layout and comments aside). It changes when you rename or move the
-file or the item, or edit the flagged expression; a finding on a whole item
-covers only the item's header, so edits to its body do not. Identical calls in
-one item are numbered in source order, so adding a copy above another makes the
-last one the new identifier. The identifier does not include the target or
-`cfg`: a `#[cfg(test)]` copy of a call has the same one as the original.
+package, crate and file, the rule and contract, the analyzed item, the flagged
+source text (layout and comments aside), the macro calls it was expanded from,
+the functions called there and the requirements not proven. It changes when
+you rename or move the file or the item, edit the flagged expression or the
+arguments of such a macro call, make the same text call another function, or
+change which requirements are proven. A finding on a whole item covers only the
+item's header, so edits to its body do not change it. Findings that agree on
+all of these, such as identical calls in one item, share an identifier and are
+counted. The identifier does not include the target or `cfg`.
+
+A position that several findings share, such as one inside a macro used twice,
+is printed once, with each of their identifiers.
 
 ### Reporting only new findings
 
@@ -311,9 +316,27 @@ cargo san --workspace --all-targets --sarif san.sarif --baseline san-baseline.sa
 
 With `--baseline`, compiler warnings from san are replaced by a report of the
 findings the baseline does not have (and those that went from warning to
-error). Findings are counted per identifier: a second location with a known
-identifier is new, and so is another use of a macro that already has a finding.
-Which of several like findings is reported as the new one is a best guess.
+error). Findings are counted per identifier, each copy a macro or an `include!`
+makes included. A target's count is compared as a whole, and where several
+targets have one identifier, the largest count of any of them is used. Which of
+several like findings is reported as the new one is a best guess.
+
+The `unsafe_fn_call` backstop is not printed where another rule reports the same
+code, but it is in the log and compared, so another function called around a
+flagged expression is reported.
+
+The comparison does not see:
+
+- one finding removed and an identical one (same identifier) added: in the same
+  item, the count stays the same;
+- a change inside an item that has a finding on the item as a whole (such as
+  `unsafe impl Send`), or a change elsewhere that makes flagged code less safe
+  without changing what is listed above;
+- identical alternatives of one item under different `cfg`s, each compiled by a
+  different target: they count once;
+- code that was not compiled: items behind features or `cfg`s the command did
+  not select, and tests without `--all-targets`. The report names the targets
+  that were checked (`san: checked: ...`), not the features.
 
 Reporting mode exits 0 whatever is found, **even when the build or the
 completeness check fails**. Such a scan says `san: scan INCOMPLETE` with the
@@ -327,8 +350,10 @@ the rest of the project.
 
 The log given to `--sarif` has every finding in the repository's sources.
 Findings elsewhere (build-script output, sources outside the repository) have
-no result there; the log keeps only their identifiers, so they are compared
-too. The baseline must be a regular file of at most 64 MiB.
+no result there. The run's `sanCounts` property counts every finding by
+identifier, those included, and is what a comparison reads; a log without it
+cannot be used as a baseline. The baseline must be a regular file of at most
+64 MiB.
 
 In the [workflow below](#running-it-in-github-actions), add
 `--baseline san-baseline.sarif` to the `Run san` step. Anyone who can change
@@ -351,7 +376,10 @@ The log has a single run with:
 - one `rules` entry per checker (rule id, short and full description, default
   level, and a link to the checker's source),
 - one result per finding, with `level` `error` / `warning` / `note`
-  (san's Error / Warning / Info),
+  (san's Error / Warning / Info); equal findings are one result with an
+  `occurrenceCount`, and an `unsafe_fn_call` about exactly the same code as
+  another rule's finding is listed in that result's `sanGrouped` property
+  (one about different code, such as `f(*p)`, is its own result),
 - file paths relative to the git repository root (`uriBaseId: %SRCROOT%`) and
   a 1-based `startLine`/`startColumn`/`endLine`/`endColumn` region (columns
   count Unicode code points). A finding inside a macro from a dependency or std
@@ -372,6 +400,8 @@ crate cargo compiled must have left its findings record, written under the
 `SAN_SARIF_*` settings `cargo san` passed. If not (for example because the
 repository's `.cargo/config.toml` overrides them with an `[env]` entry), it
 exits non-zero, prints why, and marks the log `executionSuccessful: false`.
+With `--baseline` the exit status is 0 in that case too, and the report says
+the scan is incomplete.
 This check is skipped, with a warning, when you pass your own
 `--message-format`.
 
