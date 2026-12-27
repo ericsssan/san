@@ -765,6 +765,49 @@ fn baseline_compares_what_was_analyzed() {
     let shipped =
         "#[cfg(not(test))]\nfn g(p: *mut u8) -> Box<u8> { unsafe { Box::from_raw(p) } }";
 
+    // Calls outside function bodies. `body` replaces `0` to add one.
+    let constants = |body: &str| {
+        format!(
+            "const unsafe fn d() -> u8 {{ 0 }}\n\
+             struct S;\nimpl S {{ const C: u8 = {body}; }}\n{}",
+            match body {
+                "0" => "",
+                _ => "static T: u8 = unsafe { d() };\n\
+                      const P: &u8 = &unsafe { d() };\n\
+                      const B: f32 = unsafe { std::mem::transmute(1u32) };\n\
+                      pub fn f() -> [u8; unsafe { d() } as usize] { const { unsafe { d() }; } [] }\n",
+            }
+        )
+    };
+    let report = compare("unsafe calls in constants", &constants("0"), &constants("unsafe { d() }"));
+    assert!(report.contains("san: 6 new finding(s)"), "{report}");
+    assert!(report.contains("does not report this call"), "{report}");
+
+    // A target without the test harness is still built as a test.
+    let manifest = fs::read_to_string(repo.join("Cargo.toml")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        format!("{manifest}[[bin]]\nname = \"tool\"\npath = \"src/tool.rs\"\nharness = false\n"),
+    )
+    .unwrap();
+    let tool = |cfg: &str| {
+        format!(
+            "#[cfg(test)]\nfn g(p: *mut u8) -> Box<u8> {{ unsafe {{ Box::from_raw(p) }} }}\n{cfg}\n\
+             fn main() {{}}\n"
+        )
+    };
+    let shipped =
+        "#[cfg(not(test))]\nfn g(p: *mut u8) -> Box<u8> { unsafe { Box::from_raw(p) } }";
+    fs::write(&lib, "").unwrap();
+    fs::write(repo.join("src/tool.rs"), tool("")).unwrap();
+    run(&["--all-targets", "--sarif", "base.sarif"]);
+    fs::write(repo.join("src/tool.rs"), tool(shipped)).unwrap();
+    let report = run(&["--all-targets", "--sarif", "now.sarif", "--baseline", "base.sarif"]);
+    assert!(report.contains("san: scan complete"), "{report}");
+    assert!(report.contains("san: 1 new finding(s)"), "{report}");
+    fs::remove_file(repo.join("src/tool.rs")).unwrap();
+    fs::write(repo.join("Cargo.toml"), manifest).unwrap();
+
     // Both need the same targets before and after.
     for (name, before, after, args) in [
         ("release copy of a test finding", release(""), release(shipped), &["--all-targets"][..]),

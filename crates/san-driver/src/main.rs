@@ -253,7 +253,9 @@ fn write_sarif_records(
 
 /// The [`san_sarif::Target::kind`] of the crate being analyzed.
 fn target_kind(tcx: TyCtxt<'_>) -> String {
-    let test = tcx.sess.is_test_crate();
+    // A target with `harness = false` gets `--cfg test` in place of `--test`.
+    let test = tcx.sess.is_test_crate()
+        || tcx.sess.config.contains(&(rustc_span::sym::test, None));
     let types = tcx.crate_types();
     // A test build of a binary is told from a library's by cargo's variable.
     let kind = if env::var_os("CARGO_BIN_NAME").is_some() || (!test && types.contains(&CrateType::Executable)) {

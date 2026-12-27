@@ -363,6 +363,46 @@ fn callees<'tcx>(
     callees
 }
 
+/// The calls to `unsafe fn`s, transmutes among them, in constants and statics,
+/// inline `const` blocks and promoted expressions included. The checkers read
+/// function bodies only, so a plain run does not report these calls; a
+/// comparison with a baseline still has to see them.
+fn const_context_calls<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    summaries: &std::rc::Rc<analysis::SummaryMap>,
+) -> Vec<Raw> {
+    // A transmute is a cast in MIR, not a call, and has its own rule.
+    let rules: [&dyn Checker; 2] = [
+        &checkers::unsafe_fn_call::UnsafeFnCall,
+        &checkers::mem_transmute::MemTransmute,
+    ];
+    let mut found = Vec::new();
+    for &id in tcx.mir_keys(()) {
+        if !matches!(
+            tcx.def_kind(id),
+            DefKind::Const | DefKind::AssocConst | DefKind::AnonConst | DefKind::Static { .. }
+        ) || tcx.is_trivial_const(id)
+        {
+            // A trivial constant is a literal or another constant: no calls.
+            continue;
+        }
+        let promoted = tcx.promoted_mir(id.to_def_id());
+        for body in std::iter::once(tcx.mir_for_ctfe(id.to_def_id())).chain(promoted) {
+            let flow = analysis::FlowResults::without_facts(body, summaries);
+            for rule in rules {
+                found.extend(rule.check(tcx, body, &flow).into_iter().map(|finding| Raw {
+                    item: id.to_def_id(),
+                    callees: callees(tcx, body, finding.span),
+                    applied: None,
+                    finding,
+                    silent: true,
+                }));
+            }
+        }
+    }
+    found
+}
+
 /// What [`run_checks`] found in one crate.
 pub struct Report {
     /// Every finding, copies and hidden ones included.
@@ -589,6 +629,8 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
         }
     }
 
+    findings.extend(const_context_calls(tcx, &summaries));
+
     // Code synthesized by a third-party derive or by `#[global_allocator]` is
     // the macro's, not the user's: drop findings located there (the
     // user-written tokens a macro passes through keep their own, non-expansion
@@ -615,7 +657,7 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
     // of its own; they are grouped only where they are shown.
     let mut covered: Vec<(rustc_span::BytePos, rustc_span::BytePos)> = findings
         .iter()
-        .filter(|r| r.finding.rule_id != "unsafe_fn_call")
+        .filter(|r| !r.silent && r.finding.rule_id != "unsafe_fn_call")
         .map(|r| (r.finding.span.lo(), r.finding.span.hi()))
         .collect();
     covered.sort();

@@ -22,8 +22,11 @@ struct Site {
 
 /// What a comparison does not see, printed with every report.
 const LIMITS: &str = "findings are compared by identifier, so one that replaces an identical \
-    one is not seen; neither are unsafe calls inside macro expansions that no rule reports, or \
-    code that was not compiled";
+    one is not seen; identical copies of an item under different cfgs, each compiled by a \
+    different target of the same kind, count once; unsafe calls inside macro expansions that no \
+    rule reports, code that was not compiled and branches the \
+    compiler drops as unreachable are not seen; in constant and static initializers \
+    only unsafe calls are compared";
 
 /// Identifier and location to what is there. It only picks which of several
 /// like findings to print as the new one: findings are compared by the counts.
@@ -100,12 +103,14 @@ impl Baseline {
             let at = location(uri, region);
             let site = baseline.sites.entry((id.into(), at.clone())).or_default();
             site.error |= result["level"] == "error";
-            site.count += result["occurrenceCount"].as_u64().unwrap_or(1) as usize;
+            let n = result["occurrenceCount"].as_u64().unwrap_or(1) as usize;
+            site.count = site.count.saturating_add(n);
             // Hidden findings about the same code share the result.
             for grouped in result["properties"]["sanGrouped"].as_array().into_iter().flatten() {
                 let Some(id) = grouped["id"].as_str() else { continue };
                 let site = baseline.sites.entry((id.into(), at.clone())).or_default();
-                site.count += grouped["count"].as_u64().unwrap_or(1) as usize;
+                let n = grouped["count"].as_u64().unwrap_or(1) as usize;
+                site.count = site.count.saturating_add(n);
             }
         }
         if run["invocations"][0]["executionSuccessful"] != true {
@@ -157,10 +162,10 @@ impl Baseline {
                 *shown = r;
             }
             if r.silent {
-                site.silent += n;
+                site.silent = site.silent.saturating_add(*n);
             } else {
                 site.error |= error;
-                site.count += n;
+                site.count = site.count.saturating_add(*n);
             }
         }
 
@@ -176,7 +181,7 @@ impl Baseline {
         ids.sort_by_key(|id| !printed.contains(id.as_str()));
 
         let mut report = Listing::default();
-        let mut known = 0;
+        let mut known = 0_usize;
         // Silent findings last: an entry printed for the same code covers them.
         for silent in [false, true] {
             for &id in &ids {
@@ -191,7 +196,7 @@ impl Baseline {
                     worse = worse.max(n.errors.saturating_sub(before.errors));
                     // One that was reported and is now quiet is not new.
                     let quieted = before.count.saturating_sub(n.count);
-                    quiet = quiet.max(n.silent.saturating_sub(before.silent + quieted));
+                    quiet = quiet.max(n.silent.saturating_sub(before.silent.saturating_add(quieted)));
                 }
                 let most = |all: Option<&BTreeMap<String, Tally>>| {
                     (all.into_iter().flatten()).fold(Tally::default(), |a, (_, &b)| a.max(b))
@@ -214,7 +219,7 @@ impl Baseline {
                     };
                     (report.copies_at(r) == 0 || !(r.hidden || r.silent), known)
                 });
-                let (mut listed, mut reraised) = (0, 0);
+                let (mut listed, mut reraised) = (0_usize, 0_usize);
                 for (_, (site, r, file)) in order {
                     let there = if silent { site.silent } else { site.count };
                     let (status, n) = if extra > 0 {
@@ -238,8 +243,8 @@ impl Baseline {
                         continue;
                     }
                     match status {
-                        Status::New => listed += n,
-                        Status::Raised => reraised += n,
+                        Status::New => listed = listed.saturating_add(n),
+                        Status::Raised => reraised = reraised.saturating_add(n),
                     }
                     report.entry(status, r, file, n, silent);
                     if before.count > 0 && tally.count > before.count {
@@ -255,7 +260,7 @@ impl Baseline {
                 }
                 if !silent {
                     let kept = tally.reported.saturating_sub(listed).min(before.reported);
-                    known += kept.saturating_sub(reraised);
+                    known = known.saturating_add(kept.saturating_sub(reraised));
                 }
             }
         }
@@ -266,7 +271,7 @@ impl Baseline {
                 };
                 reported(Some(old)).saturating_sub(reported(tallies.get(id)))
             })
-            .sum();
+            .fold(0, usize::saturating_add);
         let Listing { mut out, new, raised, .. } = report;
         let _ = writeln!(
             out,
@@ -329,17 +334,17 @@ impl<'a> Listing<'a> {
     /// The copies the entries about exactly the code of `r` stand for.
     fn copies_at(&self, r: &Record) -> usize {
         let at = self.listed.iter().filter(|(c, _)| san_sarif::same_code(c, r));
-        at.map(|(_, n)| n).sum()
+        at.fold(0, |sum, &(_, n)| sum.saturating_add(n))
     }
 
     fn entry(&mut self, status: Status, r: &'a Record, file: &str, n: usize, silent: bool) {
         let status = match status {
             Status::New => {
-                self.new += n;
+                self.new = self.new.saturating_add(n);
                 "new"
             }
             Status::Raised => {
-                self.raised += n;
+                self.raised = self.raised.saturating_add(n);
                 "now an error"
             }
         };
@@ -361,8 +366,7 @@ impl<'a> Listing<'a> {
         if silent {
             let _ = writeln!(
                 self.out,
-                "      a run without --baseline does not report this call: what is known about \
-                 it quiets the rule"
+                "      a run without --baseline does not report this call"
             );
         }
     }
@@ -630,6 +634,7 @@ mod tests {
     fn every_report_says_what_is_not_seen() {
         let report = compare(&logged(&[]), &[], &[]);
         assert!(report.contains("unsafe calls inside macro expansions"), "{report}");
+        assert!(report.contains("under different cfgs"), "{report}");
     }
 
     #[test]
@@ -649,6 +654,33 @@ mod tests {
         assert!(report.contains("(no source file):1:1 b"), "{report}");
         let report = compare(&logged(&[outside.clone(), unlocated.clone()]), &[outside, unlocated], &[]);
         assert!(report.contains("0 new finding(s), 0 raised to error, 2 already"), "{report}");
+    }
+
+    #[test]
+    fn huge_counts_do_not_overflow() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let records = [
+            record(&file, "a", Level::Warning),
+            record(&file, "b", Level::Warning),
+        ];
+        let (log, _) = san_sarif::render_sarif(&[lib(&records)], &scope(), &Default::default());
+        let mut log: serde_json::Value = serde_json::from_str(&log).unwrap();
+        let run = &mut log["runs"][0];
+        for entry in run["properties"]["sanCounts"].as_array_mut().unwrap() {
+            for field in ["count", "errors", "silent", "reported"] {
+                entry["targets"]["lib"][field] = u64::MAX.into();
+            }
+        }
+        // The same result twice adds its counts up.
+        let results = run["results"].as_array_mut().unwrap();
+        for result in results.iter_mut() {
+            result["occurrenceCount"] = u64::MAX.into();
+        }
+        results.extend(results.clone());
+        let baseline = Baseline::parse(&log.to_string()).unwrap();
+        let report = compare(&baseline, &records, &[]);
+        assert!(report.contains("0 new finding(s)"), "{report}");
+        assert!(compare(&baseline, &[], &[]).contains("in the baseline but not found"));
     }
 
     #[test]

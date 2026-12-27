@@ -25,7 +25,8 @@ First release, planned as 0.1.0.
   arguments, and what to verify.
 - `cargo san --baseline <FILE>`: report only the findings an earlier SARIF log
   lacks, counting every copy a macro or `include!` makes for each kind of target,
-  including calls to `unsafe fn` that a plain run does not report, name the
+  including calls to `unsafe fn` that a plain run does not report (those in
+  constants and statics among them), name the
   targets checked, show incomplete scans, and exit 0 unless the log cannot be
   written.
 - Without `--deps`, the repository's `[env]` table cannot set whichever of

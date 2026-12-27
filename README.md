@@ -331,7 +331,9 @@ as another rule's finding is part of that finding.
 
 A comparison also sees calls to `unsafe fn` that a plain run says nothing about,
 because what the analysis knows about their arguments, or a rule that checks the
-call's whole contract, quiets `unsafe_fn_call`. A new one is reported as new,
+call's whole contract, quiets `unsafe_fn_call`, and calls to `unsafe fn` in
+constants, statics and inline `const` blocks, which the rules do not read
+otherwise. A new one is reported as new,
 with a note that a run without `--baseline` does not report it.
 
 "0 new" does not mean nothing changed. The comparison does not see:
@@ -345,6 +347,10 @@ with a note that a run without `--baseline` does not report it.
   different target of the same kind: they count once;
 - an unsafe call written inside a macro expansion that no rule reports:
   `unsafe_fn_call` skips those;
+- a branch of a function that the compiler drops as unreachable before the
+  analysis, such as `if false` or `if cfg!(windows)` elsewhere;
+- anything but unsafe calls (`mem::transmute` included) in constant and static
+  initializers and inline `const` blocks;
 - code that was not compiled: items behind features or `cfg`s the command did
   not select, and tests without `--all-targets`. The report names the targets
   that were checked (`san: checked: ...`), not the features.
