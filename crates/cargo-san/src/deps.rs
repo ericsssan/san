@@ -539,14 +539,26 @@ impl DepReport {
     /// The findings as printed and counted: without the hidden ones, and once
     /// for what reads the same.
     fn shown(&self) -> Vec<&Record> {
-        let mut shown: Vec<&Record> =
-            self.findings.iter().map(|(r, _)| r).filter(|r| !r.hidden).collect();
-        // The records are sorted, with the identifier after these.
-        shown.dedup_by(|a, b| {
-            (&a.path, a.start_line, a.start_column, a.end_line, a.end_column)
-                == (&b.path, b.start_line, b.start_column, b.end_line, b.end_column)
-                && (&a.rule_id, a.level, &a.message) == (&b.rule_id, b.level, &b.message)
-        });
+        self.shown_with_ids().into_iter().map(|(r, _)| r).collect()
+    }
+
+    /// [`DepReport::shown`], each with the identifiers of what reads the same.
+    fn shown_with_ids(&self) -> Vec<(&Record, BTreeSet<&str>)> {
+        let mut shown: Vec<(&Record, BTreeSet<&str>)> = Vec::new();
+        // The records are sorted, with the identifier after what is compared.
+        for (r, _) in self.findings.iter().filter(|(r, _)| !r.hidden && !r.silent) {
+            let id = Some(r.id.as_str()).filter(|id| !id.is_empty());
+            match shown.last_mut() {
+                Some((last, ids))
+                    if san_sarif::same_code(last, r)
+                        && (&last.rule_id, last.level, &last.message)
+                            == (&r.rule_id, r.level, &r.message) =>
+                {
+                    ids.extend(id);
+                }
+                _ => shown.push((r, id.into_iter().collect())),
+            }
+        }
         shown
     }
 
@@ -687,7 +699,7 @@ pub fn render_findings(reports: &[DepReport]) -> String {
             r.package.version,
             source_description(&r.package)
         ));
-        for f in r.shown() {
+        for (f, ids) in r.shown_with_ids() {
             let path = r.relative(f).unwrap_or_else(|| outside_package(&f.path));
             out.push_str(&format!(
                 "  {:<7}  {}:{}:{}  [san::{}] {}\n",
@@ -698,6 +710,9 @@ pub fn render_findings(reports: &[DepReport]) -> String {
                 f.rule_id,
                 f.message
             ));
+            for id in ids {
+                out.push_str(&format!("           id {id}\n"));
+            }
         }
     }
     out

@@ -65,6 +65,18 @@ pub trait Checker: Send + Sync {
         self.check(tcx, body, flow).into_iter().map(|f| (None, f)).collect()
     }
 
+    /// Findings a plain run leaves out, which a comparison with a baseline
+    /// still has to see.
+    fn silent<'tcx>(
+        &self,
+        tcx: TyCtxt<'tcx>,
+        body: &mir::Body<'tcx>,
+        flow: &analysis::FlowResults,
+    ) -> Vec<Finding> {
+        let _ = (tcx, body, flow);
+        Vec::new()
+    }
+
     /// Each finding with the item it is about.
     fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let _ = tcx;
@@ -311,6 +323,7 @@ struct Raw {
     callees: Vec<String>,
     applied: Option<contracts::eval::Applied>,
     finding: Finding,
+    silent: bool,
 }
 
 /// The paths of the functions `body` calls at `span`, resolved to the impl
@@ -498,6 +511,7 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
             callees: Vec::new(),
             applied: None,
             finding,
+            silent: false,
         }));
     }
 
@@ -552,8 +566,16 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
                     callees: callees(tcx, body, finding.span),
                     applied,
                     finding,
+                    silent: false,
                 },
             ));
+            findings.extend(checker.silent(tcx, body, &flow).into_iter().map(|finding| Raw {
+                item: def_id,
+                callees: callees(tcx, body, finding.span),
+                applied: None,
+                finding,
+                silent: true,
+            }));
             if !checker.proves_whole_contract() {
                 continue;
             }
@@ -576,9 +598,9 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
 
     // The backstop stays quiet at a call a whole-contract checker examined
     // (it either reported the call or proved it safe).
-    findings.retain(|r| {
-        r.finding.rule_id != "unsafe_fn_call" || !examined.contains(&r.finding.span)
-    });
+    for r in &mut findings {
+        r.silent |= r.finding.rule_id == "unsafe_fn_call" && examined.contains(&r.finding.span);
+    }
 
     // `unsafe_fn_call` is a backstop: it should be printed only where no
     // more-specific checker already spoke. Hide any of its findings whose
@@ -602,9 +624,10 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
     let identities = identity::Identities::new(tcx);
     let findings = findings
         .into_iter()
-        .map(|Raw { item, callees, applied, finding }| {
+        .map(|Raw { item, callees, applied, finding, silent }| {
             let (lo, hi) = (finding.span.lo(), finding.span.hi());
-            let hidden = finding.rule_id == "unsafe_fn_call"
+            let hidden = !silent
+                && finding.rule_id == "unsafe_fn_call"
                 && covered.iter().any(|&(clo, chi)| clo < hi && lo < chi);
             let contract = applied.as_ref().map(|a| a.contract);
             let (detail, unproven) =
@@ -616,7 +639,7 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
                 unproven: &unproven,
             };
             let id = identities.id("finding", &finding, &subject);
-            identity::Diagnostic { finding, id, contract, detail, hidden }
+            identity::Diagnostic { finding, id, contract, detail, hidden, silent }
         })
         .collect();
 
@@ -640,7 +663,8 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
                 unproven: &[],
             };
             let id = identities.id("unresolved", &finding, &subject);
-            identity::Diagnostic { finding, id, contract, detail: o.explanation, hidden: false }
+            let detail = o.explanation;
+            identity::Diagnostic { finding, id, contract, detail, hidden: false, silent: false }
         })
         .collect();
 

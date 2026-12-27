@@ -35,6 +35,9 @@ pub struct Diagnostic {
     /// Another rule reports the same code, so this one is logged and compared
     /// but not printed.
     pub hidden: bool,
+    /// Only a comparison with a baseline shows this: a call to an `unsafe fn`
+    /// that no rule reports.
+    pub silent: bool,
 }
 
 /// The findings printed for one rule and contract at one source position.
@@ -45,8 +48,8 @@ pub struct Shown<'a> {
     pub ids: Vec<&'a str>,
 }
 
-/// `diagnostics` as they are printed: without the hidden ones, and once per
-/// position.
+/// `diagnostics` as they are printed: without the hidden and silent ones, and
+/// once per position.
 pub fn for_display(diagnostics: &[Diagnostic]) -> Vec<Shown<'_>> {
     let rank = |d: &Diagnostic| match d.finding.severity {
         Severity::Error => 2,
@@ -55,7 +58,7 @@ pub fn for_display(diagnostics: &[Diagnostic]) -> Vec<Shown<'_>> {
     };
     let mut shown: Vec<Shown<'_>> = Vec::new();
     let mut at = HashMap::new();
-    for d in diagnostics.iter().filter(|d| !d.hidden) {
+    for d in diagnostics.iter().filter(|d| !d.hidden && !d.silent) {
         let f = &d.finding;
         // Two contracts can share a name, so the contract itself is the key.
         let contract = d.contract.map(std::ptr::from_ref);
@@ -135,6 +138,7 @@ impl<'tcx> Identities<'tcx> {
         // change when another closure is added above it.
         let item = self.tcx.typeck_root_def_id(subject.item);
         let item = with_no_visible_paths!(with_no_trimmed_paths!(self.tcx.def_path_str(item)));
+        let item = unnumbered(&item);
         let env = |k: &str| std::env::var(k).unwrap_or_default();
         hash(&[
             kind.to_string(),
@@ -146,7 +150,7 @@ impl<'tcx> Identities<'tcx> {
             item,
             normalize(&text(span), self.item_spans.contains(&(span.lo(), span.hi()))),
             calls.join("\n"),
-            subject.callees.join("\n"),
+            unnumbered(&subject.callees.join("\n")),
             subject.unproven.join("\n"),
         ])
     }
@@ -172,6 +176,27 @@ impl<'tcx> Identities<'tcx> {
             .unwrap_or_else(|| path.file_name().map(PathBuf::from).unwrap_or_default());
         relative.to_string_lossy().replace('\\', "/")
     }
+}
+
+/// `path` without the numbers of the closures and constants it goes through:
+/// an item declared inside one has them in its path, and they change when
+/// another closure or constant is added above.
+fn unnumbered(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut rest = path;
+    while let Some(at) = rest.find('#') {
+        let (head, tail) = rest.split_at(at);
+        let digits = tail[1..].len() - tail[1..].trim_start_matches(|c: char| c.is_ascii_digit()).len();
+        let numbered = (head.ends_with("{closure") || head.ends_with("{constant"))
+            && tail[1 + digits..].starts_with('}');
+        out.push_str(head);
+        if !numbered {
+            out.push('#');
+        }
+        rest = if numbered { &tail[1 + digits..] } else { &tail[1..] };
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Source text as far as identity goes: its tokens, so that layout and
@@ -239,6 +264,13 @@ fn hash(parts: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closure_numbers_do_not_count() {
+        assert_eq!(unnumbered("f::{closure#12}::g"), "f::{closure}::g");
+        assert_eq!(unnumbered("<f::{constant#0}::S as T>::m"), "<f::{constant}::S as T>::m");
+        assert_eq!(unnumbered("f::{impl#1}::r#type"), "f::{impl#1}::r#type");
+    }
 
     #[test]
     fn only_tokens_count() {

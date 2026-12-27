@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::Path;
 
-use san_sarif::{Level, Record, SourceScope, Tally, Target, printable};
+use san_sarif::{Level, Record, SourceScope, Tallies, Tally, Target, printable};
 
 /// Larger than any real log; a bigger baseline is not read.
 const MAX_BYTES: u64 = 64 << 20;
@@ -16,7 +16,14 @@ const MAX_BYTES: u64 = 64 << 20;
 struct Site {
     error: bool,
     count: usize,
+    /// Those only a comparison shows, not part of `count`.
+    silent: usize,
 }
+
+/// What a comparison does not see, printed with every report.
+const LIMITS: &str = "findings are compared by identifier, so one that replaces an identical \
+    one is not seen; neither are unsafe calls inside macro expansions that no rule reports, or \
+    code that was not compiled";
 
 /// Identifier and location to what is there. It only picks which of several
 /// like findings to print as the new one: findings are compared by the counts.
@@ -30,7 +37,9 @@ fn location(uri: &str, region: [u64; 4]) -> String {
 /// The findings of an earlier run.
 #[derive(Debug, Default)]
 pub struct Baseline {
-    counts: BTreeMap<String, Tally>,
+    counts: Tallies,
+    /// The kinds of target the run analyzed.
+    kinds: BTreeSet<String>,
     sites: Sites,
     /// Why the comparison can't be trusted to be complete.
     problems: Vec<String>,
@@ -53,17 +62,32 @@ impl Baseline {
         let log: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let run = &log["runs"][0];
         let results = run["results"].as_array().ok_or("not a SARIF log")?;
-        let counts = run["properties"]["sanCounts"]
-            .as_array()
-            .ok_or("it does not count its findings (`sanCounts`); record it again")?;
+        let properties = &run["properties"];
+        let (Some(counts), Some(kinds)) =
+            (properties["sanCounts"].as_array(), properties["sanTargets"].as_array())
+        else {
+            return Err("it does not count its findings by target (`sanCounts`, `sanTargets`); \
+                        record it again"
+                .into());
+        };
+        let malformed = || "`sanCounts` or `sanTargets` is malformed".to_string();
         let mut baseline = Baseline::default();
+        for kind in kinds {
+            baseline.kinds.insert(kind.as_str().ok_or_else(malformed)?.into());
+        }
         for entry in counts {
-            let (Some(id), Some(count), Some(errors)) =
-                (entry["id"].as_str(), entry["count"].as_u64(), entry["errors"].as_u64())
-            else {
-                return Err("`sanCounts` is malformed".into());
-            };
-            baseline.counts.insert(id.into(), Tally { count: count as usize, errors: errors as usize });
+            let id = entry["id"].as_str().ok_or_else(malformed)?;
+            let by_kind = baseline.counts.entry(id.into()).or_default();
+            for (kind, n) in entry["targets"].as_object().ok_or_else(malformed)? {
+                let field = |k: &str| n[k].as_u64().map(|n| n as usize).ok_or_else(malformed);
+                let tally = Tally {
+                    count: field("count")?,
+                    errors: field("errors")?,
+                    silent: field("silent")?,
+                    reported: field("reported")?,
+                };
+                by_kind.insert(kind.clone(), tally);
+            }
         }
         for result in results {
             let Some(id) = result["partialFingerprints"][san_sarif::FINGERPRINT_KEY].as_str() else {
@@ -126,107 +150,142 @@ impl Baseline {
                 .or_default()
                 .entry(at)
                 .or_insert_with(|| (Site::default(), r, file));
+            // Print a record that a plain run has over a silent one, and an
+            // error over the rest.
             let error = r.level == Level::Error;
-            // Prefer printing the record that is an error.
-            if error && !site.error {
+            if !r.silent && (shown.silent || (error && !site.error)) {
                 *shown = r;
             }
-            site.error |= error;
-            site.count += n;
+            if r.silent {
+                site.silent += n;
+            } else {
+                site.error |= error;
+                site.count += n;
+            }
         }
 
         let tallies = san_sarif::tally(targets);
+        let kinds: BTreeSet<&str> = targets.iter().map(|t| t.kind.as_str()).collect();
         // Printed findings first, so that a hidden one about the same code
         // can be left to the entry already chosen for it.
-        let printed: BTreeSet<&str> =
-            records.iter().filter(|(r, _)| !r.hidden).map(|(r, _)| r.id.as_str()).collect();
+        let printed: BTreeSet<&str> = (records.iter())
+            .filter(|(r, _)| !r.hidden && !r.silent)
+            .map(|(r, _)| r.id.as_str())
+            .collect();
         let mut ids: Vec<&String> = tallies.keys().collect();
         ids.sort_by_key(|id| !printed.contains(id.as_str()));
 
-        let mut out = String::new();
-        let (mut new, mut raised, mut known) = (0, 0, 0);
-        let mut chosen: Vec<&Record> = Vec::new();
-        for id in ids {
-            let tally = tallies[id];
-            let before = self.counts.get(id).copied().unwrap_or_default();
-            let mut extra = tally.count.saturating_sub(before.count);
-            let mut worse = tally.errors.saturating_sub(before.errors);
-            new += extra;
-            let covered =
-                |r: &Record| r.hidden && chosen.iter().any(|c| san_sarif::same_code(c, r));
-            // Which of several like findings is the new one is a guess: take
-            // those already covered by another entry, then the locations the
-            // baseline lacks, then those with more findings than it had.
-            let mut order: Vec<_> = now.get(id.as_str()).into_iter().flatten().collect();
-            order.sort_by_key(|(at, (site, r, _))| {
-                let known = match self.sites.get(&(id.clone(), (*at).clone())) {
-                    None => 0,
-                    Some(b) if site.count > b.count || (site.error && !b.error) => 1,
-                    Some(_) => 2,
-                };
-                (!covered(r), known)
-            });
-            let mut reported = 0;
-            let mut picked = Vec::new();
-            for (_, (site, r, file)) in order {
-                let (status, n) = if extra > 0 {
-                    let n = extra.min(site.count);
-                    extra -= n;
-                    if site.error {
-                        worse = worse.saturating_sub(n);
-                    }
-                    ("new", n)
-                } else if worse > 0 && site.error {
-                    let n = worse.min(site.count);
-                    worse -= n;
-                    reported += n;
-                    ("now an error", n)
-                } else {
-                    continue;
-                };
-                // The same code is already printed: one entry, counted once.
-                if covered(r) {
-                    if status == "new" {
-                        new -= n;
-                    }
-                    continue;
+        let mut report = Listing::default();
+        let mut known = 0;
+        // Silent findings last: an entry printed for the same code covers them.
+        for silent in [false, true] {
+            for &id in &ids {
+                // Each kind of target is compared with its own earlier numbers:
+                // a new copy in one must not hide behind another's.
+                let (mut extra, mut worse, mut quiet) = (0, 0, 0);
+                for (kind, n) in &tallies[id] {
+                    let before = (self.counts.get(id).and_then(|k| k.get(kind)))
+                        .copied()
+                        .unwrap_or_default();
+                    extra = extra.max(n.count.saturating_sub(before.count));
+                    worse = worse.max(n.errors.saturating_sub(before.errors));
+                    // One that was reported and is now quiet is not new.
+                    let quieted = before.count.saturating_sub(n.count);
+                    quiet = quiet.max(n.silent.saturating_sub(before.silent + quieted));
                 }
-                picked.push(*r);
-                let _ = writeln!(
-                    out,
-                    "{status}: {} [san::{}] {}:{}:{} {}\n    {}",
-                    r.level.as_sarif(),
-                    r.rule_id,
-                    printable(file),
-                    r.start_line,
-                    r.start_column,
-                    r.id,
-                    printable(&r.message)
-                );
-                if before.count > 0 && tally.count > before.count {
-                    let _ = writeln!(
-                        out,
-                        "      {} finding(s) have this identifier, {} in the baseline",
-                        tally.count, before.count
-                    );
+                let most = |all: Option<&BTreeMap<String, Tally>>| {
+                    (all.into_iter().flatten()).fold(Tally::default(), |a, (_, &b)| a.max(b))
+                };
+                let (tally, before) = (most(tallies.get(id)), most(self.counts.get(id)));
+                if silent {
+                    extra = quiet;
+                    worse = 0;
                 }
-                for line in r.detail.lines() {
-                    let _ = writeln!(out, "      {}", printable(line));
+                // Which of several like findings is the new one is a guess:
+                // take those already covered by another entry, then the
+                // locations the baseline lacks, then those with more findings
+                // than it had.
+                let mut order: Vec<_> = now.get(id.as_str()).into_iter().flatten().collect();
+                order.sort_by_key(|(at, (site, r, _))| {
+                    let known = match self.sites.get(&(id.clone(), (*at).clone())) {
+                        None => 0,
+                        Some(b) if site.count > b.count || (site.error && !b.error) => 1,
+                        Some(_) => 2,
+                    };
+                    (report.copies_at(r) == 0 || !(r.hidden || r.silent), known)
+                });
+                let (mut listed, mut reraised) = (0, 0);
+                for (_, (site, r, file)) in order {
+                    let there = if silent { site.silent } else { site.count };
+                    let (status, n) = if extra > 0 {
+                        let n = extra.min(there);
+                        extra -= n;
+                        if site.error {
+                            worse = worse.saturating_sub(n);
+                        }
+                        (Status::New, n)
+                    } else if worse > 0 && site.error {
+                        let n = worse.min(there);
+                        worse -= n;
+                        (Status::Raised, n)
+                    } else {
+                        continue;
+                    };
+                    // The same code is already listed: one entry, counted once.
+                    let covered = if silent || r.hidden { n.min(report.copies_at(r)) } else { 0 };
+                    let n = n - covered;
+                    if n == 0 {
+                        continue;
+                    }
+                    match status {
+                        Status::New => listed += n,
+                        Status::Raised => reraised += n,
+                    }
+                    report.entry(status, r, file, n, silent);
+                    if before.count > 0 && tally.count > before.count {
+                        let _ = writeln!(
+                            report.out,
+                            "      {} finding(s) have this identifier, {} in the baseline",
+                            tally.count, before.count
+                        );
+                    }
+                    for line in r.detail.lines() {
+                        let _ = writeln!(report.out, "      {}", printable(line));
+                    }
+                }
+                if !silent {
+                    let kept = tally.reported.saturating_sub(listed).min(before.reported);
+                    known += kept.saturating_sub(reraised);
                 }
             }
-            chosen.extend(picked);
-            raised += reported;
-            let kept = tally.count.min(before.count);
-            known += kept - reported.min(kept);
         }
         let absent: usize = (self.counts.iter())
-            .map(|(id, old)| old.count.saturating_sub(tallies.get(id).map_or(0, |t| t.count)))
+            .map(|(id, old)| {
+                let reported = |k: Option<&BTreeMap<String, Tally>>| {
+                    k.into_iter().flatten().map(|(_, n)| n.reported).max().unwrap_or(0)
+                };
+                reported(Some(old)).saturating_sub(reported(tallies.get(id)))
+            })
             .sum();
+        let Listing { mut out, new, raised, .. } = report;
         let _ = writeln!(
             out,
             "san: {new} new finding(s), {raised} raised to error, {known} already in the baseline, \
              {absent} in the baseline but not found by this scan"
         );
+        let _ = writeln!(out, "san: {LIMITS}");
+        let unchecked: Vec<String> = (kinds.iter())
+            .filter(|k| !self.kinds.is_empty() && !self.kinds.contains(**k))
+            .map(|k| printable(k))
+            .collect();
+        if !unchecked.is_empty() {
+            let _ = writeln!(
+                out,
+                "san: the baseline did not check these kinds of target, so what they report \
+                 counts as new: {}",
+                unchecked.join(", ")
+            );
+        }
         for problem in &self.problems {
             let _ = writeln!(out, "san: {problem}");
         }
@@ -247,6 +306,65 @@ impl Baseline {
             }
         }
         out
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Status {
+    New,
+    Raised,
+}
+
+/// The entries of a report and their totals.
+#[derive(Default)]
+struct Listing<'a> {
+    out: String,
+    new: usize,
+    raised: usize,
+    /// The records listed, with the number of copies each entry stands for.
+    listed: Vec<(&'a Record, usize)>,
+}
+
+impl<'a> Listing<'a> {
+    /// The copies the entries about exactly the code of `r` stand for.
+    fn copies_at(&self, r: &Record) -> usize {
+        let at = self.listed.iter().filter(|(c, _)| san_sarif::same_code(c, r));
+        at.map(|(_, n)| n).sum()
+    }
+
+    fn entry(&mut self, status: Status, r: &'a Record, file: &str, n: usize, silent: bool) {
+        let status = match status {
+            Status::New => {
+                self.new += n;
+                "new"
+            }
+            Status::Raised => {
+                self.raised += n;
+                "now an error"
+            }
+        };
+        self.listed.push((r, n));
+        let _ = writeln!(
+            self.out,
+            "{status}: {} [san::{}] {}:{}:{} {}\n    {}",
+            r.level.as_sarif(),
+            r.rule_id,
+            printable(file),
+            r.start_line,
+            r.start_column,
+            r.id,
+            printable(&r.message)
+        );
+        if n > 1 {
+            let _ = writeln!(self.out, "      counted {n} times: made that often here");
+        }
+        if silent {
+            let _ = writeln!(
+                self.out,
+                "      a run without --baseline does not report this call: what is known about \
+                 it quiets the rule"
+            );
+        }
     }
 }
 
@@ -291,7 +409,15 @@ mod tests {
 
     /// The report on `records`, all of one target.
     fn compare(baseline: &Baseline, records: &[Record], incomplete: &[String]) -> String {
-        baseline.compare(&[records.to_vec()], &scope(), &[], incomplete)
+        baseline.compare(&[lib(records)], &scope(), &[], incomplete)
+    }
+
+    fn target(kind: &str, records: &[Record]) -> Target {
+        Target { kind: kind.into(), records: records.to_vec() }
+    }
+
+    fn lib(records: &[Record]) -> Target {
+        target("lib", records)
     }
 
     fn record(path: &Path, id: &str, level: Level) -> Record {
@@ -307,6 +433,7 @@ mod tests {
             id: id.into(),
             detail: "verify: x".into(),
             hidden: false,
+            silent: false,
         }
     }
 
@@ -342,7 +469,7 @@ mod tests {
     }
 
     fn logged(records: &[Record]) -> Baseline {
-        let targets = [records.to_vec()];
+        let targets = [lib(records)];
         let (log, _) = san_sarif::render_sarif(&targets, &scope(), &Default::default());
         Baseline::parse(&log).unwrap()
     }
@@ -369,8 +496,8 @@ mod tests {
     fn copies_count_once_per_target() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let a = record(&file, "a", Level::Warning);
-        let one = vec![a.clone()];
-        let two = vec![a.clone(), a.clone()];
+        let one = lib(std::slice::from_ref(&a));
+        let two = lib(&[a.clone(), a.clone()]);
         let report = |old: &[Target], new: &[Target]| {
             let (log, _) = san_sarif::render_sarif(old, &scope(), &Default::default());
             Baseline::parse(&log).unwrap().compare(new, &scope(), &[], &[])
@@ -418,10 +545,91 @@ mod tests {
         assert!(report.contains("1 new finding(s)"), "{report}");
         assert!(!report.contains("backstop"), "{report}");
         let report = compare(&logged(&both), &both, &[]);
-        assert!(report.contains("0 new finding(s), 0 raised to error, 2 already"), "{report}");
+        // One entry in the log, so one finding in every total.
+        assert!(report.contains("0 new finding(s), 0 raised to error, 1 already"), "{report}");
+        let report = compare(&logged(&both), &[], &[]);
+        assert!(report.contains("0 already in the baseline, 1 in the baseline but not"), "{report}");
         // The printed one is known and only the call under the hidden one is new.
         let report = compare(&logged(&[shown]), &both, &[]);
         assert!(report.contains("new: warning [san::r] Cargo.toml:1:1 backstop"), "{report}");
+    }
+
+    #[test]
+    fn totals_count_what_is_listed() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let pair = |level| {
+            let shown = record(&file, "shown", level);
+            let mut hidden = record(&file, "backstop", level);
+            hidden.hidden = true;
+            [shown, hidden]
+        };
+        let report = compare(&logged(&pair(Level::Warning)), &pair(Level::Error), &[]);
+        assert!(report.contains("0 new finding(s), 1 raised to error, 0 already"), "{report}");
+        assert_eq!(report.matches("now an error: ").count(), 1, "{report}");
+        // A second hidden copy has no printed finding to go with.
+        let [shown, hidden] = pair(Level::Warning);
+        let report = compare(&Baseline::default(), &[shown, hidden.clone(), hidden], &[]);
+        assert!(report.contains("2 new finding(s)"), "{report}");
+        assert_eq!(report.matches("new: ").count(), 2, "{report}");
+    }
+
+    #[test]
+    fn a_new_release_copy_of_a_test_only_finding_is_new() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let in_test = record(&file, "a", Level::Warning);
+        let mut release = in_test.clone();
+        (release.start_line, release.end_line) = (9, 9);
+        let test_only = [lib(&[]), target("lib test", std::slice::from_ref(&in_test))];
+        let both = [
+            lib(std::slice::from_ref(&release)),
+            target("lib test", std::slice::from_ref(&in_test)),
+        ];
+        let logged = |targets: &[Target]| {
+            let (log, _) = san_sarif::render_sarif(targets, &scope(), &Default::default());
+            Baseline::parse(&log).unwrap()
+        };
+        let report = logged(&test_only).compare(&both, &scope(), &[], &[]);
+        assert!(report.contains("1 new finding(s)"), "{report}");
+        assert!(report.contains("new: warning [san::r] Cargo.toml:9:1 a"), "{report}");
+        assert!(!report.contains("did not check"), "{report}");
+        let report = logged(&both).compare(&both, &scope(), &[], &[]);
+        assert!(report.contains("0 new finding(s)"), "{report}");
+        // Nothing is known about a kind of target the baseline never built.
+        let report = logged(&test_only[1..]).compare(&both, &scope(), &[], &[]);
+        assert!(report.contains("1 new finding(s)"), "{report}");
+        assert!(report.contains("did not check these kinds of target"), "{report}");
+        assert!(report.contains("counts as new: lib\n"), "{report}");
+    }
+
+    #[test]
+    fn silent_calls_are_compared() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let reported = record(&file, "a", Level::Note);
+        let mut silent = reported.clone();
+        silent.silent = true;
+        let run = |old: &Record, new: &Record| {
+            compare(&logged(std::slice::from_ref(old)), std::slice::from_ref(new), &[])
+        };
+        let mut other = silent.clone();
+        other.id = "b".into();
+        let report = run(&silent, &other);
+        assert!(report.contains("1 new finding(s), 0 raised to error, 0 already"), "{report}");
+        assert!(report.contains("new: note [san::r] Cargo.toml:1:1 b"), "{report}");
+        assert!(report.contains("does not report this call"), "{report}");
+        // Losing what quieted it is new; gaining it is not.
+        assert!(run(&silent, &reported).contains("1 new finding(s)"));
+        let report = run(&reported, &silent);
+        assert!(report.contains("0 new finding(s), 0 raised to error, 0 already"), "{report}");
+        assert!(report.contains("1 in the baseline but not found"), "{report}");
+        assert!(run(&silent, &silent).contains("0 new finding(s)"));
+        let (log, _) = san_sarif::render_sarif(&[lib(&[silent])], &scope(), &Default::default());
+        assert!(log.contains("\"results\": []"), "{log}");
+    }
+
+    #[test]
+    fn every_report_says_what_is_not_seen() {
+        let report = compare(&logged(&[]), &[], &[]);
+        assert!(report.contains("unsafe calls inside macro expansions"), "{report}");
     }
 
     #[test]
@@ -472,12 +680,15 @@ mod tests {
         let missing = Baseline::read(Path::new("no/such/file.sarif"));
         assert!(missing.problems[0].contains("every finding counts as new"));
         let incomplete = Baseline::parse(
-            r#"{"runs":[{"results":[],"properties":{"sanCounts":[]},
+            r#"{"runs":[{"results":[],"properties":{"sanTargets":[],"sanCounts":[]},
                 "invocations":[{"executionSuccessful":false}]}]}"#,
         )
         .unwrap();
         assert_eq!(incomplete.problems.len(), 1);
         let uncounted = Baseline::parse(r#"{"runs":[{"results":[]}]}"#).unwrap_err();
         assert!(uncounted.contains("sanCounts"), "{uncounted}");
+        // Counts that are not kept by target cannot be compared.
+        let untargeted = r#"{"runs":[{"results":[],"properties":{"sanCounts":[]}}]}"#;
+        assert!(Baseline::parse(untargeted).unwrap_err().contains("sanTargets"));
     }
 }

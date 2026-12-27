@@ -436,6 +436,7 @@ fn report(name: &str, unsafe_exprs: u64, levels: &[Level]) -> DepReport {
                 id: String::new(),
                 detail: String::new(),
                 hidden: false,
+                silent: false,
             })
             .map(|r| (r, 1))
             .collect(),
@@ -497,6 +498,9 @@ fn table_lists_unsafe_dependencies_and_summarizes_the_rest() {
         findings.contains("  error    src/lib.rs:1:1  [san::box_from_raw] msg"),
         "{findings}"
     );
+    let mut reports = reports;
+    reports[0].findings[0].0.id = "san1-abc".into();
+    assert!(render_findings(&reports).contains("msg\n           id san1-abc\n"));
 }
 
 #[test]
