@@ -162,15 +162,17 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
 }
 
 /// Give each of `vars` an empty value for the compiler, over any `[env]` entry:
-/// command-line `--config` comes before configuration files. Goes before a
-/// `--` separator.
+/// command-line `--config` comes before configuration files. `relative` is set
+/// too: an entry's `relative = true` would turn the empty value into a path.
+/// Goes before a `--` separator.
 fn cargo_args_with_empty_env<'a>(
     cargo_args: &mut Vec<String>,
     vars: impl Iterator<Item = &'a str>,
 ) {
     let mut at = cargo_args.iter().position(|a| a == "--").unwrap_or(cargo_args.len());
     for var in vars {
-        for setting in [format!("env.{var}.value=''"), format!("env.{var}.force=true")] {
+        for setting in ["value=''", "force=true", "relative=false"] {
+            let setting = format!("env.{var}.{setting}");
             cargo_args.splice(at..at, ["--config".to_string(), setting]);
             at += 2;
         }

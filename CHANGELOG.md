@@ -26,8 +26,9 @@ First release, planned as 0.1.0.
 - `cargo san --baseline <FILE>`: report only the findings an earlier SARIF log
   lacks, counting every copy a macro or `include!` makes, name the targets
   checked, show incomplete scans, and exit 0 unless the log cannot be written.
-- The repository's `[env]` table cannot set the `SAN_*` variables a run does
-  not use.
+- Without `--deps`, the repository's `[env]` table cannot set whichever of
+  `SAN_SARIF_DIR`, `SAN_SARIF_ROOT`, `SAN_SARIF_EXCLUDE`, `SAN_UNRESOLVED`,
+  `SAN_QUIET` and `SAN_DEPS_SELECT` a run does not use.
 - Calls are checked the same way in release builds. Code under
   `cfg(debug_assertions)` differs by profile.
 - `cargo san --deps` / `--dep`: audit of dependencies that contain `unsafe`.

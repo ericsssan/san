@@ -820,6 +820,15 @@ fn repo_env_cannot_silence_a_plain_run() {
     ));
     assert!(ok, "{stderr}");
     assert!(stderr.contains("[san::box_from_raw]"), "{stderr}");
+    // `relative` would turn an emptied value into the repository's path.
+    let relative = |var: &str| format!("{var} = {{ value = \"x\", relative = true }}\n");
+    let (ok, stderr) = run(&format!(
+        "[env]\n{}{}",
+        relative("SAN_DEPS_SELECT"),
+        relative("SAN_QUIET"),
+    ));
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("[san::box_from_raw]"), "{stderr}");
     // Cargo cannot merge the plain string form with cargo san's `--config`,
     // and says so.
     let (ok, stderr) = run("[env]\nSAN_DEPS_SELECT = \"/no/such/selection\"\n");

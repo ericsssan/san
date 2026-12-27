@@ -322,8 +322,10 @@ targets have one identifier, the largest count of any of them is used. Which of
 several like findings is reported as the new one is a best guess.
 
 The `unsafe_fn_call` backstop is not printed where another rule reports the same
-code, but it is in the log and compared, so another function called around a
-flagged expression is reported.
+code, but its findings there are still in the log and compared. So another
+function called around a flagged expression is reported only if a rule flags that
+call: `unsafe_fn_call` says nothing about some calls to `unsafe fn`, depending on
+what the analysis knows about their arguments.
 
 The comparison does not see:
 
