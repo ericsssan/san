@@ -423,7 +423,10 @@ the scan is incomplete.
 This check is skipped, with a warning, when you pass your own
 `--message-format`. A scan also counts as incomplete when san has findings from
 a compiled unit that cargo did not list, as with `-Cextra-filename` in the
-compiler flags: it cannot tell what kind of target they are in.
+compiler flags: it cannot tell what kind of target they are in. The same goes
+for a build script that compile-probes through the workspace wrapper when the
+probe itself has a finding: `--sarif` then exits 1, and `--baseline` reports
+the scan as incomplete.
 
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
@@ -443,14 +446,9 @@ scripts:
   `--config` is not used. To keep a wrapper such as `sccache`, name it in the
   `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` environment variable.
 
-This starts once `cargo-san` is running, and two settings act before that:
-
-- a Cargo alias named `san` in the repository's configuration replaces
-  `cargo san` altogether, so it can exit 0 with nothing scanned. Run
-  `cargo-san san` to start san directly, as CI should;
-- when `RUSTUP_TOOLCHAIN` is not set, a `rust-toolchain` file in the
-  repository can name a `path` to a toolchain of its own, whose programs then
-  run as `cargo` and `rustc`. Set `RUSTUP_TOOLCHAIN` as shown above.
+Some settings in the analyzed repository act before `cargo-san` starts. So
+that they cannot, run `cargo-san san` instead of `cargo san`, and set
+`RUSTUP_TOOLCHAIN` as shown above. CI should do both.
 
 The repository does decide **what gets compiled**: its sources, targets,
 features, `cfg`s, profiles and build target. Code left out that way is not
@@ -525,7 +523,7 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
 
       - name: Run san
-        # `cargo-san san`, not `cargo san`: a repository alias cannot replace it.
+        # Start san directly rather than through cargo.
         run: cargo-san san --workspace --all-targets --sarif san.sarif
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

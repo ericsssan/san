@@ -265,16 +265,34 @@ fn write_sarif_records(
             })
         })
         .collect();
-    let unit = san_sarif::unit_name(
+    let mut unit = san_sarif::unit_name(
         tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str(),
         &tcx.sess.opts.cg.extra_filename,
     );
+    // Cargo names a unit once. With a second name the unit could pass for
+    // another one, so give it a name cargo cannot have listed.
+    if extra_filenames(&env::args().collect::<Vec<_>>()) > 1 {
+        unit.push_str(" (renamed)");
+    }
     if let Err(e) = san_sarif::write_records(dir, stem, &target_kind(tcx), &unit, &records) {
         eprintln!(
             "san: failed to write SARIF findings to {}: {e}",
             dir.display()
         );
     }
+}
+
+/// How many times the compiler was given `-Cextra-filename`, in any spelling,
+/// counting what is in `@` files.
+fn extra_filenames(args: &[String]) -> usize {
+    let count = |arg: &str| usize::from(arg.replace('_', "-").contains("extra-filename="));
+    args.iter()
+        .map(|arg| match arg.strip_prefix('@') {
+            Some(file) => std::fs::read_to_string(file)
+                .map_or(0, |text| text.lines().map(count).sum()),
+            None => count(arg),
+        })
+        .sum()
 }
 
 /// The [`san_sarif::Target::kind`] of the crate being analyzed.
@@ -478,6 +496,11 @@ fn detect_sysroot() -> Option<String> {
     if let Ok(s) = env::var("SYSROOT") {
         return Some(s);
     }
+    let path = env::var_os("PATH");
+    if env::current_exe().is_ok_and(|me| runs_file("rustc", path.as_deref(), &me)) {
+        eprintln!("error: the `rustc` on PATH is san-driver itself. Put rustc's directory first.");
+        return None;
+    }
     let out = std::process::Command::new("rustc")
         .arg("--print=sysroot")
         .output()
@@ -562,6 +585,19 @@ mod tests {
         assert!(runs_file(name, Some(dir.as_os_str()), &me));
         assert!(!runs_file(name, None, &me));
         assert!(!runs_file("/no/such/file", None, &me));
+    }
+
+    #[test]
+    fn a_second_extra_filename_is_seen_in_any_spelling() {
+        assert_eq!(extra_filenames(&args("rustc -C extra-filename=-a")), 1);
+        for second in ["-Cextra-filename=-b", "--codegen=extra_filename=-b", "-C extra-filename=-b"] {
+            let all = format!("rustc -C extra-filename=-a {second}");
+            assert_eq!(extra_filenames(&args(&all)), 2, "{second}");
+        }
+        let file = env::temp_dir().join(format!("san-driver-args-{}", std::process::id()));
+        std::fs::write(&file, "-C\nextra-filename=-a\n-Cextra-filename=-b\n").unwrap();
+        assert_eq!(extra_filenames(&[format!("@{}", file.display())]), 2);
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]
