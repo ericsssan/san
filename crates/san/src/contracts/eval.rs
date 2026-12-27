@@ -1057,6 +1057,15 @@ mod tests {
                         pub fn view_reassigned_to_param<'a>(v: &'a Vec<u8>, other: &'a [u8], n: usize) {
                             let mut s = v.as_slice(); let _ = s.len(); s = other; if n <= v.len() { let _ = s.split_at(n); }
                         }
+                        pub fn view_reassigned_to_array<'a>(v: &'a Vec<u8>, other: &'a [u8; 4], n: usize) {
+                            let mut s = v.as_slice(); let _ = s.len(); s = other; if n <= v.len() { let _ = s.split_at(n); }
+                        }
+                        pub fn view_owner_reassigned_in_branch<'a>(v: &'a Vec<u8>, u: &'a Vec<u8>, n: usize, left: bool) {
+                            let mut t = v; let _ = t.as_slice(); if left { t = u; } if n <= t.len() { let _ = t.as_slice().split_at(n); }
+                        }
+                        pub fn view_of_replaced_owner<'a>(v: &'a Vec<u8>, u: &'a Vec<u8>, n: usize, left: bool) {
+                            let mut t = v; let s = t.as_slice(); if left { t = u; } if n <= t.len() { let _ = s.split_at(n); }
+                        }
                         pub fn view_index_changed(v: &Vec<u8>, mut n: usize, next: (usize, u8)) {
                             if n <= v.len() { n = next.0; let s = v.as_slice(); let _ = s.split_at(n); }
                         }
@@ -1194,6 +1203,9 @@ mod tests {
                     ("view_reassigned", Outcome::Unknown),
                     ("view_reassigned_by_ref", Outcome::Unknown),
                     ("view_reassigned_to_param", Outcome::Unknown),
+                    ("view_reassigned_to_array", Outcome::Unknown),
+                    ("view_owner_reassigned_in_branch", Outcome::Proven),
+                    ("view_of_replaced_owner", Outcome::Unknown),
                     ("view_index_changed", Outcome::Unknown),
                     ("view_other_vec", Outcome::Unknown),
                     ("view_other_range", Outcome::Unknown),
@@ -1212,7 +1224,7 @@ mod tests {
                     ("view_raw_owner", Outcome::Unknown),
                 ] {
                     let def = tcx.hir_body_owners()
-                        .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)
+                        .find(|&def| tcx.opt_item_name(def.to_def_id()).is_some_and(|item| item.as_str() == name))
                         .unwrap();
                     let body = tcx.optimized_mir(def.to_def_id());
                     let flow = crate::analysis::compute_flow(tcx, body, &Rc::default());
