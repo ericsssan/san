@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use san_sarif::{Level, Record, SourceScope};
+use san_sarif::{Level, Record, SourceScope, printable};
 
 /// The findings of an earlier run.
 #[derive(Debug, Default)]
@@ -88,16 +88,17 @@ impl Baseline {
             };
             let _ = writeln!(
                 out,
-                "{status}: {} [san::{}] {file}:{}:{} {}\n    {}",
+                "{status}: {} [san::{}] {}:{}:{} {}\n    {}",
                 r.level.as_sarif(),
                 r.rule_id,
+                printable(&file),
                 r.start_line,
                 r.start_column,
                 r.id,
-                r.message
+                printable(&r.message)
             );
             for line in r.detail.lines() {
-                let _ = writeln!(out, "      {line}");
+                let _ = writeln!(out, "      {}", printable(line));
             }
         }
         let absent = self.findings.keys().filter(|id| !seen.contains(id.as_str())).count();
@@ -184,6 +185,19 @@ mod tests {
 
         let report = baseline.compare(&now, &scope, &["broke".into()]);
         assert!(report.contains("scan INCOMPLETE"), "{report}");
+    }
+
+    #[test]
+    fn quoted_source_cannot_drive_the_terminal() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let scope = SourceScope::new(Path::new(env!("CARGO_MANIFEST_DIR")));
+        let mut r = record(&file, "a", Level::Warning);
+        r.message = "x\u{1b}[2J\r\n::error::y".into();
+        r.detail = "fact: \u{202e}z\u{7}".into();
+        let report = Baseline::default().compare(&[r], &scope, &[]);
+        let raw = |c: char| c != '\n' && (c.is_control() || c == '\u{202e}');
+        assert!(!report.chars().any(raw), "{report:?}");
+        assert!(!report.lines().any(|l| l.trim_start().starts_with("::")), "{report}");
     }
 
     #[test]

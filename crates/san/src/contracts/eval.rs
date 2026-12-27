@@ -405,6 +405,8 @@ fn explain<'tcx>(
         let arg = args.get(*params.get(name)?)?;
         let text = tcx.sess.source_map().span_to_snippet(arg.span).ok()?;
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Quoted into diagnostics: no control or text-direction characters.
+        let text = san_sarif::printable(&text);
         Some(if text.chars().count() > 80 {
             format!("{}...", text.chars().take(80).collect::<String>())
         } else {

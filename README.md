@@ -276,7 +276,7 @@ warning: [san::vec_set_len] `set_len` — new_len must be <= capacity(); ...
 9 |         v.set_len(new_len);
   |         ^^^^^^^^^^^^^^^^^^
   |
-  = note: id san1-083c9fd227ec2daf
+  = note: id san1-6f1d0c8a52b94e3790a4c1d8e2f7b035
   = note: requires `cap`: new_len <= self.capacity() (not proven on every path to this call)
   = note: fact: new_len is `new_len`, a `usize`
   = note: fact: self is `v`, a `&mut std::vec::Vec<i32>`
@@ -292,7 +292,7 @@ explanation is part of the result's message, and the identifier is in
 
 The identifier does not depend on line numbers. It is computed from the
 package, crate and file, the rule and contract, the enclosing item, and the
-flagged source text without whitespace. It changes when you rename or move the
+flagged source text (layout and comments aside). It changes when you rename or move the
 file or the item, or edit the flagged expression. Identical calls in one item
 are numbered in source order, so adding a copy above another makes the last one
 the new identifier.

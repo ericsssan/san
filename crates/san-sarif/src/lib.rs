@@ -38,6 +38,22 @@ pub const UNRESOLVED_ENV: &str = "SAN_UNRESOLVED";
 /// without printing them: cargo san prints the new ones itself.
 pub const QUIET_ENV: &str = "SAN_QUIET";
 
+/// `text` with control and text-direction characters escaped. Messages quote
+/// the analyzed source, which must not be able to drive a terminal or a log.
+pub fn printable(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let direction = matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}')
+            || matches!(c, '\u{2066}'..='\u{2069}');
+        if c.is_control() || direction {
+            out.extend(c.escape_unicode());
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Key of a finding's identifier in a SARIF result's `partialFingerprints`.
 pub const FINGERPRINT_KEY: &str = "sanFindingId/v1";
 

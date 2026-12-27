@@ -2,7 +2,7 @@
 //!
 //! An identifier is a hash of what the finding is about, not where it sits:
 //! the package, crate and file, the rule and contract, the enclosing item, the
-//! flagged source text without whitespace, and, for repeats of all of those,
+//! tokens of the flagged source text, and, for repeats of all of those,
 //! the order in which they appear. Line and column numbers are not part of it,
 //! so edits elsewhere in the file leave it alone.
 
@@ -10,9 +10,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use rustc_hir::def::DefKind;
+use rustc_lexer::{FrontmatterAllowed, TokenKind};
 use rustc_middle::ty::TyCtxt;
 use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
 use rustc_span::{FileName, Span};
+use sha2::{Digest, Sha256};
 
 use crate::Finding;
 
@@ -138,32 +140,49 @@ impl<'tcx> Identities<'tcx> {
     }
 }
 
-/// Source text as far as identity goes: without whitespace or trailing commas,
-/// and for a whole item only its header, so that edits inside its body do not
-/// rename the finding.
+/// Source text as far as identity goes: its tokens, so that layout and
+/// comments do not count, without trailing commas, and for a whole item only
+/// its header, so that edits inside its body do not rename the finding.
 fn normalize(snippet: &str) -> String {
     let is_item = ["impl", "unsafe impl", "pub ", "fn ", "unsafe fn", "struct ", "extern "]
         .iter()
         .any(|k| snippet.starts_with(k));
-    let text = match snippet.split_once('{') {
-        Some((header, _)) if is_item => header,
-        _ => snippet,
-    };
-    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    text.replace(",)", ")").replace(",]", "]").replace(",}", "}")
+    let mut tokens: Vec<&str> = Vec::new();
+    let mut at = 0;
+    for token in rustc_lexer::tokenize(snippet, FrontmatterAllowed::No) {
+        let end = at + token.len as usize;
+        let text = &snippet[at..end];
+        at = end;
+        match token.kind {
+            TokenKind::Whitespace
+            | TokenKind::LineComment { .. }
+            | TokenKind::BlockComment { .. } => continue,
+            TokenKind::OpenBrace if is_item => break,
+            TokenKind::CloseParen | TokenKind::CloseBracket | TokenKind::CloseBrace
+                if tokens.last() == Some(&",") =>
+            {
+                tokens.pop();
+            }
+            _ => {}
+        }
+        tokens.push(text);
+    }
+    tokens.join(" ")
 }
 
-/// `san1-` and 64 bits of FNV-1a over the parts. Written out here because
-/// identifiers are stored in baselines, so the hash must never change.
+/// `san1-` and 128 bits of SHA-256 over the parts, each preceded by its length.
+/// The source text is the analyzed code's choice, so a cheaper hash would let
+/// new code be written to match an identifier already in a baseline.
+/// Identifiers are stored in baselines: this must never change.
 fn hash(parts: &[String], repeat: usize) -> String {
     let repeat = repeat.to_string();
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut sha = Sha256::new();
     for part in parts.iter().chain([&repeat]) {
-        for byte in part.bytes().chain([0]) {
-            h = (h ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-        }
+        sha.update((part.len() as u64).to_le_bytes());
+        sha.update(part.as_bytes());
     }
-    format!("san1-{h:016x}")
+    let hex: String = sha.finalize().iter().take(16).map(|b| format!("{b:02x}")).collect();
+    format!("san1-{hex}")
 }
 
 #[cfg(test)]
@@ -171,16 +190,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layout_does_not_change_the_text() {
-        assert_eq!(normalize("v.set_len(n)"), normalize("v.set_len(\n        n,\n    )"));
-        assert_eq!(normalize("unsafe impl Send for X {\n  }"), "unsafeimplSendforX");
-        assert_eq!(normalize("f(S { a: 1 })"), "f(S{a:1})");
+    fn only_tokens_count() {
+        assert_eq!(normalize("v.set_len(n)"), normalize("v.set_len(\n  /* why */ n, // so\n)"));
+        assert_ne!(normalize("f(\"a b\")"), normalize("f(\"ab\")"));
+        assert_eq!(normalize("unsafe impl Send for X {\n  }"), "unsafe impl Send for X");
+        assert_eq!(normalize("f(S { a: 1, })"), "f ( S { a : 1 } )");
     }
 
     #[test]
     fn hash_is_fixed() {
         let parts = ["a".to_string(), "bc".to_string()];
-        assert_eq!(hash(&parts, 0), hash(&parts, 0));
+        assert_eq!(hash(&parts, 0).len(), "san1-".len() + 32);
         assert_ne!(hash(&parts, 0), hash(&parts, 1));
         assert_ne!(hash(&parts, 0), hash(&["ab".to_string(), "c".to_string()], 0));
     }
