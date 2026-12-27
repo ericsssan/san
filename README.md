@@ -421,7 +421,9 @@ exits non-zero, prints why, and marks the log `executionSuccessful: false`.
 With `--baseline` the exit status is 0 in that case too, and the report says
 the scan is incomplete.
 This check is skipped, with a warning, when you pass your own
-`--message-format`.
+`--message-format`. A scan also counts as incomplete when san has findings from
+a compiled unit that cargo did not list, as with `-Cextra-filename` in the
+compiler flags: it cannot tell what kind of target they are in.
 
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
@@ -437,9 +439,18 @@ scripts:
 - the kind of each target (library, binary, test) is what cargo says it built
   (with your own `--message-format`, which already skips the completeness
   check, it comes from the compiler flags instead);
-- a `rustc-wrapper` set in a Cargo configuration file is not used. To keep a
-  wrapper such as `sccache`, name it in the `RUSTC_WRAPPER` environment
-  variable.
+- a `rustc-wrapper` set in any Cargo configuration (yours included) or with
+  `--config` is not used. To keep a wrapper such as `sccache`, name it in the
+  `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` environment variable.
+
+This starts once `cargo-san` is running, and two settings act before that:
+
+- a Cargo alias named `san` in the repository's configuration replaces
+  `cargo san` altogether, so it can exit 0 with nothing scanned. Run
+  `cargo-san san` to start san directly, as CI should;
+- when `RUSTUP_TOOLCHAIN` is not set, a `rust-toolchain` file in the
+  repository can name a `path` to a toolchain of its own, whose programs then
+  run as `cargo` and `rustc`. Set `RUSTUP_TOOLCHAIN` as shown above.
 
 The repository does decide **what gets compiled**: its sources, targets,
 features, `cfg`s, profiles and build target. Code left out that way is not
@@ -514,7 +525,8 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
 
       - name: Run san
-        run: cargo san --workspace --all-targets --sarif san.sarif
+        # `cargo-san san`, not `cargo san`: a repository alias cannot replace it.
+        run: cargo-san san --workspace --all-targets --sarif san.sarif
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

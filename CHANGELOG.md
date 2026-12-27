@@ -33,10 +33,12 @@ First release, planned as 0.1.0.
   flags and build scripts do not decide what is printed or counted: findings
   appear even with warnings turned off, a compilation that ends before the
   analysis fails the run, each target's kind is the one cargo built, and a
-  `rustc-wrapper` from a configuration file is not used (set `RUSTC_WRAPPER`
-  to keep one). The repository still decides what gets compiled.
+  `rustc-wrapper` from any Cargo configuration or `--config` is not used (set
+  `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` to keep one). The repository
+  still decides what gets compiled.
 - `mem::transmute` is reported for `NonNull`-to-pointer and
-  unit-pointer-to-integer conversions written in the source.
+  unit-pointer-to-integer conversions, though not for ones inside a
+  `macro_rules!` body.
 - Calls are checked the same way in release builds. Code under
   `cfg(debug_assertions)` differs by profile.
 - `cargo san --deps` / `--dep`: audit of dependencies that contain `unsafe`.

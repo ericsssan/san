@@ -950,6 +950,8 @@ fn repo_flags_and_build_script_cannot_silence_a_plain_run() {
     for (name, config, build) in [
         ("warnings allowed", "[build]\nrustflags = [\"-Awarnings\"]\n", String::new()),
         ("lints capped", "[build]\nrustflags = [\"--cap-lints=allow\"]\n", String::new()),
+        ("emit link", "[build]\nrustflags = [\"--emit=link\"]\n", String::new()),
+        ("emit metadata", "[build]\nrustflags = [\"--emit=metadata\"]\n", String::new()),
         ("wrapper", "[build]\nrustc-wrapper = \"./wrapper.sh\"\n", String::new()),
         (
             "rustc-env",
@@ -1002,5 +1004,32 @@ fn repo_settings_cannot_change_the_kind_of_a_target() {
     fs::remove_file(repo.join("src/main.rs")).unwrap();
     assert_eq!(kinds(&[]), serde_json::json!(["lib"]));
     assert_eq!(kinds(&["--lib", "--profile", "test"]), serde_json::json!(["lib test"]));
+    // Flags that rename what is built leave the kinds unknown. (Cargo cannot
+    // find a dependency renamed like that, so this crate has none.)
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join("src/lib.rs"),
+        "pub unsafe fn reclaim(p: *mut u8) -> Box<u8> {\n    Box::from_raw(p)\n}\n\n\
+         pub fn grow(mut v: Vec<u8>) -> Vec<u8> {\n    unsafe { v.set_len(9) };\n    v\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        repo.join(".cargo/config.toml"),
+        "[build]\nrustflags = [\"-Cextra-filename=-x\"]\n",
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+        .args(["san", "--all-targets", "--sarif"])
+        .arg(repo.join("renamed.sarif"))
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(!output.status.success(), "{stderr}");
+    assert!(stderr.contains("cargo did not list"), "{stderr}");
     fs::remove_dir_all(&base).unwrap();
 }

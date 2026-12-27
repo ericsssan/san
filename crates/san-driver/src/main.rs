@@ -16,6 +16,7 @@ use rustc_structures::CrateType;
 use rustc_span::{FileName, Span, Symbol};
 
 use std::{borrow::Cow, env};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -394,12 +395,78 @@ fn dependency_mode(args: &[String]) -> Option<Option<SelectedDep>> {
     )
 }
 
-/// Run `args` (`rustc ...`) as is and return its exit code.
+/// Whether the driver was given the compiler to run as its first argument, as
+/// cargo does with a wrapper. Under `cargo san` that is always so, whatever the
+/// compiler is called; run by hand, only an argument named `rustc` is one.
+fn is_wrapper(first: Option<&str>, under_cargo_san: bool) -> bool {
+    first.is_some_and(|first| {
+        under_cargo_san || Path::new(first).file_stem().is_some_and(|stem| stem == "rustc")
+    })
+}
+
+/// Whether to hand `args` to the real compiler, because they only ask it about
+/// itself (`-vV`, `--print`). A compilation stays here whatever flags the
+/// repository adds to it.
+fn is_probe(args: &[String]) -> bool {
+    let asks = args.iter().any(|a| {
+        matches!(a.as_str(), "-vV" | "-Vv" | "--version" | "-V" | "--print")
+            || a.starts_with("--print=")
+    });
+    // Cargo's question about the target carries the repository's flags, which
+    // may look like a compilation. It reads no source: its input is stdin.
+    let about_target =
+        args.iter().any(|a| a == "-") && args.windows(2).any(|w| w == ["--crate-name", "___"]);
+    asks && (about_target || !compiles(args))
+}
+
+/// Whether `args` ask for a compiled crate.
+/// (Cargo passes a very long command line in an `@` file.)
+fn compiles(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        a.starts_with('@')
+            || a.strip_prefix("--emit=")
+                .is_some_and(|kinds| kinds.contains("metadata") || kinds.contains("link"))
+    })
+}
+
+/// Whether running `program` would run `exe`, looking a bare name up in `path`
+/// as a command does.
+fn runs_file(program: &str, path: Option<&OsStr>, exe: &Path) -> bool {
+    let file = if Path::new(program).components().count() > 1 {
+        Some(PathBuf::from(program))
+    } else {
+        path.and_then(|path| {
+            env::split_paths(path)
+                .map(|dir| dir.join(program))
+                .find(|file| file.is_file())
+        })
+    };
+    let real = |path: &Path| path.canonicalize().ok();
+    file.and_then(|file| real(&file))
+        .is_some_and(|file| real(exe) == Some(file))
+}
+
+/// Run `args` (`rustc ...`) as is and return its exit code. The program may not
+/// be the driver itself.
 fn passthrough(args: &[String]) -> ExitCode {
+    let path = env::var_os("PATH");
+    if env::current_exe().is_ok_and(|me| runs_file(&args[0], path.as_deref(), &me)) {
+        eprintln!(
+            "error: san-driver was given itself as the compiler. Point RUSTC, or `build.rustc` \
+             in the Cargo configuration, at rustc."
+        );
+        return ExitCode::FAILURE;
+    }
     let status = std::process::Command::new(&args[0])
         .args(&args[1..])
-        .status()
-        .unwrap_or_else(|e| panic!("failed to run rustc: {e}"));
+        .status();
+    let status = match status {
+        Ok(status) => status,
+        Err(e) => {
+            eprintln!("error: san-driver failed to run the compiler {}: {e}", args[0]);
+            return ExitCode::FAILURE;
+        }
+    };
     match status.code() {
         Some(0) => ExitCode::SUCCESS,
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
@@ -419,34 +486,18 @@ fn detect_sysroot() -> Option<String> {
 }
 
 fn main() -> ExitCode {
-    let orig_args: Vec<String> = env::args().collect();
-
-    let wrapper_mode = orig_args
-        .get(1)
-        .map(PathBuf::from)
-        .and_then(|p| p.file_stem().map(|s| s.to_os_string()))
-        .is_some_and(|stem| stem == "rustc");
-
-    let mut args: Vec<String> = if wrapper_mode {
-        orig_args.into_iter().skip(1).collect()
-    } else {
-        orig_args
-    };
+    let mut args: Vec<String> = env::args().collect();
+    let under_cargo_san = env::var_os(san_sarif::WORKSPACE_ENV).is_some()
+        || env::var_os(san_sarif::deps::SELECT_ENV).is_some();
+    let wrapper_mode = is_wrapper(args.get(1).map(String::as_str), under_cargo_san);
+    if wrapper_mode {
+        args.remove(0);
+    }
 
     // Cargo probes the wrapper with `san rustc -vV` to get version info.
-    // Passthrough directly to the real rustc for any non-compilation invocation.
-    // A compilation stays here whatever flags the repository adds to it.
-    // (Cargo passes a very long command line in an `@` file.)
-    let compiles = args.iter().any(|a| {
-        a.starts_with('@')
-            || a.strip_prefix("--emit=")
-                .is_some_and(|kinds| kinds.contains("metadata") || kinds.contains("link"))
-    });
-    let is_probe = args.iter().any(|a| {
-        matches!(a.as_str(), "-vV" | "-Vv" | "--version" | "-V" | "--print")
-            || a.starts_with("--print=")
-    });
-    if is_probe && !compiles {
+    // Run by hand there is no other compiler to ask: `args[0]` is the driver,
+    // which answers such questions itself.
+    if wrapper_mode && is_probe(&args) {
         return passthrough(&args);
     }
 
@@ -473,7 +524,7 @@ fn main() -> ExitCode {
     });
     // Some compiler flags end a successful compilation before the analysis,
     // which would read as a crate without findings.
-    if code == ExitCode::SUCCESS && compiles && !callbacks.skip && !callbacks.analyzed {
+    if code == ExitCode::SUCCESS && compiles(&args) && !callbacks.skip && !callbacks.analyzed {
         eprintln!(
             "error: san did not analyze this crate: a compiler flag (from RUSTFLAGS or the \
              repository's Cargo configuration) stopped the compilation before the analysis"
@@ -481,4 +532,49 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(all: &str) -> Vec<String> {
+        all.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn the_first_argument_is_the_compiler_under_cargo_san_whatever_its_name() {
+        for name in ["rustc", "/x/bin/rustc", "my-compiler", "/no/such/file", "rustc-1.0"] {
+            assert!(is_wrapper(Some(name), true), "{name}");
+        }
+        assert!(is_wrapper(Some("/x/bin/rustc"), false));
+        // Then `args[0]` stays the driver, and nothing is passed through.
+        assert!(!is_wrapper(Some("my-compiler"), false));
+        assert!(!is_wrapper(Some("-vV"), false));
+        assert!(!is_wrapper(None, true));
+    }
+
+    #[test]
+    fn the_driver_knows_itself_as_a_compiler() {
+        let me = env::current_exe().unwrap();
+        let (dir, name) = (me.parent().unwrap(), me.file_name().unwrap().to_str().unwrap());
+        assert!(runs_file(me.to_str().unwrap(), None, &me));
+        assert!(runs_file(name, Some(dir.as_os_str()), &me));
+        assert!(!runs_file(name, None, &me));
+        assert!(!runs_file("/no/such/file", None, &me));
+    }
+
+    #[test]
+    fn questions_are_told_from_compilations() {
+        assert!(is_probe(&args("rustc -vV")));
+        let target = "rustc - --crate-name ___ --print=file-names --crate-type bin --print=cfg";
+        assert!(is_probe(&args(target)));
+        for flag in ["--emit=link", "--emit=metadata"] {
+            assert!(is_probe(&args(&format!("{target} {flag}"))), "{flag}");
+        }
+        let build = "rustc --crate-name app src/lib.rs --emit=dep-info,metadata";
+        assert!(!is_probe(&args(build)));
+        assert!(!is_probe(&args(&format!("{build} --print=cfg"))));
+        assert!(!is_probe(&args("rustc @args --print=cfg")));
+    }
 }
