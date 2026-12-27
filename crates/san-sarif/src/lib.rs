@@ -34,6 +34,13 @@ pub const FINDINGS_DIR_ENV: &str = "SAN_SARIF_DIR";
 /// preconditions it neither checked nor reported.
 pub const UNRESOLVED_ENV: &str = "SAN_UNRESOLVED";
 
+/// Set (by `cargo san --baseline`) to have the driver record its findings
+/// without printing them: cargo san prints the new ones itself.
+pub const QUIET_ENV: &str = "SAN_QUIET";
+
+/// Key of a finding's identifier in a SARIF result's `partialFingerprints`.
+pub const FINGERPRINT_KEY: &str = "sanFindingId/v1";
+
 /// Repository root, passed to `san-driver` so it can prefer macro call sites
 /// inside the repository. Set by `cargo san --sarif`.
 pub const ROOT_ENV: &str = "SAN_SARIF_ROOT";
@@ -97,6 +104,10 @@ pub struct Record {
     pub rule_id: String,
     pub level: Level,
     pub message: String,
+    /// Identifier that survives unrelated edits (empty if not known).
+    pub id: String,
+    /// Explanation for a maintainer, one item per line (may be empty).
+    pub detail: String,
 }
 
 // ---------------------------------------------------------------------------
@@ -141,7 +152,7 @@ impl Record {
     /// Serialize as one line (without the trailing newline).
     pub fn to_line(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             escape_field(&self.rule_id),
             self.level.as_sarif(),
             escape_field(&self.path.to_string_lossy()),
@@ -150,6 +161,8 @@ impl Record {
             self.end_line,
             self.end_column,
             escape_field(&self.message),
+            escape_field(&self.id),
+            escape_field(&self.detail),
         )
     }
 
@@ -164,6 +177,8 @@ impl Record {
         let end_line = it.next()?.parse().ok()?;
         let end_column = it.next()?.parse().ok()?;
         let message = unescape_field(it.next()?)?;
+        let id = unescape_field(it.next()?)?;
+        let detail = unescape_field(it.next()?)?;
         if it.next().is_some() || rule_id.is_empty() {
             return None;
         }
@@ -176,6 +191,8 @@ impl Record {
             rule_id,
             level,
             message,
+            id,
+            detail,
         })
     }
 }
@@ -778,8 +795,20 @@ fn push_result(s: &mut String, r: &Record, rule_index: usize, rel_path: &str) {
     let _ = writeln!(
         s,
         "          \"message\": {{ \"text\": {} }},",
-        json_str(&r.message)
+        json_str(&if r.detail.is_empty() {
+            r.message.clone()
+        } else {
+            format!("{}\n{}", r.message, r.detail)
+        })
     );
+    if !r.id.is_empty() {
+        let _ = writeln!(
+            s,
+            "          \"partialFingerprints\": {{ {}: {} }},",
+            json_str(FINGERPRINT_KEY),
+            json_str(&r.id)
+        );
+    }
     s.push_str(
         "          \"locations\": [\n            {\n              \"physicalLocation\": {\n",
     );

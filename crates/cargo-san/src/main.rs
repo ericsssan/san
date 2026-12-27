@@ -5,10 +5,11 @@ use std::io::{BufRead, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{self, Command, Stdio};
 
+mod baseline;
 mod deps;
 
 const USAGE: &str = "\
-Usage: cargo san [--sarif <FILE>] [--unresolved] [CARGO CHECK OPTIONS]
+Usage: cargo san [--sarif <FILE> [--baseline <FILE>]] [--unresolved] [CARGO CHECK OPTIONS]
        cargo san --deps [--direct] [--dep <SPEC>]... [--keep-env <VAR>]...
                  [--sarif <FILE>] [CARGO CHECK OPTIONS]
 
@@ -17,6 +18,9 @@ Options:
                        (for GitHub code scanning). Paths in the log are
                        relative to the git repository root. With --deps,
                        a separate log of dependency findings (see README).
+    --baseline <FILE>  Reporting mode: print only the findings that are not in
+                       FILE (a log from an earlier --sarif run), say whether
+                       the scan is complete, and exit 0 either way.
     --unresolved       Also note each call whose checked safety requirements
                        are proven but whose contract has preconditions san
                        does not check. Not with --deps.
@@ -57,6 +61,7 @@ fn find_san_driver() -> Option<PathBuf> {
 struct Args {
     sarif: Option<PathBuf>,
     unresolved: bool,
+    baseline: Option<PathBuf>,
     /// Dependency mode (`--deps`, `--dep`).
     deps: Option<deps::DepsArgs>,
     help: bool,
@@ -118,6 +123,10 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
             deps_options = true;
             continue;
         }
+        if let Some(path) = option_value("--baseline", arg, &mut it) {
+            out.baseline = Some(PathBuf::from(path?));
+            continue;
+        }
         let sarif = if arg == "--sarif" {
             Some(it.next().map(String::as_str).unwrap_or(""))
         } else {
@@ -142,6 +151,9 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     }
     if out.unresolved && deps_mode {
         return Err("`--unresolved` does not work with `--deps`".into());
+    }
+    if out.baseline.is_some() && (out.sarif.is_none() || deps_mode) {
+        return Err("`--baseline` requires `--sarif` and does not work with `--deps`".into());
     }
     out.deps = deps_mode.then_some(deps);
     Ok(out)
@@ -437,6 +449,9 @@ fn run(args: &Args) -> i32 {
         return deps::run(&args.cargo, args.sarif.as_deref(), deps, &driver);
     }
 
+    // Read before anything is written: `--sarif` may name the same file.
+    let baseline = args.baseline.as_deref().map(baseline::Baseline::read);
+
     // For SARIF, san-driver drops per-crate findings into a fresh directory.
     // The directory name is tracked in each crate's dep-info, so a new one
     // also forces cargo to re-analyze every workspace crate. The repository
@@ -515,11 +530,15 @@ fn run(args: &Args) -> i32 {
         san_sarif::ROOT_ENV,
         san_sarif::EXCLUDE_ENV,
         san_sarif::UNRESOLVED_ENV,
+        san_sarif::QUIET_ENV,
     ] {
         cmd.env_remove(var);
     }
     if args.unresolved {
         cmd.env(san_sarif::UNRESOLVED_ENV, "1");
+    }
+    if args.baseline.is_some() {
+        cmd.env(san_sarif::QUIET_ENV, "1");
     }
     cmd.envs(sarif_env.iter().cloned());
 
@@ -562,6 +581,12 @@ fn run(args: &Args) -> i32 {
             scope = scope.exclude(target).keep_tracked(tracked.iter().cloned());
         }
         let mut info = san_sarif::RunInfo::default();
+        if !status.success() {
+            let problem = "`cargo check` failed, so not every crate was analyzed";
+            info.execution_successful = false;
+            info.notifications
+                .push((san_sarif::Level::Error, problem.to_string()));
+        }
         if check_units {
             let expected_env = {
                 let get = |k: &str| {
@@ -654,10 +679,26 @@ fn run(args: &Args) -> i32 {
             }
             Err(e) => {
                 eprintln!("error: {e}");
+                info.execution_successful = false;
+                info.notifications.push((san_sarif::Level::Error, e));
                 if code == 0 {
                     code = 1;
                 }
             }
+        }
+        if let Some(baseline) = &baseline {
+            let mut incomplete: Vec<String> = info
+                .notifications
+                .iter()
+                .map(|(_, text)| text.clone())
+                .collect();
+            let records = san_sarif::collect_records(&dir.0).unwrap_or_else(|e| {
+                incomplete.push(format!("could not read the findings: {e}"));
+                Vec::new()
+            });
+            baseline::report(baseline, &records, &scope, incomplete);
+            // Reporting only: neither findings nor an incomplete scan fail.
+            return 0;
         }
     }
     code
@@ -679,6 +720,7 @@ mod tests {
             Args {
                 sarif: None,
                 unresolved: false,
+                baseline: None,
                 deps: None,
                 help: false,
                 cargo: s(&["--all-targets", "-p", "foo"])

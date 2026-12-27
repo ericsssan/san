@@ -433,6 +433,8 @@ fn report(name: &str, unsafe_exprs: u64, levels: &[Level]) -> DepReport {
                 rule_id: "box_from_raw".into(),
                 level,
                 message: "msg".into(),
+                id: String::new(),
+                detail: String::new(),
             })
             .collect(),
     }

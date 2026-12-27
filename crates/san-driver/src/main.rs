@@ -1,6 +1,7 @@
 #![feature(rustc_private)]
 
 extern crate rustc_driver;
+extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
@@ -87,9 +88,13 @@ impl Callbacks for SanCallbacks {
         let sm = tcx.sess.source_map();
         // In dependency mode cargo san prints the findings itself, per
         // dependency, from the records written below.
-        let quiet = self.dep.is_some();
+        // With a baseline it prints only the new ones, the same way.
+        let quiet = self.dep.is_some()
+            || (env::var_os(san_sarif::QUIET_ENV).is_some()
+                && env::var_os(san_sarif::FINDINGS_DIR_ENV).is_some());
         let snapshot_diagnostics = env::var_os(SNAPSHOT_DIAGNOSTICS_ENV).is_some();
-        for f in findings.iter().filter(|_| !quiet) {
+        for d in findings.iter().filter(|_| !quiet) {
+            let f = &d.finding;
             let message = if snapshot_diagnostics {
                 let severity = match f.severity {
                     san::Severity::Error => "error",
@@ -105,15 +110,28 @@ impl Callbacks for SanCallbacks {
                 let loc = sm.span_to_diagnostic_string(f.span);
                 eprintln!("warning[san::{}]: {message}", f.rule_id);
                 eprintln!("  --> {loc}");
+                eprintln!("  = note: id {}", d.id);
+                for line in &d.detail {
+                    eprintln!("  = note: {line}");
+                }
             } else {
-                dcx.span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
+                let mut diag =
+                    dcx.struct_span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
+                add_explanation(&mut diag, d);
+                diag.emit();
             }
         }
         // Notes, not warnings: they are no findings, stay out of the SARIF log
         // and cannot change the exit code.
         if list_unresolved {
-            for u in &unresolved {
-                dcx.span_note(u.span, format!("[san::{}] unresolved: {}", u.rule_id, u.message));
+            for d in &unresolved {
+                let u = &d.finding;
+                let mut diag = dcx.struct_span_note(
+                    u.span,
+                    format!("[san::{}] unresolved: {}", u.rule_id, u.message),
+                );
+                add_explanation(&mut diag, d);
+                diag.emit();
             }
             dcx.note(format!(
                 "san: {} call(s) with unresolved contract obligations in crate `{}`; \
@@ -146,6 +164,21 @@ impl Callbacks for SanCallbacks {
     }
 }
 
+/// The identifier and explanation under a printed diagnostic.
+fn add_explanation(
+    diag: &mut rustc_errors::Diag<'_>,
+    d: &san::identity::Diagnostic,
+) {
+    diag.note(format!("id {}", d.id));
+    for line in &d.detail {
+        if line.starts_with("verify") {
+            diag.help(line.clone());
+        } else {
+            diag.note(line.clone());
+        }
+    }
+}
+
 /// `scope` minus this crate's `OUT_DIR`, if it has one.
 fn with_out_dir(scope: san_sarif::SourceScope) -> san_sarif::SourceScope {
     match env::var_os("OUT_DIR") {
@@ -158,7 +191,7 @@ fn with_out_dir(scope: san_sarif::SourceScope) -> san_sarif::SourceScope {
 /// to a record file in `dir` (named after `stem`) for `cargo san` to merge.
 fn write_sarif_records(
     tcx: TyCtxt<'_>,
-    findings: &[san::Finding],
+    findings: &[san::identity::Diagnostic],
     dir: &Path,
     stem: &str,
     scope: Option<&san_sarif::SourceScope>,
@@ -166,7 +199,8 @@ fn write_sarif_records(
     let cwd = env::current_dir().unwrap_or_default();
     let records: Vec<_> = findings
         .iter()
-        .filter_map(|f| {
+        .filter_map(|d| {
+            let f = &d.finding;
             let (path, span) = locate(tcx, f.span, &cwd, scope)?;
             let sm = tcx.sess.source_map();
             let lo = sm.lookup_char_pos(span.lo());
@@ -184,6 +218,8 @@ fn write_sarif_records(
                     san::Severity::Info => san_sarif::Level::Note,
                 },
                 message: f.message.clone(),
+                id: d.id.clone(),
+                detail: d.detail.join("\n"),
             })
         })
         .collect();

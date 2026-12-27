@@ -265,6 +265,63 @@ pointer is handed to `Box::from_raw`. Severities are **Error / Warning / Info**;
 this is san's severity (and the SARIF level), and every finding, Error
 included, is printed as a compiler warning.
 
+## Reviewing findings
+
+Every printed finding and `--unresolved` note carries an identifier:
+
+```
+warning: [san::vec_set_len] `set_len` — new_len must be <= capacity(); ...
+ --> src/lib.rs:9:9
+  |
+9 |         v.set_len(new_len);
+  |         ^^^^^^^^^^^^^^^^^^
+  |
+  = note: id san1-083c9fd227ec2daf
+  = note: requires `cap`: new_len <= self.capacity() (not proven on every path to this call)
+  = note: fact: new_len is `new_len`, a `usize`
+  = note: fact: self is `v`, a `&mut std::vec::Vec<i32>`
+  = help: verify that `new_len <= self.capacity()` holds here with new_len = `new_len`, self = `v`
+  = help: verify (san does not check this): every element in old_len..new_len must be initialised; ...
+```
+
+Findings of a [safety contract](#safety-contracts) also list each requirement
+and whether it was proven, what is known about the arguments, and what is left
+for you to verify. Other findings have only the identifier. In SARIF the
+explanation is part of the result's message, and the identifier is in
+`partialFingerprints` under `sanFindingId/v1`.
+
+The identifier does not depend on line numbers. It is computed from the
+package, crate and file, the rule and contract, the enclosing item, and the
+flagged source text without whitespace. It changes when you rename or move the
+file or the item, or edit the flagged expression. Identical calls in one item
+are numbered in source order, so adding a copy above another makes the last one
+the new identifier.
+
+### Reporting only new findings
+
+Record a baseline once, keep it (for example, commit it), and compare later
+runs with it:
+
+```sh
+cargo san --workspace --all-targets --sarif san-baseline.sarif
+cargo san --workspace --all-targets --sarif san.sarif --baseline san-baseline.sarif
+```
+
+With `--baseline`, compiler warnings from san are replaced by a report of the
+findings the baseline does not have (and those that went from warning to
+error), and the exit status is 0 whatever is found. The log given to `--sarif`
+still has every finding. A scan that could not analyze everything, for example
+because the crate does not compile, also exits 0: it says `san: scan
+INCOMPLETE` with the reason, adds a warning annotation under GitHub Actions, and
+marks the log `executionSuccessful: false`. Do not read a green job alone as a
+finished scan, or record a baseline from an incomplete one. "Complete" covers
+the targets and features the command selected, not the rest of the project.
+
+In the [workflow below](#running-it-in-github-actions), add
+`--baseline san-baseline.sarif` to the `Run san` step. Anyone who can change
+the baseline or the build can hide a finding, and the report is printed to the
+job log, which is public for a public repository.
+
 ## SARIF output & GitHub code scanning
 
 `cargo san --sarif <FILE>` writes every finding to a

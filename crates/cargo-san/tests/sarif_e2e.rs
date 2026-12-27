@@ -404,3 +404,133 @@ fn forced_scope_env_fails_the_run() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// Two identical unproven calls, one in a method, one in a macro, and an impl.
+const IDENTITY_RS: &str = r#"
+pub struct Buf(Vec<u8>);
+
+impl Buf {
+    pub unsafe fn grow(&mut self, n: usize) {
+        unsafe {
+            self.0.set_len(n);
+            self.0.set_len(n);
+        }
+    }
+}
+
+macro_rules! shrink {
+    ($v:expr, $n:expr) => {
+        unsafe { $v.set_len($n) }
+    };
+}
+
+pub fn via_macro(v: &mut Vec<u8>, n: usize) {
+    shrink!(v, n)
+}
+
+pub struct Shared<T>(*mut T);
+unsafe impl<T> Send for Shared<T> {}
+"#;
+
+/// `(identifier, line, message)` of each result, sorted by line.
+fn identities(log: &serde_json::Value) -> Vec<(String, u64, String)> {
+    let mut out: Vec<_> = log["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["partialFingerprints"]["sanFindingId/v1"].as_str().unwrap().to_string(),
+                r["locations"][0]["physicalLocation"]["region"]["startLine"].as_u64().unwrap(),
+                r["message"]["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    out.sort_by_key(|r| r.1);
+    out
+}
+
+#[test]
+fn identifiers_survive_line_shifts_and_baseline_reports_new_findings() {
+    if !require_driver() {
+        return;
+    }
+    let repo = temp_dir("identity");
+    let demo = repo.join("crates/demo");
+    fs::create_dir_all(demo.join("src")).unwrap();
+    fs::write(
+        demo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n",
+    )
+    .unwrap();
+    let lib = demo.join("src/lib.rs");
+    fs::write(&lib, IDENTITY_RS).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .args(["san", "--manifest-path", "crates/demo/Cargo.toml"])
+            .args(args)
+            .env_remove("GITHUB_ACTIONS")
+            .env("CARGO_TERM_COLOR", "never")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), stderr)
+    };
+    let log = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(repo.join(name)).unwrap()).unwrap()
+    };
+
+    let (ok, stderr) = run(&["--sarif", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    let base = identities(&log("base.sarif"));
+    let ids: std::collections::BTreeSet<_> = base.iter().map(|r| r.0.clone()).collect();
+    assert!(base.len() >= 4, "{base:?}");
+    assert_eq!(ids.len(), base.len(), "identifiers are unique: {base:?}");
+    assert!(
+        base.iter().any(|r| r.2.contains("requires `cap`: new_len <= self.capacity()")
+            && r.2.contains("verify that")),
+        "{base:?}"
+    );
+
+    // Unrelated lines and an unrelated impl above: same identifiers.
+    let shifted = format!("\n\npub struct Other;\nimpl Other {{}}\n{IDENTITY_RS}");
+    fs::write(&lib, &shifted).unwrap();
+    let (ok, stderr) = run(&["--sarif", "shifted.sarif", "--baseline", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    let moved = identities(&log("shifted.sarif"));
+    assert_eq!(
+        base.iter().map(|r| &r.0).collect::<Vec<_>>(),
+        moved.iter().map(|r| &r.0).collect::<Vec<_>>(),
+        "{base:?}\n{moved:?}"
+    );
+    assert_ne!(base[0].1, moved[0].1);
+    assert!(stderr.contains("san: 0 new finding(s)"), "{stderr}");
+    assert!(stderr.contains("san: scan complete"), "{stderr}");
+    assert!(!stderr.contains("warning: [san::"), "{stderr}");
+
+    // A new finding is the only one printed, and the exit status stays 0.
+    let added = format!("{shifted}\npub fn fresh(v: &mut Vec<u8>, k: usize) {{ unsafe {{ v.set_len(k) }} }}\n");
+    fs::write(&lib, added).unwrap();
+    let (ok, stderr) = run(&["--sarif", "added.sarif", "--baseline", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("san: 1 new finding(s)"), "{stderr}");
+    assert_eq!(stderr.matches("new: warning [san::").count(), 1, "{stderr}");
+    assert!(stderr.contains("new_len = `k`"), "{stderr}");
+
+    // A crate that does not compile is an incomplete scan, not a clean one.
+    fs::write(&lib, "pub fn broken() -> u8 { \"\" }\n").unwrap();
+    let (ok, stderr) = run(&["--sarif", "broken.sarif", "--baseline", "base.sarif"]);
+    assert!(ok, "reporting mode exits 0: {stderr}");
+    assert!(stderr.contains("san: scan INCOMPLETE"), "{stderr}");
+    assert!(!stderr.contains("scan complete"), "{stderr}");
+    assert_eq!(
+        log("broken.sarif")["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+    // Without a baseline it still fails.
+    let (ok, stderr) = run(&["--sarif", "broken.sarif"]);
+    assert!(!ok, "{stderr}");
+
+    fs::remove_dir_all(&repo).unwrap();
+}
