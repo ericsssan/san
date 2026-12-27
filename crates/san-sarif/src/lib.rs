@@ -51,7 +51,8 @@ pub fn printable(text: &str) -> String {
             out.push(c);
         }
     }
-    out
+    // GitHub Actions reads `##[command]` anywhere in a line.
+    out.replace("##[", "#\\u{23}[")
 }
 
 /// Key of a finding's identifier in a SARIF result's `partialFingerprints`.

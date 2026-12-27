@@ -193,10 +193,11 @@ mod tests {
         let scope = SourceScope::new(Path::new(env!("CARGO_MANIFEST_DIR")));
         let mut r = record(&file, "a", Level::Warning);
         r.message = "x\u{1b}[2J\r\n::error::y".into();
-        r.detail = "fact: \u{202e}z\u{7}".into();
+        r.detail = "fact: \u{202e}z\u{7} a ###[stop-commands]x ##[add-mask]y".into();
         let report = Baseline::default().compare(&[r], &scope, &[]);
         let raw = |c: char| c != '\n' && (c.is_control() || c == '\u{202e}');
         assert!(!report.chars().any(raw), "{report:?}");
+        assert!(!report.contains("##["), "{report}");
         assert!(!report.lines().any(|l| l.trim_start().starts_with("::")), "{report}");
     }
 
