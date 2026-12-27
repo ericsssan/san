@@ -147,7 +147,7 @@ impl Callbacks for SanCallbacks {
                 // file the records under the stem cargo san assigned to it.
                 Some(dep) => {
                     let scope = with_out_dir(san_sarif::SourceScope::new(&dep.manifest_dir));
-                    write_sarif_records(tcx, &findings, &dir, &dep.stem, Some(&scope));
+                    write_sarif_records(tcx, &findings, &dir, &dep.stem, Some(&scope), false);
                 }
                 None => {
                     // Repository root minus cargo's target dir; this crate's
@@ -156,7 +156,7 @@ impl Callbacks for SanCallbacks {
                     // unusual.
                     let scope = san_sarif::SourceScope::from_env().map(with_out_dir);
                     let stem = tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).to_string();
-                    write_sarif_records(tcx, &findings, &dir, &stem, scope.as_ref());
+                    write_sarif_records(tcx, &findings, &dir, &stem, scope.as_ref(), true);
                 }
             }
         }
@@ -189,28 +189,39 @@ fn with_out_dir(scope: san_sarif::SourceScope) -> san_sarif::SourceScope {
 
 /// Resolve each finding to an absolute file + 1-based region and append them
 /// to a record file in `dir` (named after `stem`) for `cargo san` to merge.
+/// With `keep_unlocated`, a finding without a source file is recorded with an
+/// empty path instead of dropped, so a baseline comparison still sees it.
 fn write_sarif_records(
     tcx: TyCtxt<'_>,
     findings: &[san::identity::Diagnostic],
     dir: &Path,
     stem: &str,
     scope: Option<&san_sarif::SourceScope>,
+    keep_unlocated: bool,
 ) {
     let cwd = env::current_dir().unwrap_or_default();
     let records: Vec<_> = findings
         .iter()
         .filter_map(|d| {
             let f = &d.finding;
-            let (path, span) = locate(tcx, f.span, &cwd, scope)?;
             let sm = tcx.sess.source_map();
-            let lo = sm.lookup_char_pos(span.lo());
-            let hi = sm.lookup_char_pos(span.hi());
+            let (path, [start_line, start_column, end_line, end_column]) =
+                match locate(tcx, f.span, &cwd, scope) {
+                    Some((path, span)) => {
+                        let lo = sm.lookup_char_pos(span.lo());
+                        let hi = sm.lookup_char_pos(span.hi());
+                        let region = [lo.line, lo.col.0 + 1, hi.line, hi.col.0 + 1];
+                        (path, region.map(|n| n as u32))
+                    }
+                    None if keep_unlocated => (PathBuf::new(), [0; 4]),
+                    None => return None,
+                };
             Some(san_sarif::Record {
                 path,
-                start_line: lo.line as u32,
-                start_column: lo.col.0 as u32 + 1,
-                end_line: hi.line as u32,
-                end_column: hi.col.0 as u32 + 1,
+                start_line,
+                start_column,
+                end_line,
+                end_column,
                 rule_id: f.rule_id.to_string(),
                 level: match f.severity {
                     san::Severity::Error => san_sarif::Level::Error,
@@ -219,6 +230,7 @@ fn write_sarif_records(
                 },
                 message: f.message.clone(),
                 id: d.id.clone(),
+                uses: d.uses.clone(),
                 detail: d.detail.join("\n"),
             })
         })

@@ -526,10 +526,17 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
     // crate's source map, so (lo, hi) identifies a unique source location.
     // One position can apply several contracts of a rule (a macro used on a
     // `str` and on a slice), whose preconditions differ.
-    let mut seen = std::collections::HashSet::new();
-    findings.retain(|(contract, f)| {
+    //
+    // The merged spans are kept: each macro expansion among them is one use.
+    let position = |contract: &Option<contracts::eval::Applied>, f: &Finding| {
         let contract = contract.as_ref().map(|a| std::ptr::from_ref(a.contract));
-        seen.insert((f.rule_id, f.span.lo(), f.span.hi(), contract))
+        (f.rule_id, f.span.lo(), f.span.hi(), contract)
+    };
+    let mut copies: std::collections::HashMap<_, Vec<rustc_span::Span>> = Default::default();
+    findings.retain(|(contract, f)| {
+        let spans = copies.entry(position(contract, f)).or_default();
+        spans.push(f.span);
+        spans.len() == 1
     });
     let mut findings = findings;
 
@@ -565,14 +572,17 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
         .into_iter()
         .map(|o| {
             let entry = o.entry();
-            (Some(o.contract().name.as_str()), entry, o.explanation)
+            (Some(o.contract().name.as_str()), entry, o.explanation, Vec::new())
         })
         .collect();
     let findings = findings
         .into_iter()
-        .map(|(applied, f)| match applied {
-            Some(a) => (Some(a.contract.name.as_str()), f, a.explanation),
-            None => (None, f, Vec::new()),
+        .map(|(applied, f)| {
+            let spans = copies.remove(&position(&applied, &f)).unwrap_or_default();
+            match applied {
+                Some(a) => (Some(a.contract.name.as_str()), f, a.explanation, spans),
+                None => (None, f, Vec::new(), spans),
+            }
         })
         .collect();
 

@@ -534,3 +534,106 @@ fn identifiers_survive_line_shifts_and_baseline_reports_new_findings() {
 
     fs::remove_dir_all(&repo).unwrap();
 }
+
+/// Item-like variable names, a `cfg(test)` copy of a call, another use of an
+/// unsafe macro, and build-script output must each show up as new.
+#[test]
+fn baseline_reports_changes_that_keep_an_identifier() {
+    if !require_driver() {
+        return;
+    }
+    let repo = temp_dir("baseline");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n",
+    )
+    .unwrap();
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, repo.join("rust-toolchain.toml")).unwrap();
+    let git = Command::new("git").args(["init", "-q"]).arg(&repo).status();
+    assert!(git.is_ok_and(|s| s.success()), "git init failed");
+    let generated = |n: u32| {
+        format!(
+            "fn main() {{\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    \
+             std::fs::write(format!(\"{{out}}/gen.rs\"), \
+             \"pub unsafe fn g(v: &mut Vec<u8>) {{ unsafe {{ v.set_len({n}) }} }}\").unwrap();\n}}\n"
+        )
+    };
+    fs::write(repo.join("build.rs"), generated(1)).unwrap();
+    let source = |n: u32, extra: &str| {
+        format!(
+            "macro_rules! shrink {{ ($v:expr) => {{ unsafe {{ $v.set_len(9) }} }} }}\n\
+             pub fn one(v: &mut Vec<u8>) {{ shrink!(v) }}\n\
+             pub fn cut(impl_vec: &mut Vec<u8>) {{ unsafe {{ impl_vec.set_len({{ {n} }}) }} }}\n\
+             include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n\
+             #[cfg(not(test))]\n\
+             pub fn twin(v: &mut Vec<u8>) {{ unsafe {{ v.set_len(7) }} }}\n{extra}"
+        )
+    };
+    let lib = repo.join("src/lib.rs");
+    fs::write(&lib, source(1, "")).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .args(["san", "--all-targets"])
+            .args(args)
+            .env_remove("GITHUB_ACTIONS")
+            // Left over from a dependency audit; must not reach the driver.
+            .env("SAN_DEPS_SELECT", "/no/such/selection")
+            .env("CARGO_TERM_COLOR", "never")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), stderr)
+    };
+    let compare = || {
+        let (ok, stderr) = run(&["--sarif", "now.sarif", "--baseline", "base.sarif"]);
+        assert!(ok, "{stderr}");
+        assert!(stderr.contains("san: scan complete"), "{stderr}");
+        stderr
+    };
+
+    let (ok, stderr) = run(&["--sarif", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    let report = compare();
+    assert!(report.contains("san: 0 new finding(s)"), "{report}");
+    assert!(report.contains("compared with the baseline below"), "{report}");
+
+    for (name, text) in [
+        ("item-like receiver", source(2, "")),
+        (
+            "cfg(test) twin",
+            source(1, "#[cfg(test)]\npub fn twin(v: &mut Vec<u8>) { unsafe { v.set_len(7) } }\n"),
+        ),
+        ("macro use", source(1, "pub fn two(v: &mut Vec<u8>) { shrink!(v) }\n")),
+        (
+            "cfg(test) macro use",
+            source(1, "#[cfg(test)]\npub fn two(v: &mut Vec<u8>) { shrink!(v) }\n"),
+        ),
+    ] {
+        fs::write(&lib, text).unwrap();
+        let report = compare();
+        assert!(report.contains("san: 1 new finding(s)"), "{name}: {report}");
+    }
+
+    // Changed build-script output is outside the log but still compared.
+    fs::write(&lib, source(1, "")).unwrap();
+    fs::write(repo.join("build.rs"), generated(2)).unwrap();
+    let report = compare();
+    assert!(report.contains("san: 1 new finding(s)"), "{report}");
+    assert!(report.contains("gen.rs:1:"), "{report}");
+
+    // A log that cannot be written fails the run, and no earlier log stays.
+    let stale = repo.join("stale.sarif");
+    fs::copy(repo.join("base.sarif"), &stale).unwrap();
+    let mut permissions = fs::metadata(&stale).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&stale, permissions).unwrap();
+    let (ok, stderr) = run(&["--sarif", "stale.sarif", "--baseline", "base.sarif"]);
+    assert!(!ok, "{stderr}");
+    assert!(stderr.contains("scan INCOMPLETE"), "{stderr}");
+    assert!(!stale.exists(), "{stderr}");
+
+    fs::remove_dir_all(&repo).unwrap();
+}

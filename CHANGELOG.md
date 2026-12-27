@@ -24,7 +24,8 @@ First release, planned as 0.1.0.
   of contract findings and `--unresolved` notes: requirement, facts about the
   arguments, and what to verify.
 - `cargo san --baseline <FILE>`: report only the findings an earlier SARIF log
-  lacks, show incomplete scans, and exit 0.
+  lacks, counting repeats of an identifier and uses of a macro, show incomplete
+  scans, and exit 0 unless the log cannot be written.
 - Calls are checked the same way in release builds. Code under
   `cfg(debug_assertions)` differs by profile.
 - `cargo san --deps` / `--dep`: audit of dependencies that contain `unsafe`.

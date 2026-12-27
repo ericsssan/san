@@ -435,6 +435,7 @@ fn report(name: &str, unsafe_exprs: u64, levels: &[Level]) -> DepReport {
                 message: "msg".into(),
                 id: String::new(),
                 detail: String::new(),
+                uses: Vec::new(),
             })
             .collect(),
     }

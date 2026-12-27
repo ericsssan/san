@@ -293,9 +293,11 @@ explanation is part of the result's message, and the identifier is in
 The identifier does not depend on line numbers. It is computed from the
 package, crate and file, the rule and contract, the enclosing item, and the
 flagged source text (layout and comments aside). It changes when you rename or move the
-file or the item, or edit the flagged expression. Identical calls in one item
-are numbered in source order, so adding a copy above another makes the last one
-the new identifier.
+file or the item, or edit the flagged expression; a finding on a whole item
+covers only the item's header, so edits to its body do not. Identical calls in
+one item are numbered in source order, so adding a copy above another makes the
+last one the new identifier. The identifier does not include the target or
+`cfg`: a `#[cfg(test)]` copy of a call has the same one as the original.
 
 ### Reporting only new findings
 
@@ -309,13 +311,24 @@ cargo san --workspace --all-targets --sarif san.sarif --baseline san-baseline.sa
 
 With `--baseline`, compiler warnings from san are replaced by a report of the
 findings the baseline does not have (and those that went from warning to
-error), and the exit status is 0 whatever is found. The log given to `--sarif`
-still has every finding. A scan that could not analyze everything, for example
-because the crate does not compile, also exits 0: it says `san: scan
-INCOMPLETE` with the reason, adds a warning annotation under GitHub Actions, and
-marks the log `executionSuccessful: false`. Do not read a green job alone as a
-finished scan, or record a baseline from an incomplete one. "Complete" covers
-the targets and features the command selected, not the rest of the project.
+error). Findings are counted per identifier: a second location with a known
+identifier is new, and so is another use of a macro that already has a finding.
+Which of several like findings is reported as the new one is a best guess.
+
+Reporting mode exits 0 whatever is found, **even when the build or the
+completeness check fails**. Such a scan says `san: scan INCOMPLETE` with the
+reason, adds a warning annotation under GitHub Actions, and marks the log
+`executionSuccessful: false`. Do not read a green job as a finished scan, or
+record a baseline from an incomplete one. It does exit non-zero when it cannot
+do the run itself, for example on a bad option or when the `--sarif` log cannot
+be written; an earlier log at that path is removed then, unless it is the
+baseline. "Complete" covers the targets and features the command selected, not
+the rest of the project.
+
+The log given to `--sarif` has every finding in the repository's sources.
+Findings elsewhere (build-script output, sources outside the repository) have
+no result there; the log keeps only their identifiers, so they are compared
+too. The baseline must be a regular file of at most 64 MiB.
 
 In the [workflow below](#running-it-in-github-actions), add
 `--baseline san-baseline.sarif` to the `Run san` step. Anyone who can change
@@ -467,7 +480,8 @@ jobs:
 
 Findings never change the exit code: they are emitted as compiler warnings.
 `cargo san` exits non-zero when the build fails, or when a `--sarif` or
-`--deps` completeness check fails. Pull requests from forks get a read-only token, so the `upload` job can
+`--deps` completeness check fails. With `--baseline` it exits 0 in
+[both cases](#reporting-only-new-findings). Pull requests from forks get a read-only token, so the `upload` job can
 only publish results for branches in the repository itself. Code scanning on
 private repositories requires GitHub Code Security.
 

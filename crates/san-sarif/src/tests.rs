@@ -14,6 +14,7 @@ fn rec(path: &Path, line: u32, rule: &str, level: Level, msg: &str) -> Record {
         message: msg.to_string(),
         id: String::new(),
         detail: String::new(),
+        uses: Vec::new(),
     }
 }
 
@@ -49,10 +50,11 @@ fn record_line_round_trip() {
         message: "multi\nline \\ message\twith tab and ünïcödé \"quotes\"".into(),
         id: "san1-00".into(),
         detail: "one\ntwo".into(),
+        uses: vec!["san1-01".into(), "san1-02".into()],
     };
     let line = r.to_line();
     assert!(!line.contains('\n'));
-    assert_eq!(line.split('\t').count(), 10);
+    assert_eq!(line.split('\t').count(), 11);
     assert_eq!(Record::from_line(&line), Some(r));
 }
 
@@ -61,11 +63,11 @@ fn malformed_record_lines_are_rejected() {
     for bad in [
         "",
         "rule\twarning\t/p\t1\t1\t1",
-        "rule\tbogus\t/p\t1\t1\t1\t2\tmsg\t\t",
-        "rule\twarning\t/p\tx\t1\t1\t2\tmsg\t\t",
-        "rule\twarning\t/p\t1\t1\t1\t2\tmsg\ti\td\textra",
-        "\twarning\t/p\t1\t1\t1\t2\tmsg\t\t",
-        "rule\twarning\t/p\t1\t1\t1\t2\tbad escape \\q\t\t",
+        "rule\tbogus\t/p\t1\t1\t1\t2\tmsg\t\t\t",
+        "rule\twarning\t/p\tx\t1\t1\t2\tmsg\t\t\t",
+        "rule\twarning\t/p\t1\t1\t1\t2\tmsg\ti\td\tu\textra",
+        "\twarning\t/p\t1\t1\t1\t2\tmsg\t\t\t",
+        "rule\twarning\t/p\t1\t1\t1\t2\tbad escape \\q\t\t\t",
     ] {
         assert_eq!(Record::from_line(bad), None, "{bad:?}");
     }

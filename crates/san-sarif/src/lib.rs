@@ -20,7 +20,7 @@
 pub mod deps;
 pub mod rules;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, Write};
@@ -125,6 +125,8 @@ pub struct Record {
     pub id: String,
     /// Explanation for a maintainer, one item per line (may be empty).
     pub detail: String,
+    /// One key per macro expansion reaching this finding; empty outside macros.
+    pub uses: Vec<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -169,7 +171,7 @@ impl Record {
     /// Serialize as one line (without the trailing newline).
     pub fn to_line(&self) -> String {
         format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             escape_field(&self.rule_id),
             self.level.as_sarif(),
             escape_field(&self.path.to_string_lossy()),
@@ -180,6 +182,7 @@ impl Record {
             escape_field(&self.message),
             escape_field(&self.id),
             escape_field(&self.detail),
+            escape_field(&self.uses.join(",")),
         )
     }
 
@@ -196,6 +199,8 @@ impl Record {
         let message = unescape_field(it.next()?)?;
         let id = unescape_field(it.next()?)?;
         let detail = unescape_field(it.next()?)?;
+        let uses = unescape_field(it.next()?)?;
+        let uses = uses.split(',').filter(|u| !u.is_empty()).map(str::to_string).collect();
         if it.next().is_some() || rule_id.is_empty() {
             return None;
         }
@@ -210,6 +215,7 @@ impl Record {
             message,
             id,
             detail,
+            uses,
         })
     }
 }
@@ -315,7 +321,11 @@ pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<P
                     buf.push_str(&r.to_line());
                     buf.push('\n');
                 }
-                f.write_all(buf.as_bytes())?;
+                if let Err(e) = f.write_all(buf.as_bytes()) {
+                    // A partial file would pass for a crate with fewer findings.
+                    let _ = fs::remove_file(&path);
+                    return Err(e);
+                }
                 return Ok(path);
             }
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
@@ -678,6 +688,7 @@ pub fn render_sarif(records: &[Record], scope: &SourceScope, info: &RunInfo) -> 
     // would put the absolute local checkout path into the log. Consumers
     // (GitHub included) resolve it to the repository root.
     s.push_str("      \"columnKind\": \"unicodeCodePoints\",\n");
+    push_omitted(&mut s, records, scope);
 
     // invocation: success flag and notifications (incl. left-out findings)
     let mut notes = info.notifications.clone();
@@ -818,6 +829,14 @@ fn push_result(s: &mut String, r: &Record, rule_index: usize, rel_path: &str) {
             format!("{}\n{}", r.message, r.detail)
         })
     );
+    if !r.uses.is_empty() {
+        let _ = writeln!(
+            s,
+            "          \"occurrenceCount\": {},\n          \"properties\": {{ \"sanUses\": {} }},",
+            r.uses.len(),
+            json_strings(&r.uses)
+        );
+    }
     if !r.id.is_empty() {
         let _ = writeln!(
             s,
@@ -836,6 +855,46 @@ fn push_result(s: &mut String, r: &Record, rule_index: usize, rel_path: &str) {
     );
     s.push_str("              }\n            }\n          ]\n");
     s.push_str("        }");
+}
+
+fn json_strings<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> String {
+    let items: Vec<_> = items.into_iter().map(|s| json_str(s.as_ref())).collect();
+    format!("[{}]", items.join(", "))
+}
+
+/// The run's `properties.sanOmitted`: the identifier and level, but no path, of
+/// each left-out finding, so `--baseline` can compare those too.
+fn push_omitted(s: &mut String, records: &[Record], scope: &SourceScope) {
+    // One entry per location, however many targets found it there.
+    let mut omitted: BTreeMap<_, (Level, BTreeSet<&str>)> = BTreeMap::new();
+    for r in records {
+        if r.id.is_empty() || scope.relative(&r.path).is_some() {
+            continue;
+        }
+        let at = (&r.id, &r.path, r.start_line, r.start_column, r.end_line, r.end_column);
+        let entry = omitted.entry(at).or_insert((r.level, BTreeSet::new()));
+        entry.0 = entry.0.min(r.level);
+        entry.1.extend(r.uses.iter().map(String::as_str));
+    }
+    if omitted.is_empty() {
+        return;
+    }
+    let entries: Vec<_> = omitted
+        .into_iter()
+        .map(|((id, ..), (level, uses))| {
+            format!(
+                "        {{ \"id\": {}, \"level\": {}, \"uses\": {} }}",
+                json_str(id),
+                json_str(level.as_sarif()),
+                json_strings(uses)
+            )
+        })
+        .collect();
+    let _ = writeln!(
+        s,
+        "      \"properties\": {{ \"sanOmitted\": [\n{}\n      ] }},",
+        entries.join(",\n")
+    );
 }
 
 /// `use_after_free` → `UseAfterFree` (SARIF `reportingDescriptor.name`).

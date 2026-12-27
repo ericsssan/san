@@ -20,7 +20,8 @@ Options:
                        a separate log of dependency findings (see README).
     --baseline <FILE>  Reporting mode: print only the findings that are not in
                        FILE (a log from an earlier --sarif run), say whether
-                       the scan is complete, and exit 0 either way.
+                       the scan is complete, and exit 0 either way, even if
+                       the build or the completeness check failed.
     --unresolved       Also note each call whose checked safety requirements
                        are proven but whose contract has preconditions san
                        does not check. Not with --deps.
@@ -419,6 +420,20 @@ fn write_sarif(
         .map_err(|e| format!("failed to write {}: {e}", out.display()))
 }
 
+/// After a failed write, remove `out` so that an earlier run's log, or part of
+/// this one, is not taken for this run's. The baseline is left alone.
+fn discard_stale_log(out: &Path, baseline: Option<&Path>) {
+    if !fs::metadata(out).is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let same = |b: &Path| matches!((fs::canonicalize(b), fs::canonicalize(out)), (Ok(a), Ok(b)) if a == b);
+    if baseline.is_some_and(same) {
+        eprintln!("error: {} is the baseline and was not updated", out.display());
+    } else if let Err(e) = fs::remove_file(out) {
+        eprintln!("error: {} is out of date and could not be removed: {e}", out.display());
+    }
+}
+
 fn main() {
     let mut args: Vec<String> = env::args().collect();
 
@@ -531,6 +546,8 @@ fn run(args: &Args) -> i32 {
         san_sarif::EXCLUDE_ENV,
         san_sarif::UNRESOLVED_ENV,
         san_sarif::QUIET_ENV,
+        // Would switch the driver to dependency mode.
+        san_sarif::deps::SELECT_ENV,
     ] {
         cmd.env_remove(var);
     }
@@ -573,6 +590,7 @@ fn run(args: &Args) -> i32 {
         }
     };
     let mut code = status.code().unwrap_or(1);
+    let mut log_failed = false;
 
     if let Some((out, dir, root, target)) = &sarif {
         // Built after cargo ran, so the target dir exists and canonicalizes.
@@ -671,14 +689,21 @@ fn run(args: &Args) -> i32 {
                 if summary.omitted > 0 {
                     eprintln!(
                         "san: left {} finding(s) out of the SARIF log: their files are \
-                         outside {} or in cargo's target directory (they are still printed above)",
+                         outside {} or in cargo's target directory ({})",
                         summary.omitted,
-                        root.display()
+                        root.display(),
+                        if baseline.is_some() {
+                            "they are compared with the baseline below"
+                        } else {
+                            "they are still printed above"
+                        }
                     );
                 }
             }
             Err(e) => {
                 eprintln!("error: {e}");
+                log_failed = true;
+                discard_stale_log(out, args.baseline.as_deref());
                 info.execution_successful = false;
                 info.notifications.push((san_sarif::Level::Error, e));
                 if code == 0 {
@@ -698,7 +723,8 @@ fn run(args: &Args) -> i32 {
             });
             baseline::report(baseline, &records, &scope, incomplete);
             // Reporting only: neither findings nor an incomplete scan fail.
-            return 0;
+            // A log that was asked for and not written does.
+            return i32::from(log_failed);
         }
     }
     code
