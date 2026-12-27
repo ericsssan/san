@@ -1,6 +1,7 @@
 #![feature(rustc_private)]
 
 extern crate rustc_driver;
+extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
@@ -76,7 +77,7 @@ impl Callbacks for SanCallbacks {
         }
         // Dependency mode prints only findings, so it does not list these.
         let list_unresolved =
-            self.dep.is_none() && env::var_os(san_sarif::UNRESOLVED_ENV).is_some();
+            self.dep.is_none() && san_sarif::env_set(san_sarif::UNRESOLVED_ENV).is_some();
         let san::Report { findings, unresolved } = san::run_checks(tcx, list_unresolved);
         // Emit via span_warn for IDE / normal builds (workspace members).
         // Also emit directly to stderr so findings are visible when cargo
@@ -87,9 +88,14 @@ impl Callbacks for SanCallbacks {
         let sm = tcx.sess.source_map();
         // In dependency mode cargo san prints the findings itself, per
         // dependency, from the records written below.
-        let quiet = self.dep.is_some();
+        // With a baseline it prints only the new ones, the same way.
+        let quiet = self.dep.is_some()
+            || (san_sarif::env_set(san_sarif::QUIET_ENV).is_some()
+                && san_sarif::env_set(san_sarif::FINDINGS_DIR_ENV).is_some());
         let snapshot_diagnostics = env::var_os(SNAPSHOT_DIAGNOSTICS_ENV).is_some();
-        for f in findings.iter().filter(|_| !quiet) {
+        for shown in san::identity::for_display(&findings).iter().filter(|_| !quiet) {
+            let d = shown.diagnostic;
+            let f = &d.finding;
             let message = if snapshot_diagnostics {
                 let severity = match f.severity {
                     san::Severity::Error => "error",
@@ -105,15 +111,31 @@ impl Callbacks for SanCallbacks {
                 let loc = sm.span_to_diagnostic_string(f.span);
                 eprintln!("warning[san::{}]: {message}", f.rule_id);
                 eprintln!("  --> {loc}");
+                for id in &shown.ids {
+                    eprintln!("  = note: id {id}");
+                }
+                for line in &d.detail {
+                    eprintln!("  = note: {line}");
+                }
             } else {
-                dcx.span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
+                let mut diag =
+                    dcx.struct_span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
+                add_explanation(&mut diag, shown);
+                diag.emit();
             }
         }
         // Notes, not warnings: they are no findings, stay out of the SARIF log
         // and cannot change the exit code.
         if list_unresolved {
-            for u in &unresolved {
-                dcx.span_note(u.span, format!("[san::{}] unresolved: {}", u.rule_id, u.message));
+            let unresolved = san::identity::for_display(&unresolved);
+            for shown in &unresolved {
+                let u = &shown.diagnostic.finding;
+                let mut diag = dcx.struct_span_note(
+                    u.span,
+                    format!("[san::{}] unresolved: {}", u.rule_id, u.message),
+                );
+                add_explanation(&mut diag, shown);
+                diag.emit();
             }
             dcx.note(format!(
                 "san: {} call(s) with unresolved contract obligations in crate `{}`; \
@@ -122,14 +144,14 @@ impl Callbacks for SanCallbacks {
                 tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE),
             ));
         }
-        if let Some(dir) = env::var_os(san_sarif::FINDINGS_DIR_ENV) {
+        if let Some(dir) = san_sarif::env_set(san_sarif::FINDINGS_DIR_ENV) {
             let dir = PathBuf::from(dir);
             match &self.dep {
                 // A dependency: prefer locations inside its own package, and
                 // file the records under the stem cargo san assigned to it.
                 Some(dep) => {
                     let scope = with_out_dir(san_sarif::SourceScope::new(&dep.manifest_dir));
-                    write_sarif_records(tcx, &findings, &dir, &dep.stem, Some(&scope));
+                    write_sarif_records(tcx, &findings, &dir, &dep.stem, Some(&scope), false);
                 }
                 None => {
                     // Repository root minus cargo's target dir; this crate's
@@ -138,11 +160,25 @@ impl Callbacks for SanCallbacks {
                     // unusual.
                     let scope = san_sarif::SourceScope::from_env().map(with_out_dir);
                     let stem = tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).to_string();
-                    write_sarif_records(tcx, &findings, &dir, &stem, scope.as_ref());
+                    write_sarif_records(tcx, &findings, &dir, &stem, scope.as_ref(), true);
                 }
             }
         }
         Compilation::Continue
+    }
+}
+
+/// The identifiers and explanation under a printed diagnostic.
+fn add_explanation(diag: &mut rustc_errors::Diag<'_>, shown: &san::identity::Shown<'_>) {
+    for id in &shown.ids {
+        diag.note(format!("id {id}"));
+    }
+    for line in &shown.diagnostic.detail {
+        if line.starts_with("verify") {
+            diag.help(line.clone());
+        } else {
+            diag.note(line.clone());
+        }
     }
 }
 
@@ -156,27 +192,39 @@ fn with_out_dir(scope: san_sarif::SourceScope) -> san_sarif::SourceScope {
 
 /// Resolve each finding to an absolute file + 1-based region and append them
 /// to a record file in `dir` (named after `stem`) for `cargo san` to merge.
+/// With `keep_unlocated`, a finding without a source file is recorded with an
+/// empty path instead of dropped, so a baseline comparison still sees it.
 fn write_sarif_records(
     tcx: TyCtxt<'_>,
-    findings: &[san::Finding],
+    findings: &[san::identity::Diagnostic],
     dir: &Path,
     stem: &str,
     scope: Option<&san_sarif::SourceScope>,
+    keep_unlocated: bool,
 ) {
     let cwd = env::current_dir().unwrap_or_default();
     let records: Vec<_> = findings
         .iter()
-        .filter_map(|f| {
-            let (path, span) = locate(tcx, f.span, &cwd, scope)?;
+        .filter_map(|d| {
+            let f = &d.finding;
             let sm = tcx.sess.source_map();
-            let lo = sm.lookup_char_pos(span.lo());
-            let hi = sm.lookup_char_pos(span.hi());
+            let (path, [start_line, start_column, end_line, end_column]) =
+                match locate(tcx, f.span, &cwd, scope) {
+                    Some((path, span)) => {
+                        let lo = sm.lookup_char_pos(span.lo());
+                        let hi = sm.lookup_char_pos(span.hi());
+                        let region = [lo.line, lo.col.0 + 1, hi.line, hi.col.0 + 1];
+                        (path, region.map(|n| n as u32))
+                    }
+                    None if keep_unlocated => (PathBuf::new(), [0; 4]),
+                    None => return None,
+                };
             Some(san_sarif::Record {
                 path,
-                start_line: lo.line as u32,
-                start_column: lo.col.0 as u32 + 1,
-                end_line: hi.line as u32,
-                end_column: hi.col.0 as u32 + 1,
+                start_line,
+                start_column,
+                end_line,
+                end_column,
                 rule_id: f.rule_id.to_string(),
                 level: match f.severity {
                     san::Severity::Error => san_sarif::Level::Error,
@@ -184,6 +232,9 @@ fn write_sarif_records(
                     san::Severity::Info => san_sarif::Level::Note,
                 },
                 message: f.message.clone(),
+                id: d.id.clone(),
+                detail: d.detail.join("\n"),
+                hidden: d.hidden,
             })
         })
         .collect();
@@ -260,7 +311,7 @@ fn locate(
 /// rustc without analysis. An unreadable selection file analyzes nothing;
 /// cargo san then reports the selected packages as missing.
 fn dependency_mode(args: &[String]) -> Option<Option<SelectedDep>> {
-    let file = env::var_os(san_sarif::deps::SELECT_ENV)?;
+    let file = san_sarif::env_set(san_sarif::deps::SELECT_ENV)?;
     let crate_name = args
         .iter()
         .position(|a| a == "--crate-name")

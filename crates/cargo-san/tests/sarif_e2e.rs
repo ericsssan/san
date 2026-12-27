@@ -404,3 +404,434 @@ fn forced_scope_env_fails_the_run() {
     );
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// Two identical unproven calls, one in a macro, and an impl.
+const IDENTITY_RS: &str = r#"
+pub struct Buf(Vec<u8>);
+
+impl Buf {
+    pub unsafe fn grow(&mut self, n: usize) {
+        unsafe {
+            self.0.set_len(n);
+            self.0.set_len(n);
+        }
+    }
+}
+
+macro_rules! shrink {
+    ($v:expr, $n:expr) => {
+        unsafe { $v.set_len($n) }
+    };
+}
+
+pub fn via_macro(v: &mut Vec<u8>, n: usize) {
+    shrink!(v, n)
+}
+
+pub struct Shared<T>(*mut T);
+unsafe impl<T> Send for Shared<T> {}
+"#;
+
+/// `(identifier, line, message)` of each result, sorted by line.
+fn identities(log: &serde_json::Value) -> Vec<(String, u64, String)> {
+    let mut out: Vec<_> = log["runs"][0]["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["partialFingerprints"]["sanFindingId/v1"].as_str().unwrap().to_string(),
+                r["locations"][0]["physicalLocation"]["region"]["startLine"].as_u64().unwrap(),
+                r["message"]["text"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    out.sort_by_key(|r| r.1);
+    out
+}
+
+#[test]
+fn identifiers_survive_line_shifts_and_baseline_reports_new_findings() {
+    if !require_driver() {
+        return;
+    }
+    let repo = temp_dir("identity");
+    let demo = repo.join("crates/demo");
+    fs::create_dir_all(demo.join("src")).unwrap();
+    fs::write(
+        demo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n",
+    )
+    .unwrap();
+    let lib = demo.join("src/lib.rs");
+    fs::write(&lib, IDENTITY_RS).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .args(["san", "--manifest-path", "crates/demo/Cargo.toml"])
+            .args(args)
+            .env_remove("GITHUB_ACTIONS")
+            .env("CARGO_TERM_COLOR", "never")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), stderr)
+    };
+    let log = |name: &str| -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(repo.join(name)).unwrap()).unwrap()
+    };
+
+    let (ok, stderr) = run(&["--sarif", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    let base = identities(&log("base.sarif"));
+    let ids: std::collections::BTreeSet<_> = base.iter().map(|r| r.0.clone()).collect();
+    assert!(base.len() >= 4, "{base:?}");
+    // The two identical calls in `grow` share one identifier and are counted.
+    assert_eq!(ids.len(), base.len() - 1, "{base:?}");
+    let counts = log("base.sarif")["runs"][0]["properties"]["sanCounts"].clone();
+    let counts = counts.as_array().unwrap();
+    assert!(counts.iter().any(|c| c["id"] == base[0].0.as_str() && c["count"] == 2), "{counts:?}");
+    assert!(
+        base.iter().any(|r| r.2.contains("requires `cap`: new_len <= self.capacity()")
+            && r.2.contains("verify that")),
+        "{base:?}"
+    );
+
+    // Unrelated lines and an unrelated impl above: same identifiers.
+    let shifted = format!("\n\npub struct Other;\nimpl Other {{}}\n{IDENTITY_RS}");
+    fs::write(&lib, &shifted).unwrap();
+    let (ok, stderr) = run(&["--sarif", "shifted.sarif", "--baseline", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    let moved = identities(&log("shifted.sarif"));
+    assert_eq!(
+        base.iter().map(|r| &r.0).collect::<Vec<_>>(),
+        moved.iter().map(|r| &r.0).collect::<Vec<_>>(),
+        "{base:?}\n{moved:?}"
+    );
+    assert_ne!(base[0].1, moved[0].1);
+    assert!(stderr.contains("san: 0 new finding(s)"), "{stderr}");
+    assert!(stderr.contains("san: scan complete"), "{stderr}");
+    assert!(!stderr.contains("warning: [san::"), "{stderr}");
+
+    // A new finding is the only one printed, and the exit status stays 0.
+    let added = format!("{shifted}\npub fn fresh(v: &mut Vec<u8>, k: usize) {{ unsafe {{ v.set_len(k) }} }}\n");
+    fs::write(&lib, added).unwrap();
+    let (ok, stderr) = run(&["--sarif", "added.sarif", "--baseline", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("san: 1 new finding(s)"), "{stderr}");
+    assert_eq!(stderr.matches("new: warning [san::").count(), 1, "{stderr}");
+    assert!(stderr.contains("new_len = `k`"), "{stderr}");
+
+    // A crate that does not compile is an incomplete scan, not a clean one.
+    fs::write(&lib, "pub fn broken() -> u8 { \"\" }\n").unwrap();
+    let (ok, stderr) = run(&["--sarif", "broken.sarif", "--baseline", "base.sarif"]);
+    assert!(ok, "reporting mode exits 0: {stderr}");
+    assert!(stderr.contains("san: scan INCOMPLETE"), "{stderr}");
+    assert!(!stderr.contains("scan complete"), "{stderr}");
+    assert_eq!(
+        log("broken.sarif")["runs"][0]["invocations"][0]["executionSuccessful"],
+        false
+    );
+    // Without a baseline it still fails.
+    let (ok, stderr) = run(&["--sarif", "broken.sarif"]);
+    assert!(!ok, "{stderr}");
+
+    fs::remove_dir_all(&repo).unwrap();
+}
+
+/// Item-like variable names, another use of an unsafe macro, and build-script
+/// output must each show up as new.
+#[test]
+fn baseline_reports_changes_that_keep_an_identifier() {
+    if !require_driver() {
+        return;
+    }
+    let repo = temp_dir("baseline");
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2021\"\n[workspace]\n",
+    )
+    .unwrap();
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, repo.join("rust-toolchain.toml")).unwrap();
+    let git = Command::new("git").args(["init", "-q"]).arg(&repo).status();
+    assert!(git.is_ok_and(|s| s.success()), "git init failed");
+    let generated = |n: u32| {
+        format!(
+            "fn main() {{\n    let out = std::env::var(\"OUT_DIR\").unwrap();\n    \
+             std::fs::write(format!(\"{{out}}/gen.rs\"), \
+             \"pub unsafe fn g(v: &mut Vec<u8>) {{ unsafe {{ v.set_len({n}) }} }}\").unwrap();\n}}\n"
+        )
+    };
+    fs::write(repo.join("build.rs"), generated(1)).unwrap();
+    let source = |n: u32, extra: &str| {
+        format!(
+            "macro_rules! shrink {{ ($v:expr) => {{ unsafe {{ $v.set_len(9) }} }} }}\n\
+             pub fn one(v: &mut Vec<u8>) {{ shrink!(v) }}\n\
+             pub fn cut(impl_vec: &mut Vec<u8>) {{ unsafe {{ impl_vec.set_len({{ {n} }}) }} }}\n\
+             include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n\
+             #[cfg(not(test))]\n\
+             pub fn twin(v: &mut Vec<u8>) {{ unsafe {{ v.set_len(7) }} }}\n{extra}"
+        )
+    };
+    let lib = repo.join("src/lib.rs");
+    fs::write(&lib, source(1, "")).unwrap();
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .args(["san", "--all-targets"])
+            .args(args)
+            .env_remove("GITHUB_ACTIONS")
+            // Left over from a dependency audit; must not reach the driver.
+            .env("SAN_DEPS_SELECT", "/no/such/selection")
+            .env("CARGO_TERM_COLOR", "never")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.success(), stderr)
+    };
+    let compare = || {
+        let (ok, stderr) = run(&["--sarif", "now.sarif", "--baseline", "base.sarif"]);
+        assert!(ok, "{stderr}");
+        assert!(stderr.contains("san: scan complete"), "{stderr}");
+        stderr
+    };
+
+    let (ok, stderr) = run(&["--sarif", "base.sarif"]);
+    assert!(ok, "{stderr}");
+    let report = compare();
+    assert!(report.contains("san: 0 new finding(s)"), "{report}");
+    assert!(report.contains("compared with the baseline below"), "{report}");
+
+    // An identical `cfg(test)` alternative of a function: each target has the
+    // finding once.
+    let twin = "#[cfg(test)]\npub fn twin(v: &mut Vec<u8>) { unsafe { v.set_len(7) } }\n";
+    fs::write(&lib, source(1, twin)).unwrap();
+    let report = compare();
+    assert!(report.contains("san: 0 new finding(s)"), "{report}");
+    assert!(
+        report.contains("san: checked: build script, demo (lib test), demo (lib)\n"),
+        "{report}"
+    );
+
+    for (name, text) in [
+        ("item-like receiver", source(2, "")),
+        ("macro use", source(1, "pub fn two(v: &mut Vec<u8>) { shrink!(v) }\n")),
+        (
+            "cfg(test) macro use",
+            source(1, "#[cfg(test)]\npub fn two(v: &mut Vec<u8>) { shrink!(v) }\n"),
+        ),
+    ] {
+        fs::write(&lib, text).unwrap();
+        let report = compare();
+        assert!(report.contains("san: 1 new finding(s)"), "{name}: {report}");
+    }
+
+    // Changed build-script output is outside the log but still compared.
+    fs::write(&lib, source(1, "")).unwrap();
+    fs::write(repo.join("build.rs"), generated(2)).unwrap();
+    let report = compare();
+    assert!(report.contains("san: 1 new finding(s)"), "{report}");
+    assert!(report.contains("gen.rs:1:"), "{report}");
+
+    // A log that cannot be written fails the run, and no earlier log stays.
+    let stale = repo.join("stale.sarif");
+    fs::copy(repo.join("base.sarif"), &stale).unwrap();
+    let mut permissions = fs::metadata(&stale).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&stale, permissions).unwrap();
+    let (ok, stderr) = run(&["--sarif", "stale.sarif", "--baseline", "base.sarif"]);
+    assert!(!ok, "{stderr}");
+    assert!(stderr.contains("scan INCOMPLETE"), "{stderr}");
+    assert!(!stale.exists(), "{stderr}");
+
+    fs::remove_dir_all(&repo).unwrap();
+}
+
+/// Changes that a comparison by source position or by the flagged text alone
+/// does not see, and one that must not look like a change.
+#[test]
+fn baseline_compares_what_was_analyzed() {
+    if !require_driver() {
+        return;
+    }
+    let base = temp_dir("analyzed");
+    let repo = base.join("repo");
+    let dep = base.join("outside_dep");
+    fs::create_dir_all(dep.join("src")).unwrap();
+    fs::write(
+        dep.join("Cargo.toml"),
+        "[package]\nname = \"outside_dep\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    fs::write(dep.join("src/lib.rs"), DEP_LIB_RS).unwrap();
+    fs::create_dir_all(repo.join("src")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\
+         [dependencies]\noutside_dep = { path = \"../outside_dep\" }\n[workspace]\n",
+    )
+    .unwrap();
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, repo.join("rust-toolchain.toml")).unwrap();
+    fs::write(repo.join("src/frag.rs"), "unsafe { v.set_len(9) }\n").unwrap();
+    let lib = repo.join("src/lib.rs");
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .arg("san")
+            .args(args)
+            .env_remove("GITHUB_ACTIONS")
+            .env("CARGO_TERM_COLOR", "never")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        stderr
+    };
+    let compare = |name: &str, before: &str, after: &str| {
+        fs::write(&lib, before).unwrap();
+        run(&["--sarif", "base.sarif"]);
+        fs::write(&lib, after).unwrap();
+        let report = run(&["--sarif", "now.sarif", "--baseline", "base.sarif"]);
+        assert!(report.contains("san: scan complete"), "{name}: {report}");
+        report
+    };
+
+    let send = |names: &str| {
+        format!(
+            "pub struct A<T>(*mut T);\npub struct B<T>(*mut T);\n\
+             macro_rules! send {{ ($($n:ident),*) => {{ $(unsafe impl<T> Send for $n<T> {{}})* }} }}\n\
+             send!({names});\n"
+        )
+    };
+    let get = |args: &str| {
+        format!(
+            "macro_rules! g {{ ($s:ident, $i:ident) => {{ unsafe {{ *$s.get_unchecked($i) }} }} }}\n\
+             pub fn f(a: &[u8], b: &[u8], i: usize, j: usize) -> u8 {{ g!({args}) }}\n"
+        )
+    };
+    let include = |second: &str| {
+        format!(
+            "pub fn one(v: &mut Vec<u8>) {{ include!(\"frag.rs\") }}\n{second}\n"
+        )
+    };
+    // The same macro use, on a value that is now a surrogate.
+    let raised = |value: &str| {
+        format!(
+            "macro_rules! c {{ ($n:ident) => {{ unsafe {{ char::from_u32_unchecked($n) }} }} }}\n\
+             pub fn f(_m: u32) -> char {{ let n = {value}; c!(n) }}\n"
+        )
+    };
+    let call = |name: &str| {
+        format!(
+            "fn safe(_: u32) {{}}\nunsafe fn danger(_: u32) {{}}\n\
+             pub unsafe fn f(p: *const u32) {{ unsafe {{ {name}(*p) }} }}\n"
+        )
+    };
+    let proof = |guard: &str| {
+        format!(
+            "macro_rules! set {{ ($v:ident, $n:ident) => {{ unsafe {{ $v.set_len($n) }} }} }}\n\
+             pub fn f(n: usize) {{ let mut v = Vec::<u8>::with_capacity(8); \
+             if {guard} {{ set!(v, n) }} }}\n"
+        )
+    };
+    let import = |module: &str| {
+        format!(
+            "mod p {{ pub unsafe fn go() {{}} }}\nmod q {{ pub unsafe fn go() {{}} }}\n\
+             use {module}::go;\npub fn f() {{ unsafe {{ go() }} }}\n\
+             pub fn keep() {{ unsafe {{ p::go(); q::go() }} }}\n"
+        )
+    };
+    let one = "pub fn one(p: *mut u16) -> Box<u16> { outside_dep::ext_reclaim!(p) }\n";
+    let two = "pub fn two(p: *mut u16) -> Box<u16> { outside_dep::ext_reclaim!(p) }\n";
+    let none = |name: &str| format!("pub fn {name}(_: *mut u16) {{}}\n");
+
+    for (name, before, after) in [
+        ("another macro repetition", send("A"), send("A, B")),
+        ("other macro arguments", get("a, i"), get("b, j")),
+        (
+            "second include!",
+            include(""),
+            include("pub fn two(v: &mut Vec<u8>) { include!(\"frag.rs\") }"),
+        ),
+        ("include! twice in one function", include(""), {
+            "pub fn one(v: &mut Vec<u8>) { include!(\"frag.rs\"); include!(\"frag.rs\") }\n".into()
+        }),
+        ("unsafe call on flagged code", call("safe"), call("danger")),
+        ("lost proof", proof("n <= v.capacity()"), proof("n > 0")),
+        ("another import", import("p"), import("q")),
+        (
+            "other crate's macro in another function",
+            format!("{one}{}", none("two")),
+            format!("{}{two}", none("one")),
+        ),
+    ] {
+        let report = compare(name, &before, &after);
+        assert!(!report.contains("san: 0 new finding(s)"), "{name}: {report}");
+        assert!(report.contains("new: "), "{name}: {report}");
+    }
+
+    let report = compare("raised to error", &raised("_m"), &raised("0xD800"));
+    assert!(report.contains("1 raised to error"), "{report}");
+    assert!(report.contains("now an error: error"), "{report}");
+
+    for (name, before, after) in [
+        ("reordered functions", format!("{one}{two}"), format!("{two}{one}")),
+        (
+            "reordered identical calls",
+            format!("{}{}", include(""), none("x")),
+            format!("{}{}", none("x"), include("")),
+        ),
+    ] {
+        let report = compare(name, &before, &after);
+        assert!(report.contains("san: 0 new finding(s), 0 raised"), "{name}: {report}");
+        assert!(report.contains(" 0 in the baseline but not found"), "{name}: {report}");
+    }
+
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// The analyzed repo's `[env]` table cannot turn a plain run's output off.
+#[test]
+fn repo_env_cannot_silence_a_plain_run() {
+    if !require_driver() {
+        return;
+    }
+    let run = |config: &str| {
+        let (base, repo) = tracked_repo_with_dep_macro("plainenv", |_| config.into());
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .arg("san")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&base).unwrap();
+        (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    let forced = |var: &str, value: &str| {
+        format!("{var} = {{ value = \"{value}\", force = true }}\n")
+    };
+    let (ok, stderr) = run(&format!(
+        "[env]\n{}{}{}",
+        forced("SAN_DEPS_SELECT", "/no/such/selection"),
+        forced("SAN_QUIET", "1"),
+        forced("SAN_SARIF_DIR", "/no/such/dir"),
+    ));
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("[san::box_from_raw]"), "{stderr}");
+    // `relative` would turn an emptied value into the repository's path.
+    let relative = |var: &str| format!("{var} = {{ value = \"x\", relative = true }}\n");
+    let (ok, stderr) = run(&format!(
+        "[env]\n{}{}",
+        relative("SAN_DEPS_SELECT"),
+        relative("SAN_QUIET"),
+    ));
+    assert!(ok, "{stderr}");
+    assert!(stderr.contains("[san::box_from_raw]"), "{stderr}");
+    // Cargo cannot merge the plain string form with cargo san's `--config`,
+    // and says so.
+    let (ok, stderr) = run("[env]\nSAN_DEPS_SELECT = \"/no/such/selection\"\n");
+    assert!(!ok, "{stderr}");
+    assert!(stderr.contains("failed to merge key `SAN_DEPS_SELECT`"), "{stderr}");
+}

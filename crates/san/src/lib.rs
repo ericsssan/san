@@ -5,6 +5,7 @@
 #[cfg(test)]
 extern crate rustc_driver;
 extern crate rustc_hir;
+extern crate rustc_lexer;
 #[cfg(test)]
 extern crate rustc_interface;
 extern crate rustc_middle;
@@ -13,13 +14,15 @@ extern crate rustc_span;
 extern crate rustc_target;
 
 use rustc_hir::def::DefKind;
-use rustc_hir::def_id::LOCAL_CRATE;
+use rustc_hir::def_id::{DefId, LOCAL_CRATE, LocalDefId};
 use rustc_middle::mir;
 use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::print::{with_no_trimmed_paths, with_no_visible_paths};
 
 pub mod analysis;
 pub mod checkers;
 pub mod contracts;
+pub mod identity;
 pub mod items;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,11 +61,12 @@ pub trait Checker: Send + Sync {
         tcx: TyCtxt<'tcx>,
         body: &mir::Body<'tcx>,
         flow: &analysis::FlowResults,
-    ) -> Vec<(Option<&'static contracts::Contract>, Finding)> {
+    ) -> Vec<(Option<contracts::eval::Applied>, Finding)> {
         self.check(tcx, body, flow).into_iter().map(|f| (None, f)).collect()
     }
 
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    /// Each finding with the item it is about.
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let _ = tcx;
         Vec::new()
     }
@@ -301,12 +305,58 @@ pub fn is_owned_buffer_accessor(item: &items::Item<'_>) -> bool {
     buffer_accessor || nonnull_transform || raw_ptr_transform || slice_build || fat_ptr_build || raw_waker
 }
 
+/// A finding as a checker emitted it, before it is identified.
+struct Raw {
+    item: DefId,
+    callees: Vec<String>,
+    applied: Option<contracts::eval::Applied>,
+    finding: Finding,
+}
+
+/// The paths of the functions `body` calls at `span`, resolved to the impl
+/// that runs where that is known.
+fn callees<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &mir::Body<'tcx>,
+    span: rustc_span::Span,
+) -> Vec<String> {
+    let typing_env = body.typing_env(tcx);
+    let mut callees: Vec<String> = body
+        .basic_blocks
+        .iter()
+        .filter_map(|block| {
+            let terminator = &block.terminator;
+            if terminator.source_info.span != span {
+                return None;
+            }
+            let (mir::TerminatorKind::Call { func, .. }
+            | mir::TerminatorKind::TailCall { func, .. }) = &terminator.kind
+            else {
+                return None;
+            };
+            let (callee, args) = func.const_fn_def()?;
+            let resolved = rustc_middle::ty::Instance::try_resolve(tcx, typing_env, callee, args)
+                .ok()
+                .flatten()
+                .map(|instance| instance.def_id())
+                // A closure's path holds its number in the enclosing function.
+                .filter(|&id| !tcx.is_closure_like(id))
+                .unwrap_or(callee);
+            Some(with_no_visible_paths!(with_no_trimmed_paths!(tcx.def_path_str(resolved))))
+        })
+        .collect();
+    callees.sort();
+    callees.dedup();
+    callees
+}
+
 /// What [`run_checks`] found in one crate.
 pub struct Report {
-    pub findings: Vec<Finding>,
+    /// Every finding, copies and hidden ones included.
+    pub findings: Vec<identity::Diagnostic>,
     /// Contract preconditions that are neither checked nor named by a finding,
-    /// one entry per call. Empty unless asked for.
-    pub unresolved: Vec<Finding>,
+    /// one entry per call and body. Empty unless asked for.
+    pub unresolved: Vec<identity::Diagnostic>,
 }
 
 pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
@@ -443,7 +493,12 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
 
     // Crate-level (HIR) checks — flow is not applicable here.
     for checker in CHECKERS {
-        findings.extend(checker.check_crate(tcx).into_iter().map(|f| (None, f)));
+        findings.extend(checker.check_crate(tcx).into_iter().map(|(item, finding)| Raw {
+            item: item.to_def_id(),
+            callees: Vec::new(),
+            applied: None,
+            finding,
+        }));
     }
 
     // Per-body MIR checks. Flow is computed once per body and passed to every
@@ -482,12 +537,23 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
         let body = tcx.optimized_mir(def_id);
         let mut flow = analysis::compute_flow(tcx, body, &summaries);
         if list_unresolved {
-            obligations.extend(contracts::eval::obligations(tcx, body, &flow));
+            obligations.extend(
+                contracts::eval::obligations(tcx, body, &flow)
+                    .into_iter()
+                    .map(|o| (def_id, callees(tcx, body, o.span), o)),
+            );
         }
         flow.precond_summaries = Some(std::rc::Rc::clone(&precond_summaries));
         let no_facts = analysis::FlowResults::without_facts(body, &summaries);
         for checker in CHECKERS {
-            findings.extend(checker.check_by_contract(tcx, body, &flow));
+            findings.extend(checker.check_by_contract(tcx, body, &flow).into_iter().map(
+                |(applied, finding)| Raw {
+                    item: def_id,
+                    callees: callees(tcx, body, finding.span),
+                    applied,
+                    finding,
+                },
+            ));
             if !checker.proves_whole_contract() {
                 continue;
             }
@@ -506,60 +572,77 @@ pub fn run_checks(tcx: TyCtxt<'_>, list_unresolved: bool) -> Report {
     // user-written tokens a macro passes through keep their own, non-expansion
     // spans). A derive written in the project itself is the user's code, so
     // its findings stay.
-    findings.retain(|(_, f)| !synthesized_by_macro(tcx, f.span));
+    findings.retain(|r| !synthesized_by_macro(tcx, r.finding.span));
 
     // The backstop stays quiet at a call a whole-contract checker examined
-    // (it either reported the call or proved it safe). Done before the
-    // deduplication below, which would otherwise let an examined copy of a
-    // macro call site stand in for an unexamined one.
-    findings.retain(|(_, f)| f.rule_id != "unsafe_fn_call" || !examined.contains(&f.span));
-
-    // Deduplicate by (rule_id, source position, contract). A single source location is
-    // frequently reached by many MIR bodies — e.g. a `get_unchecked_mut` inside
-    // a `macro_rules!` body is one source span shared by every macro expansion,
-    // and generic helpers are analyzed once per monomorphization. We key on the
-    // span's byte range rather than the `Span` itself because each macro
-    // expansion carries a distinct `SyntaxContext`: the spans render to the same
-    // file:line:col but compare unequal. Byte positions are global within the
-    // crate's source map, so (lo, hi) identifies a unique source location.
-    // One position can apply several contracts of a rule (a macro used on a
-    // `str` and on a slice), whose preconditions differ.
-    let mut seen = std::collections::HashSet::new();
-    findings.retain(|(contract, f)| {
-        let contract = contract.map(std::ptr::from_ref);
-        seen.insert((f.rule_id, f.span.lo(), f.span.hi(), contract))
+    // (it either reported the call or proved it safe).
+    findings.retain(|r| {
+        r.finding.rule_id != "unsafe_fn_call" || !examined.contains(&r.finding.span)
     });
-    let mut findings: Vec<Finding> = findings.into_iter().map(|(_, f)| f).collect();
 
-    // `unsafe_fn_call` is a backstop: it should fire only where no more-specific
-    // checker already spoke. Drop any of its findings whose call-site span
-    // overlaps a finding from another rule (e.g. the `NonNull::as_mut` deref on
-    // the same `L::pointers(p).as_mut()` line). Spans overlap when their byte
-    // ranges intersect; a method-call span typically contains its receiver call.
+    // `unsafe_fn_call` is a backstop: it should be printed only where no
+    // more-specific checker already spoke. Hide any of its findings whose
+    // call-site span overlaps a finding from another rule (e.g. the
+    // `NonNull::as_mut` deref on the same `L::pointers(p).as_mut()` line).
+    // Spans overlap when their byte ranges intersect; a method-call span
+    // typically contains its receiver call. A hidden finding stays in the log
+    // and is compared with the baseline: it may be about another call.
+    //
+    // Nothing else is merged here. Several bodies can reach one source position
+    // (a macro used twice, a file included twice), and each copy is a finding
+    // of its own; they are grouped only where they are shown.
     let mut covered: Vec<(rustc_span::BytePos, rustc_span::BytePos)> = findings
         .iter()
-        .filter(|f| f.rule_id != "unsafe_fn_call")
-        .map(|f| (f.span.lo(), f.span.hi()))
+        .filter(|r| r.finding.rule_id != "unsafe_fn_call")
+        .map(|r| (r.finding.span.lo(), r.finding.span.hi()))
         .collect();
     covered.sort();
-    findings.retain(|f| {
-        if f.rule_id != "unsafe_fn_call" {
-            return true;
-        }
-        let (lo, hi) = (f.span.lo(), f.span.hi());
-        // Keep only if no other-rule span intersects [lo, hi).
-        !covered.iter().any(|&(clo, chi)| clo < hi && lo < chi)
-    });
+    covered.dedup();
 
-    // Unresolved obligations follow the findings' rules for macro code and
-    // repeated source positions. Where another body at the same position got a
-    // finding for the same contract, that finding names them.
-    obligations.retain(|o| !synthesized_by_macro(tcx, o.span));
-    let mut seen: std::collections::HashSet<_> =
-        obligations.iter().filter(|o| !o.proven).map(|o| o.key()).collect();
-    obligations.retain(|o| o.proven && seen.insert(o.key()));
-    obligations.sort_by_key(|o| (o.span.lo(), o.span.hi()));
-    let unresolved = obligations.iter().map(|o| o.entry()).collect();
+    let identities = identity::Identities::new(tcx);
+    let findings = findings
+        .into_iter()
+        .map(|Raw { item, callees, applied, finding }| {
+            let (lo, hi) = (finding.span.lo(), finding.span.hi());
+            let hidden = finding.rule_id == "unsafe_fn_call"
+                && covered.iter().any(|&(clo, chi)| clo < hi && lo < chi);
+            let contract = applied.as_ref().map(|a| a.contract);
+            let (detail, unproven) =
+                applied.map(|a| (a.explanation, a.unproven)).unwrap_or_default();
+            let subject = identity::Subject {
+                item,
+                contract: contract.map(|c| c.name.as_str()),
+                callees: &callees,
+                unproven: &unproven,
+            };
+            let id = identities.id("finding", &finding, &subject);
+            identity::Diagnostic { finding, id, contract, detail, hidden }
+        })
+        .collect();
+
+    // Unresolved obligations follow the findings' rules for macro code. Where
+    // another body at the same position got a finding for the same contract,
+    // that finding names them.
+    obligations.retain(|(_, _, o)| !synthesized_by_macro(tcx, o.span));
+    let reported: std::collections::HashSet<_> =
+        obligations.iter().filter(|(_, _, o)| !o.proven).map(|(_, _, o)| o.key()).collect();
+    obligations.retain(|(_, _, o)| o.proven && !reported.contains(&o.key()));
+    obligations.sort_by_key(|(_, _, o)| (o.span.lo(), o.span.hi()));
+    let unresolved = obligations
+        .into_iter()
+        .map(|(item, callees, o)| {
+            let finding = o.entry();
+            let contract = Some(o.contract());
+            let subject = identity::Subject {
+                item,
+                contract: Some(o.contract().name.as_str()),
+                callees: &callees,
+                unproven: &[],
+            };
+            let id = identities.id("unresolved", &finding, &subject);
+            identity::Diagnostic { finding, id, contract, detail: o.explanation, hidden: false }
+        })
+        .collect();
 
     Report { findings, unresolved }
 }

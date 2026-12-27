@@ -24,7 +24,9 @@
 
 use std::collections::HashMap;
 
+use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{Body, Operand, TerminatorKind};
+use rustc_middle::ty::print::with_no_trimmed_paths;
 use rustc_middle::ty::{self, GenericArgs, Ty, TyCtxt};
 use rustc_span::Spanned;
 
@@ -167,6 +169,23 @@ impl<'a, 'tcx> Call<'a, 'tcx> {
             }
         }
         Interval { lo: Some(lo), hi: hi_known.then_some(hi) }
+    }
+
+    /// What the facts add to the type of parameter `name`: a constant, or a
+    /// range narrower than the type's.
+    fn known_value(&self, name: &str) -> Option<String> {
+        let op = self.arg(name)?;
+        if let Some(v) = self.const_value(op) {
+            return Some(format!("the constant {v}"));
+        }
+        let (min, max) = int_range_of_ty(self.tcx, op.ty(self.body, self.tcx))?;
+        let Interval { lo, hi } = self.param_interval(name);
+        match (lo.filter(|&v| v > min), hi.filter(|&v| v < max)) {
+            (Some(lo), Some(hi)) => Some(format!("known to be in {lo}..={hi}")),
+            (Some(lo), None) => Some(format!("known to be at least {lo}")),
+            (None, Some(hi)) => Some(format!("known to be at most {hi}")),
+            (None, None) => None,
+        }
     }
 
     /// The name of the integer type a contract type name stands for: itself,
@@ -346,13 +365,114 @@ fn evaluate<'tcx>(
     let Some(state) = state else {
         return vec![Outcome::Unknown; contract.requires.len()];
     };
-    let params = super::param_names(tcx, callee, contract)
+    let params = param_indices(tcx, callee, contract);
+    let call = Call { tcx, body, state, args, callee, generic_args, params };
+    contract.requires.iter().map(|r| call.eval(&r.pred)).collect()
+}
+
+fn param_indices(tcx: TyCtxt<'_>, callee: DefId, contract: &Contract) -> HashMap<String, usize> {
+    super::param_names(tcx, callee, contract)
         .into_iter()
         .enumerate()
         .map(|(i, n)| (n, i))
-        .collect();
-    let call = Call { tcx, body, state, args, callee, generic_args, params };
-    contract.requires.iter().map(|r| call.eval(&r.pred)).collect()
+        .collect()
+}
+
+/// What a maintainer needs to assess one call: each requirement with its
+/// outcome, what is known about the arguments it mentions, and what is left to
+/// verify by hand (the lines starting with `verify`).
+fn explain<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    state: Option<&BlockState>,
+    contract: &'static Contract,
+    callee: DefId,
+    generic_args: GenericArgs<'tcx>,
+    args: &[Spanned<Operand<'tcx>>],
+    outcomes: &[Outcome],
+) -> Vec<String> {
+    let params = param_indices(tcx, callee, contract);
+    let call = state.map(|state| Call {
+        tcx,
+        body,
+        state,
+        args,
+        callee,
+        generic_args,
+        params: params.clone(),
+    });
+    let source = |name: &str| -> Option<String> {
+        let arg = args.get(*params.get(name)?)?;
+        let text = tcx.sess.source_map().span_to_snippet(arg.span).ok()?;
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        // Quoted into diagnostics: no control or text-direction characters.
+        let text = san_sarif::printable(&text);
+        Some(if text.chars().count() > 80 {
+            format!("{}...", text.chars().take(80).collect::<String>())
+        } else {
+            text
+        })
+    };
+    let mut lines = Vec::new();
+    let mut facts = Vec::new();
+    let mut verify = Vec::new();
+    let mut seen = Vec::new();
+    for (r, outcome) in contract.requires.iter().zip(outcomes) {
+        let status = match outcome {
+            Outcome::Proven => "proven on every path to this call",
+            Outcome::Violated => "violated by this call's arguments",
+            Outcome::Unknown => "not proven on every path to this call",
+        };
+        lines.push(format!("requires `{}`: {} ({status})", r.id, r.src));
+        let mut names = Vec::new();
+        r.pred.params(&mut names);
+        names.dedup();
+        for name in &names {
+            if seen.contains(name) {
+                continue;
+            }
+            seen.push(name.clone());
+            let (Some(text), Some(&i)) = (source(name), params.get(name)) else { continue };
+            let Some(arg) = args.get(i) else { continue };
+            let ty = with_no_trimmed_paths!(arg.node.ty(body, tcx).to_string());
+            let known = call.as_ref().and_then(|c| c.known_value(name));
+            facts.push(format!(
+                "fact: {name} is `{text}`, a `{ty}`{}",
+                known.map(|k| format!(", {k}")).unwrap_or_default()
+            ));
+        }
+        let mut types = Vec::new();
+        r.pred.types(&mut types);
+        types.dedup();
+        for ty in types {
+            if let Some(resolved) = call.as_ref().and_then(|c| c.int_type_name(&ty)) {
+                if resolved != ty {
+                    facts.push(format!("fact: {ty} is `{resolved}` at this call"));
+                }
+            }
+        }
+        if *outcome != Outcome::Proven {
+            let values: Vec<String> = names
+                .iter()
+                .filter_map(|n| source(n).map(|text| format!("{n} = `{text}`")))
+                .collect();
+            let with = if values.is_empty() {
+                String::new()
+            } else {
+                format!(" with {}", values.join(", "))
+            };
+            verify.push(match outcome {
+                Outcome::Violated => format!("verify this call: `{}` cannot hold{with}", r.src),
+                _ => format!("verify that `{}` holds here{with}", r.src),
+            });
+        }
+    }
+    verify.extend(
+        contract.unchecked.iter().map(|u| format!("verify (san does not check this): {u}")),
+    );
+    lines.extend(facts);
+    lines.extend(verify);
+    lines
 }
 
 /// One call to a function whose contract lists preconditions san does not
@@ -363,9 +483,14 @@ pub struct Obligation {
     /// which names the unchecked preconditions.
     pub proven: bool,
     pub span: rustc_span::Span,
+    pub explanation: Vec<String>,
 }
 
 impl Obligation {
+    pub fn contract(&self) -> &'static Contract {
+        self.contract
+    }
+
     /// The contract and source position: equal for the copies of one call in
     /// several bodies, different for two contracts applied at one position.
     pub fn key(&self) -> (*const Contract, rustc_span::BytePos, rustc_span::BytePos) {
@@ -407,10 +532,21 @@ pub fn obligations<'tcx>(
             let state = flow.state_before_terminator(tcx, body, bb);
             let outcomes =
                 evaluate(tcx, body, state.as_ref(), contract, callee, generic_args, args);
+            let explanation = explain(
+                tcx,
+                body,
+                state.as_ref(),
+                contract,
+                callee,
+                generic_args,
+                args,
+                &outcomes,
+            );
             obligations.push(Obligation {
                 contract,
                 proven: outcomes.iter().all(|&o| o == Outcome::Proven),
                 span: terminator.source_info.span,
+                explanation,
             });
         }
     }
@@ -427,7 +563,7 @@ fn check_call<'tcx>(
     generic_args: GenericArgs<'tcx>,
     args: &[Spanned<Operand<'tcx>>],
     span: rustc_span::Span,
-) -> Option<Finding> {
+) -> Option<(Finding, Vec<String>, Vec<String>)> {
     let outcomes = evaluate(tcx, body, state, contract, callee, generic_args, args);
     if outcomes.iter().all(|&o| o == Outcome::Proven) {
         return None;
@@ -451,12 +587,30 @@ fn check_call<'tcx>(
     if !violated.is_empty() {
         message.push_str(&format!(" (this call's arguments violate `{}`)", violated.join("`, `")));
     }
-    Some(Finding {
+    let explanation =
+        explain(tcx, body, state, contract, callee, generic_args, args, &outcomes);
+    let finding = Finding {
         rule_id: contract.rule.as_str(),
         severity: if violated.is_empty() { Severity::Warning } else { Severity::Error },
         span,
         message,
-    })
+    };
+    let unproven = contract
+        .requires
+        .iter()
+        .zip(&outcomes)
+        .filter(|(_, o)| **o != Outcome::Proven)
+        .map(|(r, _)| r.id.clone())
+        .collect();
+    Some((finding, explanation, unproven))
+}
+
+/// The contract a finding reports, and what to tell a maintainer about it.
+pub struct Applied {
+    pub contract: &'static Contract,
+    pub explanation: Vec<String>,
+    /// The ids of the requirements not proven at the call.
+    pub unproven: Vec<String>,
 }
 
 /// Checks every call against the built-in contracts. Registered twice: once
@@ -481,7 +635,7 @@ impl Checker for ContractChecker {
         tcx: TyCtxt<'tcx>,
         body: &Body<'tcx>,
         flow: &FlowResults,
-    ) -> Vec<(Option<&'static Contract>, Finding)> {
+    ) -> Vec<(Option<Applied>, Finding)> {
         let set = ContractSet::std();
         set.debug_validate(tcx);
         let mut findings = Vec::new();
@@ -505,7 +659,9 @@ impl Checker for ContractChecker {
                     args,
                     terminator.source_info.span,
                 );
-                findings.extend(finding.map(|f| (Some(contract), f)));
+                findings.extend(finding.map(|(f, explanation, unproven)| {
+                    (Some(Applied { contract, explanation, unproven }), f)
+                }));
             }
         }
         findings

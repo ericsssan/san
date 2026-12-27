@@ -12,6 +12,9 @@ fn rec(path: &Path, line: u32, rule: &str, level: Level, msg: &str) -> Record {
         rule_id: rule.to_string(),
         level,
         message: msg.to_string(),
+        id: String::new(),
+        detail: String::new(),
+        hidden: false,
     }
 }
 
@@ -29,7 +32,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn parse(records: &[Record], root: &Path) -> Value {
-    let (text, summary) = render_sarif(records, &SourceScope::new(root), &RunInfo::default());
+    let (text, summary) = render_sarif(&[records.to_vec()], &SourceScope::new(root), &RunInfo::default());
     assert_eq!(summary.written + summary.omitted, records.len());
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid JSON ({e}):\n{text}"))
 }
@@ -45,10 +48,13 @@ fn record_line_round_trip() {
         rule_id: "box_from_raw".into(),
         level: Level::Error,
         message: "multi\nline \\ message\twith tab and ünïcödé \"quotes\"".into(),
+        id: "san1-00".into(),
+        detail: "one\ntwo".into(),
+        hidden: true,
     };
     let line = r.to_line();
     assert!(!line.contains('\n'));
-    assert_eq!(line.split('\t').count(), 8);
+    assert_eq!(line.split('\t').count(), 11);
     assert_eq!(Record::from_line(&line), Some(r));
 }
 
@@ -57,11 +63,11 @@ fn malformed_record_lines_are_rejected() {
     for bad in [
         "",
         "rule\twarning\t/p\t1\t1\t1",
-        "rule\tbogus\t/p\t1\t1\t1\t2\tmsg",
-        "rule\twarning\t/p\tx\t1\t1\t2\tmsg",
-        "rule\twarning\t/p\t1\t1\t1\t2\tmsg\textra",
-        "\twarning\t/p\t1\t1\t1\t2\tmsg",
-        "rule\twarning\t/p\t1\t1\t1\t2\tbad escape \\q",
+        "rule\tbogus\t/p\t1\t1\t1\t2\tmsg\t\t\t",
+        "rule\twarning\t/p\tx\t1\t1\t2\tmsg\t\t\t",
+        "rule\twarning\t/p\t1\t1\t1\t2\tmsg\ti\td\tu\textra",
+        "\twarning\t/p\t1\t1\t1\t2\tmsg\t\t\t",
+        "rule\twarning\t/p\t1\t1\t1\t2\tbad escape \\q\t\t\t",
     ] {
         assert_eq!(Record::from_line(bad), None, "{bad:?}");
     }
@@ -93,8 +99,9 @@ fn collect_merges_sorts_and_dedups() {
     )
     .unwrap();
 
-    let got = collect_records(&dir).unwrap();
-    assert_eq!(got, vec![b, a]);
+    let targets = collect_records(&dir).unwrap();
+    assert_eq!(targets.len(), 2);
+    assert_eq!(group(&targets), vec![(b, 1), (a, 1)]);
     assert!(collect_records(&dir.join("missing")).unwrap().is_empty());
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -162,7 +169,7 @@ fn sarif_log_shape() {
     // No absolute local paths anywhere in the log.
     assert!(run.get("originalUriBaseIds").is_none());
     assert!(
-        !render_sarif(&records, &SourceScope::new(&root), &RunInfo::default())
+        !render_sarif(&[records.to_vec()], &SourceScope::new(&root), &RunInfo::default())
             .0
             .contains(root.to_str().unwrap())
     );
@@ -174,8 +181,11 @@ fn sarif_log_shape() {
         .iter()
         .map(|r| r["level"].as_str().unwrap())
         .collect();
-    assert_eq!(levels, ["error", "note", "warning"]);
-    for (res, r) in results.iter().zip(&records) {
+    // Results are sorted by path, whatever order the records come in.
+    assert_eq!(levels, ["note", "error", "warning"]);
+    let mut sorted = records.clone();
+    sorted.sort();
+    for (res, r) in results.iter().zip(&sorted) {
         let idx = res["ruleIndex"].as_u64().unwrap() as usize;
         assert_eq!(rules[idx]["id"], res["ruleId"]);
         assert_eq!(res["ruleId"], r.rule_id.as_str());
@@ -196,7 +206,7 @@ fn sarif_log_shape() {
                 .unwrap()
         })
         .collect();
-    assert_eq!(uris, ["src/main.rs", "crates/x/src/lib.rs", "src/main.rs"]);
+    assert_eq!(uris, ["crates/x/src/lib.rs", "src/main.rs", "src/main.rs"]);
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -208,7 +218,7 @@ fn paths_outside_root_are_omitted() {
         rec(&other.join("lib.rs"), 1, "ptr_read", Level::Warning, "m"),
         rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
     ];
-    let (text, summary) = render_sarif(&records, &SourceScope::new(&root), &RunInfo::default());
+    let (text, summary) = render_sarif(&[records.to_vec()], &SourceScope::new(&root), &RunInfo::default());
     assert_eq!(
         summary,
         Summary {
@@ -458,7 +468,7 @@ fn target_dir_files_are_omitted() {
         ),
     ];
     let scope = SourceScope::new(&root).exclude(&root.join("app/target"));
-    let (text, summary) = render_sarif(&records, &scope, &RunInfo::default());
+    let (text, summary) = render_sarif(&[records.to_vec()], &scope, &RunInfo::default());
     assert_eq!(
         summary,
         Summary {
@@ -543,7 +553,7 @@ fn invocation_reports_success_and_left_out_findings() {
         rec(&other.join("x.rs"), 1, "ptr_read", Level::Warning, "m"),
         rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
     ];
-    let (text, _) = render_sarif(&records, &SourceScope::new(&root), &RunInfo::default());
+    let (text, _) = render_sarif(&[records.to_vec()], &SourceScope::new(&root), &RunInfo::default());
     let v: Value = serde_json::from_str(&text).unwrap();
     let inv = &v["runs"][0]["invocations"][0];
     assert_eq!(inv["executionSuccessful"], true);
@@ -558,7 +568,7 @@ fn invocation_reports_success_and_left_out_findings() {
     );
 
     // Nothing left out and nothing to report: no notifications array.
-    let (text, _) = render_sarif(&records[1..], &SourceScope::new(&root), &RunInfo::default());
+    let (text, _) = render_sarif(&[records[1..].to_vec()], &SourceScope::new(&root), &RunInfo::default());
     let v: Value = serde_json::from_str(&text).unwrap();
     assert!(
         v["runs"][0]["invocations"][0]
@@ -611,7 +621,7 @@ fn record_files_are_listed_with_their_env_stamp() {
     assert_eq!(files[0].env, None);
     assert!(files[1..].iter().all(|f| f.env.as_ref() == Some(&empty)));
     // The header line is not mistaken for a finding.
-    assert_eq!(collect_records(&dir).unwrap().len(), 1);
+    assert_eq!(group(&collect_records(&dir).unwrap()).len(), 1);
     assert_eq!(record_stem("a.b"), "a_b");
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -642,8 +652,8 @@ fn records_are_grouped_by_stem() {
     fs::write(dir.join("selection"), "not a record file\n").unwrap();
     let groups = collect_records_by_stem(&dir).unwrap();
     assert_eq!(groups.len(), 2);
-    assert_eq!(groups["d0_serde"], vec![a, b]);
-    assert!(groups["d1-odd-name"].is_empty());
+    assert_eq!(group(&groups["d0_serde"]), vec![(a, 1), (b, 1)]);
+    assert!(group(&groups["d1-odd-name"]).is_empty());
     fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -656,4 +666,28 @@ fn contract_rules_link_to_the_contract_file() {
     );
     let rule = rules::find("box_from_raw").unwrap();
     assert!(rule_help_uri(rule).ends_with("/crates/san/src/checkers/box_from_raw.rs"));
+}
+
+/// Copies are one result, and `sanCounts` has each identifier's most in any
+/// target, left-out findings included.
+#[test]
+fn copies_are_one_counted_result() {
+    let root = temp_dir("counts");
+    let mut a = rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m");
+    a.id = "san1-a".into();
+    let mut out = rec(Path::new("/no/such.rs"), 1, "ptr_read", Level::Error, "m");
+    out.id = "san1-b".into();
+    let targets = [vec![a.clone(), a.clone(), out], vec![a]];
+    let (text, summary) = render_sarif(&targets, &SourceScope::new(&root), &RunInfo::default());
+    assert_eq!(summary, Summary { written: 1, omitted: 1 });
+    let v: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(v["runs"][0]["results"][0]["occurrenceCount"], 2);
+    assert_eq!(
+        v["runs"][0]["properties"]["sanCounts"],
+        serde_json::json!([
+            { "id": "san1-a", "count": 2, "errors": 0 },
+            { "id": "san1-b", "count": 1, "errors": 1 },
+        ])
+    );
+    fs::remove_dir_all(&root).unwrap();
 }

@@ -531,12 +531,27 @@ pub struct DepReport {
     pub package: Package,
     pub kind: Kind,
     pub unsafe_counts: UnsafeCounts,
-    pub findings: Vec<Record>,
+    /// Every distinct finding with how often it was made, hidden ones included.
+    pub findings: Vec<(Record, usize)>,
 }
 
 impl DepReport {
+    /// The findings as printed and counted: without the hidden ones, and once
+    /// for what reads the same.
+    fn shown(&self) -> Vec<&Record> {
+        let mut shown: Vec<&Record> =
+            self.findings.iter().map(|(r, _)| r).filter(|r| !r.hidden).collect();
+        // The records are sorted, with the identifier after these.
+        shown.dedup_by(|a, b| {
+            (&a.path, a.start_line, a.start_column, a.end_line, a.end_column)
+                == (&b.path, b.start_line, b.start_column, b.end_line, b.end_column)
+                && (&a.rule_id, a.level, &a.message) == (&b.rule_id, b.level, &b.message)
+        });
+        shown
+    }
+
     fn count(&self, level: Level) -> usize {
-        self.findings.iter().filter(|r| r.level == level).count()
+        self.shown().iter().filter(|r| r.level == level).count()
     }
 
     /// Path of `r` relative to the package, if it is inside it.
@@ -557,7 +572,7 @@ pub fn rank(reports: &mut [DepReport]) {
         let key = |r: &DepReport| {
             (
                 std::cmp::Reverse(r.count(Level::Error)),
-                std::cmp::Reverse(r.findings.len()),
+                std::cmp::Reverse(r.shown().len()),
                 std::cmp::Reverse(r.unsafe_counts.total()),
             )
         };
@@ -579,7 +594,7 @@ pub fn render_table(reports: &[DepReport]) -> String {
     let mut quiet = Vec::new();
     for (i, r) in reports.iter().enumerate() {
         let u = &r.unsafe_counts;
-        if u.total() == 0 && r.findings.is_empty() && u.errors == 0 {
+        if u.total() == 0 && r.shown().is_empty() && u.errors == 0 {
             quiet.push(format!(
                 "{} {}{}",
                 r.package.name,
@@ -613,7 +628,7 @@ pub fn render_table(reports: &[DepReport]) -> String {
             u.impls.to_string(),
             u.traits.to_string(),
             u.methods.to_string(),
-            r.findings.len().to_string(),
+            r.shown().len().to_string(),
             r.count(Level::Error).to_string(),
             r.count(Level::Warning).to_string(),
             r.count(Level::Note).to_string(),
@@ -665,14 +680,14 @@ pub fn render_table(reports: &[DepReport]) -> String {
 /// Every finding, grouped by dependency in rank order.
 pub fn render_findings(reports: &[DepReport]) -> String {
     let mut out = String::new();
-    for r in reports.iter().filter(|r| !r.findings.is_empty()) {
+    for r in reports.iter().filter(|r| !r.shown().is_empty()) {
         out.push_str(&format!(
             "\n{} {} ({}):\n",
             r.package.name,
             r.package.version,
             source_description(&r.package)
         ));
-        for f in &r.findings {
+        for f in r.shown() {
             let path = r.relative(f).unwrap_or_else(|| outside_package(&f.path));
             out.push_str(&format!(
                 "  {:<7}  {}:{}:{}  [san::{}] {}\n",
@@ -836,10 +851,12 @@ pub fn render_sarif(reports: &[DepReport], ok: bool, notes: &[(Level, String)]) 
                 "error": r.count(Level::Error),
                 "warning": r.count(Level::Warning),
                 "note": r.count(Level::Note),
-                "total": r.findings.len(),
+                "total": r.shown().len(),
             },
         }));
-        for f in &r.findings {
+        for san_sarif::Entry { record: f, occurrences, grouped } in
+            san_sarif::entries(&r.findings)
+        {
             let rule_index = match used_rules.iter().position(|id| *id == f.rule_id) {
                 Some(i) => i,
                 None => {
@@ -854,6 +871,19 @@ pub fn render_sarif(reports: &[DepReport], ok: bool, notes: &[(Level, String)]) 
                 "message": { "text": f.message },
                 "properties": { "dependency": p.label(), "dependencyKind": r.kind.as_str() },
             });
+            if occurrences > 1 {
+                result["occurrenceCount"] = json!(occurrences);
+            }
+            if !grouped.is_empty() {
+                let grouped: Vec<Value> = grouped
+                    .iter()
+                    .map(|(id, n)| json!({ "id": id, "count": n }))
+                    .collect();
+                result["properties"]["sanGrouped"] = json!(grouped);
+            }
+            if !f.id.is_empty() {
+                result["partialFingerprints"] = json!({ san_sarif::FINGERPRINT_KEY: f.id });
+            }
             if let Some(rel) = r.relative(f) {
                 let start_line = f.start_line.max(1);
                 let start_column = f.start_column.max(1);
@@ -1259,7 +1289,7 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
             package: (*p).clone(),
             kind: kinds.get(&p.id).copied().unwrap_or(Kind::Normal),
             unsafe_counts: count_unsafe(&compiled[i].sources, &p.manifest_dir, &roots[i]),
-            findings: records.remove(&stems[i]).unwrap_or_default(),
+            findings: san_sarif::group(&records.remove(&stems[i]).unwrap_or_default()),
         });
     }
     // After a failed build, "not compiled" says nothing about the graph.
@@ -1306,7 +1336,7 @@ pub fn run(cargo_args: &[String], sarif: Option<&Path>, args: &DepsArgs, driver:
             .and_then(|()| fs::write(path, log));
         match written {
             Ok(()) => {
-                let n: usize = reports.iter().map(|r| r.findings.len()).sum();
+                let n: usize = reports.iter().map(|r| r.shown().len()).sum();
                 eprintln!("san: wrote {n} dependency finding(s) to {}", path.display());
             }
             Err(e) => {

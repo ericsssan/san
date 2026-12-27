@@ -24,13 +24,14 @@
 /// Stable since Rust 1.88. Prior versions required `#![feature(naked_functions)]`.
 use crate::{Checker, Finding, Severity};
 use rustc_hir::def::DefKind;
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::middle::codegen_fn_attrs::CodegenFnAttrFlags;
 use rustc_middle::ty::TyCtxt;
 
 pub struct NakedFn;
 
 impl Checker for NakedFn {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for &local_def_id in tcx.mir_keys(()).iter() {
@@ -48,7 +49,7 @@ impl Checker for NakedFn {
             let fn_name = tcx.def_path_str(def_id);
             let span = tcx.def_span(def_id);
 
-            findings.push(Finding {
+            findings.push((local_def_id, Finding {
                 rule_id: "naked_fn",
                 severity: Severity::Warning,
                 span,
@@ -64,7 +65,7 @@ impl Checker for NakedFn {
                         format!("extern \"{}\" ABI", tcx.fn_sig(def_id).skip_binder().abi().name())
                     }
                 ),
-            });
+            }));
         }
 
         findings

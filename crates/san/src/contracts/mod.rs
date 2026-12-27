@@ -27,6 +27,8 @@ use pred::Pred;
 pub struct Requirement {
     pub id: String,
     pub pred: Pred,
+    /// The predicate as written in the contract file.
+    pub src: String,
     /// Shown when the requirement can't be proven at a call.
     pub msg: String,
 }
@@ -137,7 +139,7 @@ pub fn parse_file(src: &str, file: &str) -> Result<Vec<Contract>, String> {
             }
             let pred = pred::parse(&r.pred)
                 .map_err(|e| format!("{ctx}: requirement `{}`: `{}`: {e}", r.id, r.pred))?;
-            requires.push(Requirement { id: r.id, pred, msg: r.msg });
+            requires.push(Requirement { id: r.id, pred, src: r.pred, msg: r.msg });
         }
         let c = Contract {
             paths: f.paths,

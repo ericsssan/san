@@ -265,6 +265,103 @@ pointer is handed to `Box::from_raw`. Severities are **Error / Warning / Info**;
 this is san's severity (and the SARIF level), and every finding, Error
 included, is printed as a compiler warning.
 
+## Reviewing findings
+
+Every printed finding and `--unresolved` note carries an identifier:
+
+```
+warning: [san::vec_set_len] `set_len` — new_len must be <= capacity(); ...
+ --> src/lib.rs:9:9
+  |
+9 |         v.set_len(new_len);
+  |         ^^^^^^^^^^^^^^^^^^
+  |
+  = note: id san1-6f1d0c8a52b94e3790a4c1d8e2f7b035
+  = note: requires `cap`: new_len <= self.capacity() (not proven on every path to this call)
+  = note: fact: new_len is `new_len`, a `usize`
+  = note: fact: self is `v`, a `&mut std::vec::Vec<i32>`
+  = help: verify that `new_len <= self.capacity()` holds here with new_len = `new_len`, self = `v`
+  = help: verify (san does not check this): every element in old_len..new_len must be initialised; ...
+```
+
+Findings of a [safety contract](#safety-contracts) also list each requirement
+and whether it was proven, what is known about the arguments, and what is left
+for you to verify. Other findings have only the identifier. In SARIF the
+explanation is part of the result's message, and the identifier is in
+`partialFingerprints` under `sanFindingId/v1`.
+
+The identifier does not depend on line numbers. It is computed from the
+package, crate and file, the rule and contract, the analyzed item, the flagged
+source text (layout and comments aside), the macro calls it was expanded from,
+the functions called there and the requirements not proven. It changes when
+you rename or move the file or the item, edit the flagged expression or the
+arguments of such a macro call, make the same text call another function, or
+change which requirements are proven. A finding on a whole item covers only the
+item's header, so edits to its body do not change it. Findings that agree on
+all of these, such as identical calls in one item, share an identifier and are
+counted. The identifier does not include the target or `cfg`.
+
+A position that several findings share, such as one inside a macro used twice,
+is printed once, with each of their identifiers.
+
+### Reporting only new findings
+
+Record a baseline once, keep it (for example, commit it), and compare later
+runs with it:
+
+```sh
+cargo san --workspace --all-targets --sarif san-baseline.sarif
+cargo san --workspace --all-targets --sarif san.sarif --baseline san-baseline.sarif
+```
+
+With `--baseline`, compiler warnings from san are replaced by a report of the
+findings the baseline does not have (and those that went from warning to
+error). Findings are counted per identifier, each copy a macro or an `include!`
+makes included. A target's count is compared as a whole, and where several
+targets have one identifier, the largest count of any of them is used. Which of
+several like findings is reported as the new one is a best guess.
+
+The `unsafe_fn_call` backstop is not printed where another rule reports the same
+code, but its findings there are still in the log and compared. So another
+function called around a flagged expression is reported only if a rule flags that
+call: `unsafe_fn_call` says nothing about some calls to `unsafe fn`, depending on
+what the analysis knows about their arguments.
+
+The comparison does not see:
+
+- one finding removed and an identical one (same identifier) added: in the same
+  item, the count stays the same;
+- a change inside an item that has a finding on the item as a whole (such as
+  `unsafe impl Send`), or a change elsewhere that makes flagged code less safe
+  without changing what is listed above;
+- identical alternatives of one item under different `cfg`s, each compiled by a
+  different target: they count once;
+- code that was not compiled: items behind features or `cfg`s the command did
+  not select, and tests without `--all-targets`. The report names the targets
+  that were checked (`san: checked: ...`), not the features.
+
+Reporting mode exits 0 whatever is found, **even when the build or the
+completeness check fails**. Such a scan says `san: scan INCOMPLETE` with the
+reason, adds a warning annotation under GitHub Actions, and marks the log
+`executionSuccessful: false`. Do not read a green job as a finished scan, or
+record a baseline from an incomplete one. It does exit non-zero when it cannot
+do the run itself, for example on a bad option or when the `--sarif` log cannot
+be written; an earlier log at that path is removed then, unless it is the
+baseline. "Complete" covers the targets and features the command selected, not
+the rest of the project.
+
+The log given to `--sarif` has every finding in the repository's sources.
+Findings elsewhere (build-script output, sources outside the repository) have
+no result there. The run's `sanCounts` property counts every finding by
+identifier, those included, and is what a comparison reads; a log without it
+cannot be used as a baseline. The baseline must be a regular file of at most
+64 MiB.
+
+In the [workflow below](#running-it-in-github-actions), add
+`--baseline san-baseline.sarif` to the `Run san` step. Anyone who can change
+the baseline or the build can hide a finding, and the report is printed to the
+job log, which is public for a public repository.
+
 ## SARIF output & GitHub code scanning
 
 `cargo san --sarif <FILE>` writes every finding to a
@@ -281,7 +378,10 @@ The log has a single run with:
 - one `rules` entry per checker (rule id, short and full description, default
   level, and a link to the checker's source),
 - one result per finding, with `level` `error` / `warning` / `note`
-  (san's Error / Warning / Info),
+  (san's Error / Warning / Info); equal findings are one result with an
+  `occurrenceCount`, and an `unsafe_fn_call` about exactly the same code as
+  another rule's finding is listed in that result's `sanGrouped` property
+  (one about different code, such as `f(*p)`, is its own result),
 - file paths relative to the git repository root (`uriBaseId: %SRCROOT%`) and
   a 1-based `startLine`/`startColumn`/`endLine`/`endColumn` region (columns
   count Unicode code points). A finding inside a macro from a dependency or std
@@ -302,6 +402,8 @@ crate cargo compiled must have left its findings record, written under the
 `SAN_SARIF_*` settings `cargo san` passed. If not (for example because the
 repository's `.cargo/config.toml` overrides them with an `[env]` entry), it
 exits non-zero, prints why, and marks the log `executionSuccessful: false`.
+With `--baseline` the exit status is 0 in that case too, and the report says
+the scan is incomplete.
 This check is skipped, with a warning, when you pass your own
 `--message-format`.
 
@@ -410,7 +512,8 @@ jobs:
 
 Findings never change the exit code: they are emitted as compiler warnings.
 `cargo san` exits non-zero when the build fails, or when a `--sarif` or
-`--deps` completeness check fails. Pull requests from forks get a read-only token, so the `upload` job can
+`--deps` completeness check fails. With `--baseline` it exits 0 in
+[both cases](#reporting-only-new-findings). Pull requests from forks get a read-only token, so the `upload` job can
 only publish results for branches in the repository itself. Code scanning on
 private repositories requires GitHub Code Security.
 

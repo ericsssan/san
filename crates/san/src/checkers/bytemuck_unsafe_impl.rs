@@ -42,12 +42,13 @@
 ///     range checks (e.g. enum variants check `<= max` but `> max` is also invalid)
 use crate::{Checker, Finding, Severity};
 use rustc_hir::{ItemKind, Safety};
+use rustc_hir::def_id::LocalDefId;
 use rustc_middle::ty::TyCtxt;
 
 pub struct BytemuckUnsafeImpl;
 
 impl Checker for BytemuckUnsafeImpl {
-    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<Finding> {
+    fn check_crate<'tcx>(&self, tcx: TyCtxt<'tcx>) -> Vec<(LocalDefId, Finding)> {
         let mut findings = Vec::new();
 
         for item_id in tcx.hir_free_items() {
@@ -106,14 +107,14 @@ impl Checker for BytemuckUnsafeImpl {
                 continue;
             };
 
-            findings.push(Finding {
+            findings.push((item_id.owner_id.def_id, Finding {
                 rule_id: "bytemuck_unsafe_impl",
                 severity: Severity::Warning,
                 span: item.span,
                 message: format!(
                     "`unsafe impl bytemuck::{trait_name}` — {note}"
                 ),
-            });
+            }));
         }
 
         findings
