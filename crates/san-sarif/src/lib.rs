@@ -134,6 +134,9 @@ pub struct Record {
     pub detail: String,
     /// Another rule reports the same code: logged and compared, not printed.
     pub hidden: bool,
+    /// Nothing a plain run or its log reports: kept so that a comparison with a
+    /// baseline sees it.
+    pub silent: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -189,7 +192,13 @@ impl Record {
             escape_field(&self.message),
             escape_field(&self.id),
             escape_field(&self.detail),
-            if self.hidden { "hidden" } else { "" },
+            if self.silent {
+                "silent"
+            } else if self.hidden {
+                "hidden"
+            } else {
+                ""
+            },
         )
     }
 
@@ -206,9 +215,10 @@ impl Record {
         let message = unescape_field(it.next()?)?;
         let id = unescape_field(it.next()?)?;
         let detail = unescape_field(it.next()?)?;
-        let hidden = match it.next()? {
-            "" => false,
-            "hidden" => true,
+        let (hidden, silent) = match it.next()? {
+            "" => (false, false),
+            "hidden" => (true, false),
+            "silent" => (false, true),
             _ => return None,
         };
         if it.next().is_some() || rule_id.is_empty() {
@@ -226,6 +236,7 @@ impl Record {
             id,
             detail,
             hidden,
+            silent,
         })
     }
 }
@@ -295,6 +306,9 @@ impl EnvStamp {
 /// First line of every record file: the [`EnvStamp`] the driver saw.
 const ENV_HEADER: &str = "#san-env";
 
+/// Second line: the kind of target ([`Target::kind`]).
+const TARGET_HEADER: &str = "#san-target\t";
+
 /// One record file found in the findings directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordFile {
@@ -307,11 +321,17 @@ pub struct RecordFile {
 
 /// Write `records` to a fresh file in `dir`, preceded by the current
 /// [`EnvStamp`]. `stem` should identify the invocation (e.g. crate name); the
-/// process id is appended so parallel compilations never collide.
+/// process id is appended so parallel compilations never collide. `kind` is
+/// the [`Target::kind`].
 ///
 /// `dir` must already exist: it is created (privately) by `cargo san`, and
 /// the driver deliberately never creates it itself.
-pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<PathBuf> {
+pub fn write_records(
+    dir: &Path,
+    stem: &str,
+    kind: &str,
+    records: &[Record],
+) -> io::Result<PathBuf> {
     let stem = record_stem(stem);
     let mut n = 0u32;
     loop {
@@ -326,6 +346,9 @@ pub fn write_records(dir: &Path, stem: &str, records: &[Record]) -> io::Result<P
         {
             Ok(mut f) => {
                 let mut buf = EnvStamp::current().to_line();
+                buf.push('\n');
+                buf.push_str(TARGET_HEADER);
+                buf.push_str(&escape_field(kind));
                 buf.push('\n');
                 for r in records {
                     buf.push_str(&r.to_line());
@@ -393,10 +416,21 @@ fn record_file_stem(name: &str) -> Option<&str> {
 
 /// The findings of one compiler invocation, that is of one target. A finding
 /// appears as often as it was made.
-pub type Target = Vec<Record>;
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Target {
+    /// What was built: `lib`, `bin` or `proc-macro`, with ` test` for a test
+    /// build.
+    pub kind: String,
+    pub records: Vec<Record>,
+}
 
 fn read_target(path: &Path) -> io::Result<Target> {
-    Ok(fs::read_to_string(path)?.lines().filter_map(Record::from_line).collect())
+    let text = fs::read_to_string(path)?;
+    let kind = text.lines().find_map(|l| l.strip_prefix(TARGET_HEADER));
+    Ok(Target {
+        kind: kind.and_then(unescape_field).unwrap_or_default(),
+        records: text.lines().filter_map(Record::from_line).collect(),
+    })
 }
 
 /// Read every record file in `dir`, grouped by stem. Malformed lines are
@@ -438,7 +472,7 @@ pub fn group(targets: &[Target]) -> Vec<(Record, usize)> {
     let mut all: BTreeMap<&Record, usize> = BTreeMap::new();
     for target in targets {
         let mut here: BTreeMap<&Record, usize> = BTreeMap::new();
-        for r in target {
+        for r in &target.records {
             *here.entry(r).or_default() += 1;
         }
         for (r, n) in here {
@@ -466,12 +500,12 @@ pub fn same_code(a: &Record, b: &Record) -> bool {
 
 /// `records` (as [`group`] returns them) as results: a hidden finding goes
 /// with a printed one about exactly the same code, and is a result of its own
-/// otherwise.
+/// otherwise. Silent findings are no results.
 pub fn entries(records: &[(Record, usize)]) -> Vec<Entry<'_>> {
     let at = |r: &Record| (r.path.clone(), r.start_line, r.start_column, r.end_line, r.end_column);
     let mut entries: Vec<Entry<'_>> = Vec::new();
     let mut printed = std::collections::HashMap::new();
-    for (record, occurrences) in records.iter().filter(|(r, _)| !r.hidden) {
+    for (record, occurrences) in records.iter().filter(|(r, _)| !r.hidden && !r.silent) {
         printed.entry(at(record)).or_insert(entries.len());
         entries.push(Entry { record, occurrences: *occurrences, grouped: Vec::new() });
     }
@@ -487,29 +521,70 @@ pub fn entries(records: &[(Record, usize)]) -> Vec<Entry<'_>> {
     entries
 }
 
-/// How many findings have one identifier.
+/// How many findings have one identifier in one kind of target.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Tally {
+    /// Those a plain run reports or logs.
     pub count: usize,
     /// Those of them that are errors.
     pub errors: usize,
+    /// Those that are [`Record::silent`], not part of `count`.
+    pub silent: usize,
+    /// `count` without the hidden findings that a printed one about the same
+    /// code stands for.
+    pub reported: usize,
 }
 
-/// The findings of `targets` by identifier: for each, the largest numbers any
-/// one target has, wherever in the sources they are.
-pub fn tally(targets: &[Target]) -> BTreeMap<String, Tally> {
-    let mut all: BTreeMap<String, Tally> = BTreeMap::new();
+impl Tally {
+    /// The larger number of each.
+    pub fn max(self, other: Tally) -> Tally {
+        Tally {
+            count: self.count.max(other.count),
+            errors: self.errors.max(other.errors),
+            silent: self.silent.max(other.silent),
+            reported: self.reported.max(other.reported),
+        }
+    }
+}
+
+/// Identifier to kind of target to numbers.
+pub type Tallies = BTreeMap<String, BTreeMap<String, Tally>>;
+
+/// The findings of `targets` by identifier and kind of target: the largest
+/// numbers any one target of the kind has, wherever in the sources they are.
+pub fn tally(targets: &[Target]) -> Tallies {
+    let at = |r: &Record| (r.path.clone(), r.start_line, r.start_column, r.end_line, r.end_column);
+    let mut all = Tallies::new();
     for target in targets {
+        let mut printed: BTreeMap<_, usize> = BTreeMap::new();
+        for r in target.records.iter().filter(|r| !r.hidden && !r.silent) {
+            *printed.entry(at(r)).or_default() += 1;
+        }
         let mut here: BTreeMap<&str, Tally> = BTreeMap::new();
-        for r in target {
+        let mut hidden: BTreeMap<_, usize> = BTreeMap::new();
+        for r in &target.records {
             let tally = here.entry(&r.id).or_default();
+            if r.silent {
+                tally.silent += 1;
+                continue;
+            }
             tally.count += 1;
+            tally.reported += 1;
             tally.errors += usize::from(r.level == Level::Error);
+            if r.hidden {
+                *hidden.entry((r.id.as_str(), at(r))).or_default() += 1;
+            }
+        }
+        for ((id, place), n) in hidden {
+            let stood_for = n.min(printed.get(&place).copied().unwrap_or(0));
+            if let Some(tally) = here.get_mut(id) {
+                tally.reported -= stood_for;
+            }
         }
         for (id, n) in here {
-            let most = all.entry(id.to_string()).or_default();
-            most.count = most.count.max(n.count);
-            most.errors = most.errors.max(n.errors);
+            let kinds = all.entry(id.to_string()).or_default();
+            let most = kinds.entry(target.kind.clone()).or_default();
+            *most = most.max(n);
         }
     }
     all
@@ -952,19 +1027,34 @@ fn push_result(s: &mut String, entry: &Entry<'_>, rule_index: usize, rel_path: &
     s.push_str("        }");
 }
 
-/// The run's `properties.sanCounts`: how many findings have each identifier
-/// ([`tally`]), those left out of the results included. `--baseline` compares
-/// these; no path or message is in them.
+/// The run's `properties`: the kinds of target that were analyzed
+/// (`sanTargets`) and how many findings have each identifier in each
+/// (`sanCounts`, see [`tally`]), those left out of the results included.
+/// `--baseline` compares these; no path or message is in them.
 fn push_counts(s: &mut String, targets: &[Target]) {
+    let kinds: BTreeSet<&str> = targets.iter().map(|t| t.kind.as_str()).collect();
+    let kinds: Vec<String> = kinds.into_iter().map(json_str).collect();
     let entries: Vec<_> = tally(targets)
         .into_iter()
         .filter(|(id, _)| !id.is_empty())
-        .map(|(id, n)| {
+        .map(|(id, by_kind)| {
+            let by_kind: Vec<String> = by_kind
+                .into_iter()
+                .map(|(kind, n)| {
+                    format!(
+                        "{}: {{ \"count\": {}, \"errors\": {}, \"silent\": {}, \"reported\": {} }}",
+                        json_str(&kind),
+                        n.count,
+                        n.errors,
+                        n.silent,
+                        n.reported
+                    )
+                })
+                .collect();
             format!(
-                "        {{ \"id\": {}, \"count\": {}, \"errors\": {} }}",
+                "        {{ \"id\": {}, \"targets\": {{ {} }} }}",
                 json_str(&id),
-                n.count,
-                n.errors
+                by_kind.join(", ")
             )
         })
         .collect();
@@ -973,7 +1063,11 @@ fn push_counts(s: &mut String, targets: &[Target]) {
     } else {
         format!("\n{}\n      ", entries.join(",\n"))
     };
-    let _ = writeln!(s, "      \"properties\": {{ \"sanCounts\": [{entries}] }},");
+    let _ = writeln!(
+        s,
+        "      \"properties\": {{ \"sanTargets\": [{}], \"sanCounts\": [{entries}] }},",
+        kinds.join(", ")
+    );
 }
 
 /// `use_after_free` → `UseAfterFree` (SARIF `reportingDescriptor.name`).

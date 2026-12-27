@@ -15,6 +15,7 @@ fn rec(path: &Path, line: u32, rule: &str, level: Level, msg: &str) -> Record {
         id: String::new(),
         detail: String::new(),
         hidden: false,
+        silent: false,
     }
 }
 
@@ -31,8 +32,12 @@ fn temp_dir(tag: &str) -> PathBuf {
     canonical(&dir)
 }
 
+fn lib(records: Vec<Record>) -> Target {
+    Target { kind: "lib".into(), records }
+}
+
 fn parse(records: &[Record], root: &Path) -> Value {
-    let (text, summary) = render_sarif(&[records.to_vec()], &SourceScope::new(root), &RunInfo::default());
+    let (text, summary) = render_sarif(&[lib(records.to_vec())], &SourceScope::new(root), &RunInfo::default());
     assert_eq!(summary.written + summary.omitted, records.len());
     serde_json::from_str(&text).unwrap_or_else(|e| panic!("invalid JSON ({e}):\n{text}"))
 }
@@ -51,6 +56,7 @@ fn record_line_round_trip() {
         id: "san1-00".into(),
         detail: "one\ntwo".into(),
         hidden: true,
+        silent: false,
     };
     let line = r.to_line();
     assert!(!line.contains('\n'));
@@ -90,9 +96,9 @@ fn collect_merges_sorts_and_dedups() {
         Level::Error,
         "m",
     );
-    write_records(&dir, "crate_one", &[a.clone(), b.clone()]).unwrap();
+    write_records(&dir, "crate_one", "lib", &[a.clone(), b.clone()]).unwrap();
     // Same finding again from a second target of the same crate.
-    write_records(&dir, "crate one/test", &[a.clone()]).unwrap();
+    write_records(&dir, "crate one/test", "lib", &[a.clone()]).unwrap();
     fs::write(
         dir.join("unrelated.txt"),
         "box_from_raw\terror\t/x\t1\t1\t1\t2\tm\n",
@@ -169,7 +175,7 @@ fn sarif_log_shape() {
     // No absolute local paths anywhere in the log.
     assert!(run.get("originalUriBaseIds").is_none());
     assert!(
-        !render_sarif(&[records.to_vec()], &SourceScope::new(&root), &RunInfo::default())
+        !render_sarif(&[lib(records.to_vec())], &SourceScope::new(&root), &RunInfo::default())
             .0
             .contains(root.to_str().unwrap())
     );
@@ -218,7 +224,7 @@ fn paths_outside_root_are_omitted() {
         rec(&other.join("lib.rs"), 1, "ptr_read", Level::Warning, "m"),
         rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
     ];
-    let (text, summary) = render_sarif(&[records.to_vec()], &SourceScope::new(&root), &RunInfo::default());
+    let (text, summary) = render_sarif(&[lib(records.to_vec())], &SourceScope::new(&root), &RunInfo::default());
     assert_eq!(
         summary,
         Summary {
@@ -444,7 +450,7 @@ fn catalog_is_sorted_unique_and_points_at_real_sources() {
 fn write_records_requires_existing_dir() {
     let dir = temp_dir("nodir");
     let missing = dir.join("not-created");
-    assert!(write_records(&missing, "c", &[]).is_err());
+    assert!(write_records(&missing, "c", "lib", &[]).is_err());
     assert!(!missing.exists());
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -468,7 +474,7 @@ fn target_dir_files_are_omitted() {
         ),
     ];
     let scope = SourceScope::new(&root).exclude(&root.join("app/target"));
-    let (text, summary) = render_sarif(&[records.to_vec()], &scope, &RunInfo::default());
+    let (text, summary) = render_sarif(&[lib(records.to_vec())], &scope, &RunInfo::default());
     assert_eq!(
         summary,
         Summary {
@@ -553,7 +559,7 @@ fn invocation_reports_success_and_left_out_findings() {
         rec(&other.join("x.rs"), 1, "ptr_read", Level::Warning, "m"),
         rec(&root.join("src/lib.rs"), 2, "ptr_read", Level::Warning, "m"),
     ];
-    let (text, _) = render_sarif(&[records.to_vec()], &SourceScope::new(&root), &RunInfo::default());
+    let (text, _) = render_sarif(&[lib(records.to_vec())], &SourceScope::new(&root), &RunInfo::default());
     let v: Value = serde_json::from_str(&text).unwrap();
     let inv = &v["runs"][0]["invocations"][0];
     assert_eq!(inv["executionSuccessful"], true);
@@ -568,7 +574,7 @@ fn invocation_reports_success_and_left_out_findings() {
     );
 
     // Nothing left out and nothing to report: no notifications array.
-    let (text, _) = render_sarif(&[records[1..].to_vec()], &SourceScope::new(&root), &RunInfo::default());
+    let (text, _) = render_sarif(&[lib(records[1..].to_vec())], &SourceScope::new(&root), &RunInfo::default());
     let v: Value = serde_json::from_str(&text).unwrap();
     assert!(
         v["runs"][0]["invocations"][0]
@@ -595,7 +601,7 @@ fn record_files_are_listed_with_their_env_stamp() {
     let dir = temp_dir("listing");
     write_records(
         &dir,
-        "my_app",
+        "my_app", "lib",
         &[rec(
             Path::new("/r/a.rs"),
             1,
@@ -605,8 +611,8 @@ fn record_files_are_listed_with_their_env_stamp() {
         )],
     )
     .unwrap();
-    write_records(&dir, "my_app", &[]).unwrap();
-    write_records(&dir, "odd-name", &[]).unwrap();
+    write_records(&dir, "my_app", "lib", &[]).unwrap();
+    write_records(&dir, "odd-name", "lib", &[]).unwrap();
     fs::write(dir.join("unrelated.txt"), "").unwrap();
     fs::write(
         dir.join(format!("forged-1-0.{RECORD_FILE_EXT}")),
@@ -646,9 +652,9 @@ fn records_are_grouped_by_stem() {
     let b = rec(&dir.join("b.rs"), 2, "ptr_read", Level::Warning, "m");
     // Same package compiled twice (e.g. for host and target), plus a
     // crate name with dashes in its stem.
-    write_records(&dir, "d0_serde", &[a.clone()]).unwrap();
-    write_records(&dir, "d0_serde", &[a.clone(), b.clone()]).unwrap();
-    write_records(&dir, "d1-odd-name", &[]).unwrap();
+    write_records(&dir, "d0_serde", "lib", &[a.clone()]).unwrap();
+    write_records(&dir, "d0_serde", "lib", &[a.clone(), b.clone()]).unwrap();
+    write_records(&dir, "d1-odd-name", "lib", &[]).unwrap();
     fs::write(dir.join("selection"), "not a record file\n").unwrap();
     let groups = collect_records_by_stem(&dir).unwrap();
     assert_eq!(groups.len(), 2);
@@ -677,16 +683,20 @@ fn copies_are_one_counted_result() {
     a.id = "san1-a".into();
     let mut out = rec(Path::new("/no/such.rs"), 1, "ptr_read", Level::Error, "m");
     out.id = "san1-b".into();
-    let targets = [vec![a.clone(), a.clone(), out], vec![a]];
+    let targets = [lib(vec![a.clone(), a.clone(), out]), lib(vec![a])];
     let (text, summary) = render_sarif(&targets, &SourceScope::new(&root), &RunInfo::default());
     assert_eq!(summary, Summary { written: 1, omitted: 1 });
     let v: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(v["runs"][0]["results"][0]["occurrenceCount"], 2);
+    let n = |count, errors| {
+        serde_json::json!({ "lib": { "count": count, "errors": errors, "silent": 0, "reported": count } })
+    };
+    assert_eq!(v["runs"][0]["properties"]["sanTargets"], serde_json::json!(["lib"]));
     assert_eq!(
         v["runs"][0]["properties"]["sanCounts"],
         serde_json::json!([
-            { "id": "san1-a", "count": 2, "errors": 0 },
-            { "id": "san1-b", "count": 1, "errors": 1 },
+            { "id": "san1-a", "targets": n(2, 0) },
+            { "id": "san1-b", "targets": n(1, 1) },
         ])
     );
     fs::remove_dir_all(&root).unwrap();

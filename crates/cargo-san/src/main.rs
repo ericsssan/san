@@ -22,7 +22,9 @@ Options:
                        FILE (a log from an earlier --sarif run), say whether
                        the scan is complete, and exit 0 whatever is found, even
                        if the build or the completeness check failed. A --sarif
-                       log that cannot be written still exits non-zero.
+                       log that cannot be written still exits non-zero. Record and
+                       compare with the same targets; what is not compared is
+                       listed in the README.
     --unresolved       Also note each call whose checked safety requirements
                        are proven but whose contract has preconditions san
                        does not check. Not with --deps.

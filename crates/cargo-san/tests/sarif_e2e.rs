@@ -490,7 +490,8 @@ fn identifiers_survive_line_shifts_and_baseline_reports_new_findings() {
     assert_eq!(ids.len(), base.len() - 1, "{base:?}");
     let counts = log("base.sarif")["runs"][0]["properties"]["sanCounts"].clone();
     let counts = counts.as_array().unwrap();
-    assert!(counts.iter().any(|c| c["id"] == base[0].0.as_str() && c["count"] == 2), "{counts:?}");
+    let twice = |c: &serde_json::Value| c["id"] == base[0].0.as_str() && c["targets"]["lib"]["count"] == 2;
+    assert!(counts.iter().any(twice), "{counts:?}");
     assert!(
         base.iter().any(|r| r.2.contains("requires `cap`: new_len <= self.capacity()")
             && r.2.contains("verify that")),
@@ -604,12 +605,12 @@ fn baseline_reports_changes_that_keep_an_identifier() {
     assert!(report.contains("san: 0 new finding(s)"), "{report}");
     assert!(report.contains("compared with the baseline below"), "{report}");
 
-    // An identical `cfg(test)` alternative of a function: each target has the
-    // finding once.
+    // An identical `cfg(test)` alternative of a function: the same identifier,
+    // but the test build did not have it before.
     let twin = "#[cfg(test)]\npub fn twin(v: &mut Vec<u8>) { unsafe { v.set_len(7) } }\n";
     fs::write(&lib, source(1, twin)).unwrap();
     let report = compare();
-    assert!(report.contains("san: 0 new finding(s)"), "{report}");
+    assert!(report.contains("san: 1 new finding(s)"), "{report}");
     assert!(
         report.contains("san: checked: build script, demo (lib test), demo (lib)\n"),
         "{report}"
@@ -748,6 +749,89 @@ fn baseline_compares_what_was_analyzed() {
     let two = "pub fn two(p: *mut u16) -> Box<u16> { outside_dep::ext_reclaim!(p) }\n";
     let none = |name: &str| format!("pub fn {name}(_: *mut u16) {{}}\n");
 
+    // Calls a plain run says nothing about: the argument's type bounds it.
+    let quiet = |name: &str| {
+        format!(
+            "unsafe fn keep(_: u8) {{}}\nunsafe fn danger(_: u8) {{}}\n\
+             pub fn f(x: u32) {{ let y = x & 0xff; unsafe {{ {name}(y as u8) }} }}\n"
+        )
+    };
+    // A call in release code that only tests had.
+    let release = |extra: &str| {
+        format!(
+            "#[cfg(test)]\nfn g(p: *mut u8) -> Box<u8> {{ unsafe {{ Box::from_raw(p) }} }}\n{extra}\n"
+        )
+    };
+    let shipped =
+        "#[cfg(not(test))]\nfn g(p: *mut u8) -> Box<u8> { unsafe { Box::from_raw(p) } }";
+
+    // Calls outside function bodies. `body` replaces `0` to add one.
+    let constants = |body: &str| {
+        format!(
+            "const unsafe fn d() -> u8 {{ 0 }}\n\
+             struct S;\nimpl S {{ const C: u8 = {body}; }}\n{}",
+            match body {
+                "0" => "",
+                _ => "static T: u8 = unsafe { d() };\n\
+                      const P: &u8 = &unsafe { d() };\n\
+                      const B: f32 = unsafe { std::mem::transmute(1u32) };\n\
+                      pub fn f() -> [u8; unsafe { d() } as usize] { const { unsafe { d() }; } [] }\n",
+            }
+        )
+    };
+    let report = compare("unsafe calls in constants", &constants("0"), &constants("unsafe { d() }"));
+    assert!(report.contains("san: 6 new finding(s)"), "{report}");
+    assert!(report.contains("does not report this call"), "{report}");
+
+    // A target without the test harness is still built as a test.
+    let manifest = fs::read_to_string(repo.join("Cargo.toml")).unwrap();
+    fs::write(
+        repo.join("Cargo.toml"),
+        format!("{manifest}[[bin]]\nname = \"tool\"\npath = \"src/tool.rs\"\nharness = false\n"),
+    )
+    .unwrap();
+    let tool = |cfg: &str| {
+        format!(
+            "#[cfg(test)]\nfn g(p: *mut u8) -> Box<u8> {{ unsafe {{ Box::from_raw(p) }} }}\n{cfg}\n\
+             fn main() {{}}\n"
+        )
+    };
+    let shipped =
+        "#[cfg(not(test))]\nfn g(p: *mut u8) -> Box<u8> { unsafe { Box::from_raw(p) } }";
+    fs::write(&lib, "").unwrap();
+    fs::write(repo.join("src/tool.rs"), tool("")).unwrap();
+    run(&["--all-targets", "--sarif", "base.sarif"]);
+    fs::write(repo.join("src/tool.rs"), tool(shipped)).unwrap();
+    let report = run(&["--all-targets", "--sarif", "now.sarif", "--baseline", "base.sarif"]);
+    assert!(report.contains("san: scan complete"), "{report}");
+    assert!(report.contains("san: 1 new finding(s)"), "{report}");
+    fs::remove_file(repo.join("src/tool.rs")).unwrap();
+    fs::write(repo.join("Cargo.toml"), manifest).unwrap();
+
+    // Both need the same targets before and after.
+    for (name, before, after, args) in [
+        ("release copy of a test finding", release(""), release(shipped), &["--all-targets"][..]),
+        ("quiet call to another function", quiet("keep"), quiet("danger"), &[][..]),
+    ] {
+        fs::write(&lib, before).unwrap();
+        run(&[&["--sarif", "base.sarif"], args].concat());
+        fs::write(&lib, after).unwrap();
+        let report = run(&[&["--sarif", "now.sarif", "--baseline", "base.sarif"], args].concat());
+        assert!(report.contains("san: scan complete"), "{name}: {report}");
+        assert!(report.contains("new: "), "{name}: {report}");
+        assert!(!report.contains("did not check"), "{name}: {report}");
+    }
+
+    // A function declared in a closure keeps its identifier when another
+    // closure is added above.
+    let nested = |above: &str| {
+        format!(
+            "pub fn f() {{ {above} let _c = || {{ \
+             fn g(p: *mut u8) -> Box<u8> {{ unsafe {{ Box::from_raw(p) }} }} \
+             unsafe fn h() {{}} fn i() {{ unsafe {{ h() }} }} }}; }}\n"
+        )
+    };
+
     for (name, before, after) in [
         ("another macro repetition", send("A"), send("A, B")),
         ("other macro arguments", get("a, i"), get("b, j")),
@@ -778,6 +862,7 @@ fn baseline_compares_what_was_analyzed() {
     assert!(report.contains("now an error: error"), "{report}");
 
     for (name, before, after) in [
+        ("closure added above", nested(""), nested("let _d = || 1;")),
         ("reordered functions", format!("{one}{two}"), format!("{two}{one}")),
         (
             "reordered identical calls",

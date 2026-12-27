@@ -5,11 +5,13 @@ extern crate rustc_errors;
 extern crate rustc_hir;
 extern crate rustc_interface;
 extern crate rustc_middle;
+extern crate rustc_structures;
 extern crate rustc_span;
 
 use rustc_driver::{Callbacks, Compilation};
 use rustc_interface::interface::{self, Compiler};
 use rustc_middle::ty::TyCtxt;
+use rustc_structures::CrateType;
 use rustc_span::{FileName, Span, Symbol};
 
 use std::{borrow::Cow, env};
@@ -205,6 +207,8 @@ fn write_sarif_records(
     let cwd = env::current_dir().unwrap_or_default();
     let records: Vec<_> = findings
         .iter()
+        // Only a comparison reads these, and dependency mode has none.
+        .filter(|d| keep_unlocated || !d.silent)
         .filter_map(|d| {
             let f = &d.finding;
             let sm = tcx.sess.source_map();
@@ -235,15 +239,33 @@ fn write_sarif_records(
                 id: d.id.clone(),
                 detail: d.detail.join("\n"),
                 hidden: d.hidden,
+                silent: d.silent,
             })
         })
         .collect();
-    if let Err(e) = san_sarif::write_records(dir, stem, &records) {
+    if let Err(e) = san_sarif::write_records(dir, stem, &target_kind(tcx), &records) {
         eprintln!(
             "san: failed to write SARIF findings to {}: {e}",
             dir.display()
         );
     }
+}
+
+/// The [`san_sarif::Target::kind`] of the crate being analyzed.
+fn target_kind(tcx: TyCtxt<'_>) -> String {
+    // A target with `harness = false` gets `--cfg test` in place of `--test`.
+    let test = tcx.sess.is_test_crate()
+        || tcx.sess.config.contains(&(rustc_span::sym::test, None));
+    let types = tcx.crate_types();
+    // A test build of a binary is told from a library's by cargo's variable.
+    let kind = if env::var_os("CARGO_BIN_NAME").is_some() || (!test && types.contains(&CrateType::Executable)) {
+        "bin"
+    } else if types.contains(&CrateType::ProcMacro) {
+        "proc-macro"
+    } else {
+        "lib"
+    };
+    format!("{kind}{}", if test { " test" } else { "" })
 }
 
 /// Map a span to a location in a real source file.

@@ -291,7 +291,8 @@ explanation is part of the result's message, and the identifier is in
 `partialFingerprints` under `sanFindingId/v1`.
 
 The identifier does not depend on line numbers. It is computed from the
-package, crate and file, the rule and contract, the analyzed item, the flagged
+package, crate and file, the rule and contract, the analyzed item (closures and
+constants in its path are not numbered), the flagged
 source text (layout and comments aside), the macro calls it was expanded from,
 the functions called there and the requirements not proven. It changes when
 you rename or move the file or the item, edit the flagged expression or the
@@ -302,7 +303,8 @@ all of these, such as identical calls in one item, share an identifier and are
 counted. The identifier does not include the target or `cfg`.
 
 A position that several findings share, such as one inside a macro used twice,
-is printed once, with each of their identifiers.
+is printed once, with each of their identifiers. `--deps` output prints them
+under each finding too.
 
 ### Reporting only new findings
 
@@ -317,17 +319,24 @@ cargo san --workspace --all-targets --sarif san.sarif --baseline san-baseline.sa
 With `--baseline`, compiler warnings from san are replaced by a report of the
 findings the baseline does not have (and those that went from warning to
 error). Findings are counted per identifier, each copy a macro or an `include!`
-makes included. A target's count is compared as a whole, and where several
-targets have one identifier, the largest count of any of them is used. Which of
+makes included, and separately for each kind of target: libraries, binaries and
+proc macros, and their test builds. So a new copy in release code is reported
+even if tests already had that finding. Record and compare with the same
+command: the baseline knows nothing about a kind of target it did not build, so
+everything such a target reports counts as new, and the report says so. Which of
 several like findings is reported as the new one is a best guess.
 
-The `unsafe_fn_call` backstop is not printed where another rule reports the same
-code, but its findings there are still in the log and compared. So another
-function called around a flagged expression is reported only if a rule flags that
-call: `unsafe_fn_call` says nothing about some calls to `unsafe fn`, depending on
-what the analysis knows about their arguments.
+The totals count what is listed: an `unsafe_fn_call` about exactly the same code
+as another rule's finding is part of that finding.
 
-The comparison does not see:
+A comparison also sees calls to `unsafe fn` that a plain run says nothing about,
+because what the analysis knows about their arguments, or a rule that checks the
+call's whole contract, quiets `unsafe_fn_call`, and calls to `unsafe fn` in
+constants, statics and inline `const` blocks, which the rules do not read
+otherwise. A new one is reported as new,
+with a note that a run without `--baseline` does not report it.
+
+"0 new" does not mean nothing changed. The comparison does not see:
 
 - one finding removed and an identical one (same identifier) added: in the same
   item, the count stays the same;
@@ -335,7 +344,13 @@ The comparison does not see:
   `unsafe impl Send`), or a change elsewhere that makes flagged code less safe
   without changing what is listed above;
 - identical alternatives of one item under different `cfg`s, each compiled by a
-  different target: they count once;
+  different target of the same kind: they count once;
+- an unsafe call written inside a macro expansion that no rule reports:
+  `unsafe_fn_call` skips those;
+- a branch of a function that the compiler drops as unreachable before the
+  analysis, such as `if false` or `if cfg!(windows)` elsewhere;
+- anything but unsafe calls (`mem::transmute` included) in constant and static
+  initializers and inline `const` blocks;
 - code that was not compiled: items behind features or `cfg`s the command did
   not select, and tests without `--all-targets`. The report names the targets
   that were checked (`san: checked: ...`), not the features.
@@ -353,8 +368,9 @@ the rest of the project.
 The log given to `--sarif` has every finding in the repository's sources.
 Findings elsewhere (build-script output, sources outside the repository) have
 no result there. The run's `sanCounts` property counts every finding by
-identifier, those included, and is what a comparison reads; a log without it
-cannot be used as a baseline. The baseline must be a regular file of at most
+identifier and kind of target, those included, and `sanTargets` names the kinds
+that were built. A comparison reads these two; a log without them cannot be used
+as a baseline. The baseline must be a regular file of at most
 64 MiB.
 
 In the [workflow below](#running-it-in-github-actions), add
