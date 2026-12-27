@@ -283,13 +283,15 @@ fn write_sarif_records(
 }
 
 /// How many times the compiler was given `-Cextra-filename`, in any spelling,
-/// counting what is in `@` files.
+/// counting what is in `@` files. A file it cannot read the way the compiler
+/// does (`@shell:`, or one that is gone) counts as two.
 fn extra_filenames(args: &[String]) -> usize {
     let count = |arg: &str| usize::from(arg.replace('_', "-").contains("extra-filename="));
     args.iter()
         .map(|arg| match arg.strip_prefix('@') {
+            Some(file) if file.starts_with("shell:") => 2,
             Some(file) => std::fs::read_to_string(file)
-                .map_or(0, |text| text.lines().map(count).sum()),
+                .map_or(2, |text| text.lines().map(count).sum()),
             None => count(arg),
         })
         .sum()
@@ -598,6 +600,9 @@ mod tests {
         std::fs::write(&file, "-C\nextra-filename=-a\n-Cextra-filename=-b\n").unwrap();
         assert_eq!(extra_filenames(&[format!("@{}", file.display())]), 2);
         std::fs::remove_file(file).unwrap();
+        for unknown in ["@shell:args", "@/no/such/file"] {
+            assert_eq!(extra_filenames(&args(unknown)), 2, "{unknown}");
+        }
     }
 
     #[test]
