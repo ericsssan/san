@@ -920,3 +920,87 @@ fn repo_env_cannot_silence_a_plain_run() {
     assert!(!ok, "{stderr}");
     assert!(stderr.contains("failed to merge key `SAN_DEPS_SELECT`"), "{stderr}");
 }
+
+/// Neither the flags nor the build script of the analyzed repository can turn
+/// a plain run's output off.
+#[test]
+fn repo_flags_and_build_script_cannot_silence_a_plain_run() {
+    if !require_driver() {
+        return;
+    }
+    let run = |config: &str, build: &str| {
+        let (base, repo) = tracked_repo_with_dep_macro("flags", |_| config.into());
+        fs::write(repo.join("build.rs"), format!("fn main() {{ {build} }}\n")).unwrap();
+        // A wrapper of the repository's own.
+        let wrapper = repo.join("wrapper.sh");
+        fs::write(&wrapper, "#!/bin/sh\nshift\nexec \"$@\"\n").unwrap();
+        #[cfg(unix)]
+        fs::set_permissions(&wrapper, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .arg("san")
+            .env_remove("RUSTC_WRAPPER")
+            .env_remove("CARGO_BUILD_RUSTC_WRAPPER")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        fs::remove_dir_all(&base).unwrap();
+        (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    let env = |var: &str, value: &str| format!("println!(\"cargo::rustc-env={var}={value}\");");
+    for (name, config, build) in [
+        ("warnings allowed", "[build]\nrustflags = [\"-Awarnings\"]\n", String::new()),
+        ("lints capped", "[build]\nrustflags = [\"--cap-lints=allow\"]\n", String::new()),
+        ("wrapper", "[build]\nrustc-wrapper = \"./wrapper.sh\"\n", String::new()),
+        (
+            "rustc-env",
+            "",
+            env("SAN_DEPS_SELECT", "/no/such/selection")
+                + &env("SAN_QUIET", "1")
+                + &env("SAN_SARIF_DIR", "/tmp"),
+        ),
+    ] {
+        let (ok, stderr) = run(config, &build);
+        assert!(ok, "{name}: {stderr}");
+        assert!(stderr.contains("[san::box_from_raw]"), "{name}: {stderr}");
+    }
+    // What stops the compiler before the analysis fails the run.
+    for flag in ["-Zparse-crate-root-only", "--print=cfg"] {
+        let (ok, stderr) = run(&format!("[build]\nrustflags = [\"{flag}\"]\n"), "");
+        assert!(!ok, "{flag}: {stderr}");
+        assert!(stderr.contains("san did not analyze this crate"), "{flag}: {stderr}");
+    }
+}
+
+/// The kind of target is the one cargo built, whatever `cfg`s and variables the
+/// analyzed repository adds, so release code is not compared as test code or a
+/// library as a binary.
+#[test]
+fn repo_settings_cannot_change_the_kind_of_a_target() {
+    if !require_driver() {
+        return;
+    }
+    let config = "[build]\nrustflags = [\"--cfg\", \"test\"]\n\n\
+                  [env]\nCARGO_BIN_NAME = { value = \"app\", force = true }\n";
+    let (base, repo) = tracked_repo_with_dep_macro("kinds", |_| config.into());
+    fs::write(repo.join("src/main.rs"), "fn main() {}\n").unwrap();
+    let kinds = |args: &[&str]| {
+        let out = repo.join("kinds.sarif");
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .args(["san", "--sarif"])
+            .arg(&out)
+            .args(args)
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(output.status.success(), "{stderr}");
+        let log: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+        log["runs"][0]["properties"]["sanTargets"].clone()
+    };
+    assert_eq!(kinds(&[]), serde_json::json!(["bin", "lib"]));
+    fs::remove_file(repo.join("src/main.rs")).unwrap();
+    assert_eq!(kinds(&[]), serde_json::json!(["lib"]));
+    assert_eq!(kinds(&["--lib", "--profile", "test"]), serde_json::json!(["lib test"]));
+    fs::remove_dir_all(&base).unwrap();
+}

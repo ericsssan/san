@@ -426,6 +426,26 @@ This check is skipped, with a warning, when you pass your own
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
 
+### The analyzed repository's settings
+
+Without `--deps`, what san reports and how it counts it is up to `cargo san`,
+not to the analyzed repository's Cargo configuration, compiler flags or build
+scripts:
+
+- findings are printed whatever the compiler's warning settings are;
+- a crate whose compilation ends before the analysis fails the run;
+- the kind of each target (library, binary, test) is what cargo says it built
+  (with your own `--message-format`, which already skips the completeness
+  check, it comes from the compiler flags instead);
+- a `rustc-wrapper` set in a Cargo configuration file is not used. To keep a
+  wrapper such as `sccache`, name it in the `RUSTC_WRAPPER` environment
+  variable.
+
+The repository does decide **what gets compiled**: its sources, targets,
+features, `cfg`s, profiles and build target. Code left out that way is not
+analyzed. Its build scripts and proc macros also run as your user while san
+does, and nothing here stops code that sets out to tamper with the run.
+
 ### Running it in GitHub Actions
 
 > **`cargo san` executes the analyzed code's build scripts and proc macros**,
@@ -433,11 +453,12 @@ cargo's cached build, so the log is complete even when nothing changed.
 > code, and keep the job that runs it unprivileged.
 >
 > **The SARIF log is only as trustworthy as the code the build runs.** The
-> analyzed repository's `.cargo/config.toml` (`[env]`, `rustflags`, target
-> settings), build scripts and proc macros run as the same user as san and can
-> change or suppress its results. The completeness check above catches some of
-> this, not all of it. On untrusted pull requests (including from forks),
-> review changes to those files rather than trusting "no new alerts".
+> analyzed repository's build scripts and proc macros run as the same user as
+> san and can change or suppress its results, and its settings decide what gets
+> compiled (see [above](#the-analyzed-repositorys-settings)). The completeness
+> check catches lost results, not tampering. On untrusted pull requests
+> (including from forks), review changes to build scripts, proc macros,
+> manifests and `.cargo/config.toml` rather than trusting "no new alerts".
 
 The sample below therefore uses two jobs:
 

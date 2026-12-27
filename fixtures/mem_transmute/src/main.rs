@@ -15,3 +15,23 @@ fn main() {
     let pair: (u32, u32) = (1, 2);
     let _u64: u64 = unsafe { mem::transmute_copy(&pair) };
 }
+
+// The casts the compiler inserts on its own have these types too; written out,
+// they are findings.
+pub fn non_null_to_pointer(p: std::ptr::NonNull<u8>) -> *const u8 {
+    unsafe { std::mem::transmute(p) }
+}
+
+pub fn unit_pointer_to_integer(p: *const ()) -> usize {
+    unsafe { std::mem::transmute(p) }
+}
+
+pub fn in_a_closure(p: *const ()) -> usize {
+    let f = || unsafe { std::mem::transmute::<*const (), usize>(p) };
+    f()
+}
+
+pub fn through_an_alias(p: *const ()) -> usize {
+    let f = std::mem::transmute::<*const (), usize>;
+    unsafe { f(p) }
+}

@@ -9,6 +9,7 @@ extern crate rustc_structures;
 extern crate rustc_span;
 
 use rustc_driver::{Callbacks, Compilation};
+use rustc_errors::{Diag, EmissionOverride, Level};
 use rustc_interface::interface::{self, Compiler};
 use rustc_middle::ty::TyCtxt;
 use rustc_structures::CrateType;
@@ -23,6 +24,8 @@ const SNAPSHOT_DIAGNOSTICS_ENV: &str = "SAN_SNAPSHOT_DIAGNOSTICS";
 /// What the driver does with the crate it is compiling.
 #[derive(Default)]
 struct SanCallbacks {
+    /// Set once the compiler got as far as the analysis.
+    analyzed: bool,
     /// Set in dependency mode (`cargo san --deps`) for a selected package:
     /// the record-file stem cargo san assigned to it and its manifest dir.
     dep: Option<SelectedDep>,
@@ -54,6 +57,8 @@ impl Callbacks for SanCallbacks {
         let sarif_dir = env::var(san_sarif::FINDINGS_DIR_ENV).ok();
         let snapshot_diagnostics = env::var(SNAPSHOT_DIAGNOSTICS_ENV).ok();
         let unresolved = env::var(san_sarif::UNRESOLVED_ENV).ok();
+        let print = env::var(san_sarif::PRINT_ENV).ok();
+        let workspace = env::var(san_sarif::WORKSPACE_ENV).ok();
         config.track_state = Some(Box::new(move |sess| {
             sess.env_depinfo.borrow_mut().insert((
                 Symbol::intern(san_sarif::FINDINGS_DIR_ENV),
@@ -67,10 +72,19 @@ impl Callbacks for SanCallbacks {
                 Symbol::intern(san_sarif::UNRESOLVED_ENV),
                 unresolved.as_deref().map(Symbol::intern),
             ));
+            sess.env_depinfo.borrow_mut().insert((
+                Symbol::intern(san_sarif::PRINT_ENV),
+                print.as_deref().map(Symbol::intern),
+            ));
+            sess.env_depinfo.borrow_mut().insert((
+                Symbol::intern(san_sarif::WORKSPACE_ENV),
+                workspace.as_deref().map(Symbol::intern),
+            ));
         }));
     }
 
     fn after_analysis<'tcx>(&mut self, _compiler: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        self.analyzed = true;
         if env::var("SAN_DEBUG_PATHS").is_ok() {
             san::debug_print_all_paths(tcx);
         }
@@ -91,8 +105,11 @@ impl Callbacks for SanCallbacks {
         // In dependency mode cargo san prints the findings itself, per
         // dependency, from the records written below.
         // With a baseline it prints only the new ones, the same way.
+        // The analyzed repository can add variables but not remove them, so a
+        // run that prints says so with a variable that overrules the others.
         let quiet = self.dep.is_some()
-            || (san_sarif::env_set(san_sarif::QUIET_ENV).is_some()
+            || (env::var_os(san_sarif::PRINT_ENV).is_none()
+                && san_sarif::env_set(san_sarif::QUIET_ENV).is_some()
                 && san_sarif::env_set(san_sarif::FINDINGS_DIR_ENV).is_some());
         let snapshot_diagnostics = env::var_os(SNAPSHOT_DIAGNOSTICS_ENV).is_some();
         for shown in san::identity::for_display(&findings).iter().filter(|_| !quiet) {
@@ -120,8 +137,12 @@ impl Callbacks for SanCallbacks {
                     eprintln!("  = note: {line}");
                 }
             } else {
-                let mut diag =
-                    dcx.struct_span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
+                // Forced: the compiler's flags, which are partly the analyzed
+                // repository's, do not decide whether a finding is shown.
+                let level = Level::Warning(Some(EmissionOverride::Forced { lint_id: None }));
+                let message = format!("[san::{}] {message}", f.rule_id);
+                let mut diag: Diag<'_> = Diag::new(dcx, level, message);
+                diag.span(f.span);
                 add_explanation(&mut diag, shown);
                 diag.emit();
             }
@@ -171,7 +192,7 @@ impl Callbacks for SanCallbacks {
 }
 
 /// The identifiers and explanation under a printed diagnostic.
-fn add_explanation(diag: &mut rustc_errors::Diag<'_>, shown: &san::identity::Shown<'_>) {
+fn add_explanation(diag: &mut Diag<'_>, shown: &san::identity::Shown<'_>) {
     for id in &shown.ids {
         diag.note(format!("id {id}"));
     }
@@ -243,7 +264,11 @@ fn write_sarif_records(
             })
         })
         .collect();
-    if let Err(e) = san_sarif::write_records(dir, stem, &target_kind(tcx), &records) {
+    let unit = san_sarif::unit_name(
+        tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str(),
+        &tcx.sess.opts.cg.extra_filename,
+    );
+    if let Err(e) = san_sarif::write_records(dir, stem, &target_kind(tcx), &unit, &records) {
         eprintln!(
             "san: failed to write SARIF findings to {}: {e}",
             dir.display()
@@ -333,6 +358,10 @@ fn locate(
 /// rustc without analysis. An unreadable selection file analyzes nothing;
 /// cargo san then reports the selected packages as missing.
 fn dependency_mode(args: &[String]) -> Option<Option<SelectedDep>> {
+    // A run over the workspace, whatever else is in the environment.
+    if env::var_os(san_sarif::WORKSPACE_ENV).is_some() {
+        return None;
+    }
     let file = san_sarif::env_set(san_sarif::deps::SELECT_ENV)?;
     let crate_name = args
         .iter()
@@ -406,13 +435,18 @@ fn main() -> ExitCode {
 
     // Cargo probes the wrapper with `san rustc -vV` to get version info.
     // Passthrough directly to the real rustc for any non-compilation invocation.
-    let is_version_probe = args
-        .iter()
-        .any(|a| a == "-vV" || a == "--version" || a == "-V");
-    let is_print_only = args
-        .iter()
-        .any(|a| a.starts_with("--print=") || a == "--print");
-    if is_version_probe || is_print_only {
+    // A compilation stays here whatever flags the repository adds to it.
+    // (Cargo passes a very long command line in an `@` file.)
+    let compiles = args.iter().any(|a| {
+        a.starts_with('@')
+            || a.strip_prefix("--emit=")
+                .is_some_and(|kinds| kinds.contains("metadata") || kinds.contains("link"))
+    });
+    let is_probe = args.iter().any(|a| {
+        matches!(a.as_str(), "-vV" | "-Vv" | "--version" | "-V" | "--print")
+            || a.starts_with("--print=")
+    });
+    if is_probe && !compiles {
         return passthrough(&args);
     }
 
@@ -434,7 +468,17 @@ fn main() -> ExitCode {
         }
     }
 
-    rustc_driver::catch_with_exit_code(|| {
+    let code = rustc_driver::catch_with_exit_code(|| {
         rustc_driver::compiler_entrypoint(&args, &mut callbacks);
-    })
+    });
+    // Some compiler flags end a successful compilation before the analysis,
+    // which would read as a crate without findings.
+    if code == ExitCode::SUCCESS && compiles && !callbacks.skip && !callbacks.analyzed {
+        eprintln!(
+            "error: san did not analyze this crate: a compiler flag (from RUSTFLAGS or the \
+             repository's Cargo configuration) stopped the compilation before the analysis"
+        );
+        return ExitCode::FAILURE;
+    }
+    code
 }
