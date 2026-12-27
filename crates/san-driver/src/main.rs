@@ -414,8 +414,8 @@ fn is_probe(args: &[String]) -> bool {
     });
     // Cargo's question about the target carries the repository's flags, which
     // may look like a compilation. It reads no source: its input is stdin.
-    let about_target =
-        args.iter().any(|a| a == "-") && args.windows(2).any(|w| w == ["--crate-name", "___"]);
+    // Only where cargo puts these counts, ahead of the repository's flags.
+    let about_target = args.get(1..4).is_some_and(|a| a == ["-", "--crate-name", "___"]);
     asks && (about_target || !compiles(args))
 }
 
@@ -576,5 +576,8 @@ mod tests {
         assert!(!is_probe(&args(build)));
         assert!(!is_probe(&args(&format!("{build} --print=cfg"))));
         assert!(!is_probe(&args("rustc @args --print=cfg")));
+        // A crate may be called `___`, and a flag may take `-` as its value.
+        let lookalike = "rustc --crate-name ___ src/lib.rs --emit=metadata -L - --print=cfg";
+        assert!(!is_probe(&args(lookalike)));
     }
 }
