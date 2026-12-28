@@ -15,4 +15,17 @@ fn main() {
     let b: u32 = 200;
     println!("{:?} {} {} {}", a.checked_add(b), a.wrapping_mul(b), a.saturating_sub(b), a << 2);
     println!("{} {}", add_small(200, 100), sub_guarded(b, a));
+    println!("{:?}", shift_masked(1, -1, b));
+}
+
+fn shift_masked(wide: u128, pointer_sized: isize, amount: u32) -> (u128, isize) {
+    let wide_amount = amount & 127;
+    let pointer_amount = amount & 15;
+    // Each mask bounds the amount below the operand's width on every target.
+    unsafe {
+        (
+            wide.unchecked_shl(wide_amount),
+            pointer_sized.unchecked_shr(pointer_amount),
+        )
+    }
 }
