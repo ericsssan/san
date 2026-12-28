@@ -1,7 +1,10 @@
 use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
-use rustc_middle::mir::{BasicBlock, BasicBlockData, Body, TerminatorKind, UnwindAction};
+use rustc_middle::mir::{
+    BasicBlock, BasicBlockData, Body, Operand, Rvalue, START_BLOCK, StatementKind, TerminatorKind,
+    UnwindAction,
+};
 use rustc_middle::ty::TyCtxt;
 
 use crate::analysis::precond::PrecondSummaryMap;
@@ -22,6 +25,8 @@ pub struct FlowResults {
     /// Populated by a pre-pass in the main analysis driver; `None` during the
     /// summary extraction pass (when precond summaries are not yet available).
     pub precond_summaries: Option<Rc<PrecondSummaryMap>>,
+    // Only initializer scans restrict which blocks the checkers visit.
+    initializer_reachability: Option<Vec<bool>>,
 }
 
 impl FlowResults {
@@ -34,7 +39,33 @@ impl FlowResults {
             entry_states: vec![None; body.basic_blocks.len()],
             summaries: Rc::clone(summaries),
             precond_summaries: None,
+            initializer_reachability: None,
         }
+    }
+
+    /// Initializer scans use reachability without inferring facts about the
+    /// arguments of reachable unsafe operations.
+    pub(crate) fn for_initializer(body: &Body<'_>, summaries: &Rc<SummaryMap>) -> Self {
+        let mut reachable = vec![false; body.basic_blocks.len()];
+        let mut pending = vec![START_BLOCK];
+        while let Some(bb) = pending.pop() {
+            if std::mem::replace(&mut reachable[bb.index()], true) {
+                continue;
+            }
+            let block = &body.basic_blocks[bb];
+            if let TerminatorKind::SwitchInt { discr, targets } = &block.terminator.kind
+                && let Some(value) = initializer_switch_value(block, discr)
+            {
+                pending.push(targets.target_for_value(value));
+            } else {
+                pending.extend(block.terminator.successors());
+            }
+        }
+        Self { initializer_reachability: Some(reachable), ..Self::without_facts(body, summaries) }
+    }
+
+    pub(crate) fn should_check_block(&self, bb: BasicBlock) -> bool {
+        self.initializer_reachability.as_ref().is_none_or(|reachable| reachable[bb.index()])
     }
 
     pub fn state_at(&self, bb: BasicBlock) -> Option<&BlockState> {
@@ -76,6 +107,29 @@ impl FlowResults {
     }
 }
 
+/// CTFE MIR can keep both branches even for `if false`, with the literal
+/// assigned to a temporary immediately before the switch. Look only at a
+/// direct scalar operand or that assignment, without evaluating new constants.
+fn initializer_switch_value<'tcx>(
+    block: &BasicBlockData<'tcx>,
+    discr: &Operand<'tcx>,
+) -> Option<u128> {
+    let constant = match discr {
+        Operand::Constant(c) => c,
+        _ => {
+            let local = super::transfer::operand_local(discr)?;
+            let StatementKind::Assign(assign) = &block.statements.last()?.kind else { return None };
+            let (place, Rvalue::Use(Operand::Constant(c), _)) = &**assign else { return None };
+            if place.as_local() != Some(local) {
+                return None;
+            }
+            c
+        }
+    };
+    let value = constant.const_.try_to_scalar_int()?;
+    Some(value.to_bits(value.size()))
+}
+
 /// Forward worklist fixpoint over `body`. Findings are NOT generated here —
 /// this is pure state computation. Call `FlowChecker::check_flow` afterwards.
 pub fn compute_flow<'tcx>(
@@ -86,7 +140,12 @@ pub fn compute_flow<'tcx>(
     let mut initial = BlockState::default();
     seed_param_type_facts(&mut initial, tcx, body);
     let entry_states = run_fixpoint(tcx, body, initial, summaries);
-    FlowResults { entry_states, summaries: Rc::clone(summaries), precond_summaries: None }
+    FlowResults {
+        entry_states,
+        summaries: Rc::clone(summaries),
+        precond_summaries: None,
+        initializer_reachability: None,
+    }
 }
 
 /// Like `compute_flow` but seeds the entry block with the raw-pointer
@@ -99,7 +158,12 @@ pub fn compute_flow_for_summary<'tcx>(
 ) -> FlowResults {
     use crate::analysis::summary::summary_initial_state;
     let entry_states = run_fixpoint(tcx, body, summary_initial_state(body), summaries);
-    FlowResults { entry_states, summaries: Rc::new(SummaryMap::new()), precond_summaries: None }
+    FlowResults {
+        entry_states,
+        summaries: Rc::new(SummaryMap::new()),
+        precond_summaries: None,
+        initializer_reachability: None,
+    }
 }
 
 /// Extra changes a block's entry state may take, beyond one per predecessor,

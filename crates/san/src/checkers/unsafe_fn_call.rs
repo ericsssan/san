@@ -57,6 +57,9 @@ fn calls<'tcx>(
     let mut silent = Vec::new();
 
     for (bb, block_data) in body.basic_blocks.iter_enumerated() {
+        if !flow.should_check_block(bb) {
+            continue;
+        }
         let terminator = &block_data.terminator;
         let TerminatorKind::Call { func, args, .. } = &terminator.kind else { continue };
         let Some((def_id, generic_args)) = func.const_fn_def() else { continue };

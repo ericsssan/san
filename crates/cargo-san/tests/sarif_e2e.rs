@@ -783,6 +783,35 @@ fn baseline_compares_what_was_analyzed() {
     assert!(report.contains("san: 6 new finding(s)"), "{report}");
     assert!(report.contains("does not report this call"), "{report}");
 
+    let branches = |enabled: bool| {
+        format!(
+            "const unsafe fn d() -> u8 {{ 1 }}\n\
+             pub const CALL: u8 = if {enabled} {{ unsafe {{ d() }} }} else {{ 0 }};\n\
+             pub static CAST: i32 = if {enabled} {{ unsafe {{ std::mem::transmute(1u32) }} }} else {{ 0 }};\n"
+        )
+    };
+    let report = compare(
+        "untaken initializer branches",
+        "pub const CALL: u8 = 0;\npub static CAST: i32 = 0;\n",
+        &branches(false),
+    );
+    assert!(report.contains("san: 0 new finding(s)"), "{report}");
+    let report = compare("taken initializer branches", &branches(false), &branches(true));
+    assert!(report.contains("san: 2 new finding(s)"), "{report}");
+    assert!(report.contains("unsafe_fn_call"), "{report}");
+    assert!(report.contains("mem_transmute"), "{report}");
+    let report = compare(
+        "initializer branch with a const parameter",
+        "pub struct Conditional<const ENABLED: bool>;\n",
+        "pub struct Conditional<const ENABLED: bool>;\n\
+         const unsafe fn d() -> u8 { 1 }\n\
+         impl<const ENABLED: bool> Conditional<ENABLED> {\n\
+             pub const CALL: u8 = if ENABLED { unsafe { d() } } else { 0 };\n\
+         }\n",
+    );
+    assert!(report.contains("san: 1 new finding(s)"), "{report}");
+    assert!(report.contains("unsafe_fn_call"), "{report}");
+
     // A target without the test harness is still built as a test.
     let manifest = fs::read_to_string(repo.join("Cargo.toml")).unwrap();
     fs::write(

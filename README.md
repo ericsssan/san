@@ -354,6 +354,9 @@ with a note that a run without `--baseline` does not report it.
   `unsafe_fn_call` skips those;
 - a branch of a function that the compiler drops as unreachable before the
   analysis, such as `if false` or `if cfg!(windows)` elsewhere;
+- an untaken branch in a constant or static initializer when the compiler
+  represents the condition with a scalar literal in MIR, such as the body of
+  `if false` or the `else` branch of `if true`.
 - anything but unsafe calls (`mem::transmute` included) in constant and static
   initializers and inline `const` blocks;
 - code that was not compiled: items behind features or `cfg`s the command did
