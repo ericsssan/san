@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{HashSet, VecDeque};
 use std::rc::Rc;
 
 use rustc_middle::mir::{BasicBlock, BasicBlockData, Body, TerminatorKind, UnwindAction};
@@ -124,19 +124,15 @@ fn run_fixpoint<'tcx>(
     initial_state.collection_bounds.seed_address_taken(body);
     entry_states[0] = Some(initial_state);
 
-    // Pending blocks, taken in reverse postorder so a merge block waits for its
-    // forward predecessors. Collection facts name a receiver by where it came
-    // from, and a merge can rename it. Facts carried past the merge from only
-    // one side would then use the old name and never agree with the new one.
-    let order = body.basic_blocks.reverse_postorder();
-    let mut position = vec![0; num_blocks];
-    for (index, bb) in order.iter().enumerate() {
-        position[bb.index()] = index;
-    }
-    let mut worklist = BTreeSet::from([position[0]]);
+    let mut worklist: VecDeque<BasicBlock> = VecDeque::new();
+    let mut in_worklist: HashSet<BasicBlock> = HashSet::new();
 
-    while let Some(next) = worklist.pop_first() {
-        let bb = order[next];
+    let entry_bb = BasicBlock::from_usize(0);
+    worklist.push_back(entry_bb);
+    in_worklist.insert(entry_bb);
+
+    while let Some(bb) = worklist.pop_front() {
+        in_worklist.remove(&bb);
 
         let entry = match &entry_states[bb.index()] {
             Some(s) => s.clone(),
@@ -177,8 +173,9 @@ fn run_fixpoint<'tcx>(
                     changed
                 }
             };
-            if changed {
-                worklist.insert(position[succ.index()]);
+            if changed && !in_worklist.contains(&succ) {
+                worklist.push_back(succ);
+                in_worklist.insert(succ);
             }
         }
     }
