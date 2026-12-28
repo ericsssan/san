@@ -265,6 +265,56 @@ fn hash(parts: &[String]) -> String {
 mod tests {
     use super::*;
 
+    fn diagnostic(rule_id: &'static str, severity: Severity, id: &str) -> Diagnostic {
+        Diagnostic {
+            finding: Finding {
+                rule_id,
+                severity,
+                span: rustc_span::DUMMY_SP,
+                message: id.to_owned(),
+            },
+            id: id.to_owned(),
+            contract: None,
+            detail: Vec::new(),
+            hidden: false,
+            silent: false,
+        }
+    }
+
+    #[test]
+    fn display_keeps_the_most_severe_finding_per_key() {
+        for (lower, higher) in [
+            (Severity::Info, Severity::Warning),
+            (Severity::Warning, Severity::Error),
+            (Severity::Info, Severity::Error),
+        ] {
+            for severities in [[lower, higher], [higher, lower]] {
+                let diagnostics = [
+                    diagnostic("example", severities[0], "first"),
+                    diagnostic("example", severities[1], "second"),
+                ];
+                let shown = for_display(&diagnostics);
+                assert_eq!(shown.len(), 1);
+                assert_eq!(shown[0].diagnostic.finding.severity, higher);
+                assert_eq!(shown[0].ids, ["first", "second"]);
+            }
+        }
+    }
+
+    #[test]
+    fn display_keeps_first_key_position_and_first_finding_at_max_severity() {
+        let diagnostics = [
+            diagnostic("example", Severity::Info, "info"),
+            diagnostic("other", Severity::Warning, "other"),
+            diagnostic("example", Severity::Error, "first error"),
+            diagnostic("example", Severity::Error, "later error"),
+        ];
+        let shown = for_display(&diagnostics);
+        assert_eq!(shown.len(), 2);
+        assert!(std::ptr::eq(shown[0].diagnostic, &diagnostics[2]));
+        assert!(std::ptr::eq(shown[1].diagnostic, &diagnostics[1]));
+    }
+
     #[test]
     fn closure_numbers_do_not_count() {
         assert_eq!(unnumbered("f::{closure#12}::g"), "f::{closure}::g");
