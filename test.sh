@@ -264,6 +264,8 @@ declare -A EXPECTED=(
     [cstring_from_raw_safe]=""
     [cstring_from_vec_unchecked_safe]=""
     [ctlz_nonzero_safe]=""
+    # writes san does not see as assignments: nothing known before one holds after it
+    [stale_value_facts]="char_from_u32_unchecked ctlz_nonzero raw_fd unchecked_cast"
     [downcast_unchecked_safe]=""
     [env_set_var_safe]=""
     [epoch_guard_safe]=""

@@ -126,6 +126,11 @@ the range of the argument's type (every `u8` fits in a `u32`). For
 `i64` value fits in `u8` when both bounds hold on every path to the cast and
 still apply to the value being cast.
 
+A local that is mutably borrowed, has its raw address taken, or is an `asm!`
+output can change without being assigned. From that point on san keeps no
+non-zero facts, bounds, comparisons or `into_raw_fd` origin for it, so a requirement on it is proven
+only by the range of its type.
+
 For the resolved standard `Vec::set_len`, a guard using the resolved
 `Vec::capacity` or `Vec::len` can prove the capacity requirement when the
 receiver and guarded value match the arguments at the call. A false result

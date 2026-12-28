@@ -482,3 +482,72 @@ fn deref_base_follows_one_reborrow() {
     s.ref_base.insert(r, v);
     assert_eq!(s.deref_base(r), v);
 }
+
+// ── overwritten and untracked locals ───────────────────────────────────────
+
+/// `c = x < 10`, with `x` = `l(1)` and `c` = `l(2)`.
+fn compared() -> BlockState {
+    let mut s = BlockState::default();
+    s.const_lt.insert(l(2), (l(1), 10));
+    s.lt_facts.insert(l(2), l(1));
+    s
+}
+
+#[test]
+fn overwriting_an_operand_drops_what_was_concluded_from_it() {
+    let (x, c) = (l(1), l(2));
+    let mut s = compared();
+    s.nonzero_if_true.insert(c, x);
+    s.eq_pair_if_true.insert(l(3), (x, l(4)));
+    s.cast_origin.insert(l(5), x);
+    s.bounded.insert(x);
+    s.array_components.insert(l(8), vec![x, l(9)]);
+    s.index_bounded_for.insert((x, l(6)));
+    s.index_bounded_for.insert((l(7), x)); // `x` as the collection stays
+    s.forget_derived_from(x);
+    assert!(s.const_lt.is_empty() && s.lt_facts.is_empty() && s.nonzero_if_true.is_empty());
+    assert!(s.eq_pair_if_true.is_empty() && s.cast_origin.is_empty() && s.bounded.is_empty());
+    assert_eq!(s.index_bounded_for.iter().collect::<Vec<_>>(), [&(l(7), x)]);
+    assert!(s.array_components.is_empty() && s.stale_results.contains(&c));
+}
+
+#[test]
+fn join_does_not_bring_back_a_stale_comparison() {
+    let kept = compared();
+    let mut overwritten = compared();
+    overwritten.forget_derived_from(l(1));
+    for (a, b) in [(&kept, &overwritten), (&overwritten, &kept)] {
+        let (j, _) = a.join_with(b);
+        assert!(j.const_lt.is_empty() && j.lt_facts.is_empty());
+    }
+    // A loop re-joins the same states until nothing changes.
+    let (j, changed) = overwritten.join_with(&kept);
+    assert!(!changed, "a description that is only dropped again is no change");
+    assert_eq!(j, overwritten);
+}
+
+#[test]
+fn join_drops_descriptions_of_an_untracked_local() {
+    let mut untracked = BlockState::default();
+    untracked.untracked.insert(l(2));
+    let (j, _) = compared().join_with(&untracked);
+    assert!(j.untracked.contains(&l(2)));
+    assert!(j.const_lt.is_empty() && j.lt_facts.is_empty());
+}
+
+#[test]
+fn forgetting_a_value_keeps_facts_about_the_local_as_a_collection() {
+    let (x, n) = (l(1), l(2));
+    let mut s = BlockState::default();
+    s.nonzero.insert(x);
+    s.const_upper.insert(x, 5);
+    s.const_lower.insert(x, 1);
+    s.len_of.insert(x, l(3));
+    s.len_of.insert(n, x);
+    s.nonempty.insert(x);
+    s.forget_value_facts(x);
+    assert!(s.nonzero.is_empty() && s.const_upper.is_empty() && s.const_lower.is_empty());
+    assert_eq!(s.len_of.get(&x), None);
+    assert_eq!(s.len_of.get(&n), Some(&x));
+    assert!(s.nonempty.contains(&x));
+}
