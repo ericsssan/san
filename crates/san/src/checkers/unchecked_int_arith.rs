@@ -30,7 +30,7 @@
 use crate::analysis::transfer::uint_type_max;
 use crate::{Checker, Finding, Severity};
 use rustc_middle::mir::{Body, Operand, TerminatorKind};
-use rustc_middle::ty::{IntTy, TyCtxt, TyKind, UintTy};
+use rustc_middle::ty::{TyCtxt, TyKind};
 
 pub struct UncheckedIntArith;
 
@@ -190,22 +190,14 @@ impl Checker for UncheckedIntArith {
                 } else if path.name_is("unchecked_shl") || path.name_is("unchecked_shr")
                     || path.name_is("unchecked_shl_exact") || path.name_is("unchecked_shr_exact")
                 {
-                    // suppress when shift amount < bit width of type
-                    if let Some(shift_local) = b {
-                        let shift_ub = state.const_upper.get(&shift_local).copied().unwrap_or(u64::MAX);
-                        // get bit width from the value being shifted (arg 0's type)
-                        if let Some(val_local) = a {
-                            let val_ty = body.local_decls[val_local].ty;
-                            let bit_width: u64 = match val_ty.kind() {
-                                TyKind::Uint(UintTy::U8) | TyKind::Int(IntTy::I8) => 8,
-                                TyKind::Uint(UintTy::U16) | TyKind::Int(IntTy::I16) => 16,
-                                TyKind::Uint(UintTy::U32) | TyKind::Int(IntTy::I32) => 32,
-                                TyKind::Uint(UintTy::U64) | TyKind::Int(IntTy::I64) => 64,
-                                _ => u64::MAX,
-                            };
-                            shift_ub < bit_width
-                        } else { false }
-                    } else { false }
+                    let shift_upper = b.and_then(|local| state.const_upper.get(&local).copied());
+                    a.is_some_and(|value| {
+                        shift_range_proven(
+                            shift_upper,
+                            body.local_decls[value].ty.kind(),
+                            tcx.data_layout.pointer_size().bits(),
+                        )
+                    })
                 } else { false };
 
                 if suppressed { continue; }
@@ -220,5 +212,51 @@ impl Checker for UncheckedIntArith {
         }
 
         findings
+    }
+}
+
+fn shift_range_proven(shift_upper: Option<u64>, value_ty: &TyKind<'_>, pointer_bits: u64) -> bool {
+    let width = match value_ty {
+        TyKind::Int(ty) => ty.bit_width().unwrap_or(pointer_bits),
+        TyKind::Uint(ty) => ty.bit_width().unwrap_or(pointer_bits),
+        _ => return false,
+    };
+    shift_upper.is_some_and(|upper| upper < width)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustc_middle::ty::{IntTy, UintTy};
+
+    #[test]
+    fn shift_range_uses_integer_width() {
+        for (ty, bits) in [
+            (TyKind::Int(IntTy::I8), 8),
+            (TyKind::Uint(UintTy::U16), 16),
+            (TyKind::Int(IntTy::I32), 32),
+            (TyKind::Uint(UintTy::U64), 64),
+            (TyKind::Int(IntTy::I128), 128),
+            (TyKind::Uint(UintTy::U128), 128),
+        ] {
+            assert!(shift_range_proven(Some(bits - 1), &ty, 32));
+            assert!(!shift_range_proven(Some(bits), &ty, 32));
+        }
+    }
+
+    #[test]
+    fn shift_range_uses_target_pointer_width() {
+        for ty in [TyKind::Int(IntTy::Isize), TyKind::Uint(UintTy::Usize)] {
+            for pointer_bits in [16, 32, 64] {
+                assert!(shift_range_proven(Some(pointer_bits - 1), &ty, pointer_bits));
+                assert!(!shift_range_proven(Some(pointer_bits), &ty, pointer_bits));
+            }
+        }
+    }
+
+    #[test]
+    fn shift_range_requires_an_upper_bound_and_an_integer_type() {
+        assert!(!shift_range_proven(None, &TyKind::Uint(UintTy::U128), 64));
+        assert!(!shift_range_proven(Some(0), &TyKind::Bool, 64));
     }
 }
