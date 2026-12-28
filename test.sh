@@ -767,9 +767,10 @@ for name in "${ran[@]}"; do
         # Lost in release with only MIR inlining off: the other passes of
         # optimized profiles rewrite these operations.
         field_owned_double_free | mem_transmute)
-            # MIR passes turned on by name are turned off again.
+            # MIR passes turned on by name are turned off again. Set the flags
+            # in the form Cargo gives precedence to.
             if [[ $name == field_owned_double_free ]] && ! $UPDATE_SNAPSHOT; then
-                RUSTFLAGS="-Zmir-enable-passes=+Inline" \
+                CARGO_ENCODED_RUSTFLAGS="-Zmir-enable-passes=+Inline" \
                     check_same_findings "$name" "-Zmir-enable-passes=+Inline"
             fi
             if ! $UPDATE_SNAPSHOT; then check_same_findings "$name" --release --release; fi
