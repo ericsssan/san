@@ -1033,3 +1033,86 @@ fn repo_settings_cannot_change_the_kind_of_a_target() {
     assert!(stderr.contains("cargo did not list"), "{stderr}");
     fs::remove_dir_all(&base).unwrap();
 }
+
+/// `--fail-on-new` fails for new errors with evidence and for a scan that
+/// cannot tell, and the analyzed repository cannot turn that into a pass.
+#[test]
+fn fail_on_new_fails_for_new_high_confidence_findings_and_incomplete_scans() {
+    if !require_driver() {
+        return;
+    }
+    let (base, repo) = tracked_repo_with_dep_macro("gate", |_| String::new());
+    let lib = repo.join("src/lib.rs");
+    let clean = "pub fn keep() {}\n";
+    let warning = "pub fn grow(v: &mut Vec<u8>, n: usize) { unsafe { v.set_len(n) } }\n";
+    let by_kind = "pub unsafe fn never() { unsafe { std::hint::unreachable_unchecked() } }\n";
+    let violation = "pub fn bad() -> char { unsafe { char::from_u32_unchecked(0x11_0000) } }\n";
+    let log = base.join("base.sarif");
+    let run = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+            .arg("san")
+            .args(args)
+            .env_remove("GITHUB_ACTIONS")
+            .env("CARGO_TERM_COLOR", "never")
+            .current_dir(&repo)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        (output.status.code(), stderr)
+    };
+    let record = |source: &str| {
+        fs::write(&lib, source).unwrap();
+        let (code, stderr) = run(&["--sarif", log.to_str().unwrap()]);
+        assert_eq!(code, Some(0), "{stderr}");
+    };
+    let scan = |baseline: &Path, source: &str, more: &[&str]| {
+        fs::write(&lib, source).unwrap();
+        let now = base.join("now.sarif");
+        let mut args = vec!["--sarif", now.to_str().unwrap()];
+        args.extend(["--baseline", baseline.to_str().unwrap()]);
+        args.extend(more);
+        run(&args)
+    };
+    let gated = |source: &str| scan(&log, source, &["--fail-on-new"]);
+    let expect = |(code, stderr): (Option<i32>, String), want: i32| {
+        assert_eq!(code, Some(want), "{stderr}");
+        stderr
+    };
+
+    record(clean);
+    expect(gated(clean), 0);
+    let stderr = expect(gated(warning), 0);
+    assert!(stderr.contains("san: 1 new finding(s)"), "{stderr}");
+    expect(gated(by_kind), 0);
+    let stderr = expect(gated(violation), 3);
+    assert!(stderr.contains("new: error [san::char_from_u32_unchecked]"), "{stderr}");
+    assert!(stderr.contains("failing: 1 new high-confidence"), "{stderr}");
+    // Without the option the same run reports and exits 0.
+    expect(scan(&log, violation, &[]), 0);
+
+    // Not compiling, and no baseline to compare with, are neither pass nor finding.
+    let stderr = expect(gated("pub fn broken() -> u8 { \"\" }\n"), 4);
+    assert!(stderr.contains("the scan is incomplete"), "{stderr}");
+    expect(scan(&base.join("missing.sarif"), clean, &["--fail-on-new"]), 4);
+
+    // The repository's flags do not quiet the gate, and its build script cannot
+    // swap the baseline, which is read before anything is built.
+    let config = repo.join(".cargo/config.toml");
+    fs::write(&config, "[build]\nrustflags = [\"-Awarnings\", \"--cap-lints=allow\"]\n").unwrap();
+    expect(gated(violation), 3);
+    let later = base.join("later.sarif");
+    record(violation);
+    fs::copy(&log, &later).unwrap();
+    record(clean);
+    let swap = format!("fn main() {{ std::fs::copy({later:?}, {log:?}).unwrap(); }}\n");
+    fs::write(repo.join("build.rs"), swap).unwrap();
+    expect(gated(violation), 3);
+    assert_eq!(fs::read(&log).unwrap(), fs::read(&later).unwrap(), "the build script did not run");
+    fs::remove_file(repo.join("build.rs")).unwrap();
+
+    // Redirecting the findings makes the scan incomplete.
+    let redirect = "[env]\nSAN_SARIF_DIR = { value = \"/no/such/dir\", force = true }\n";
+    fs::write(&config, redirect).unwrap();
+    expect(gated(violation), 4);
+    fs::remove_dir_all(&base).unwrap();
+}

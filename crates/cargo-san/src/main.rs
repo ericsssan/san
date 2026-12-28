@@ -9,7 +9,8 @@ mod baseline;
 mod deps;
 
 const USAGE: &str = "\
-Usage: cargo san [--sarif <FILE> [--baseline <FILE>]] [--unresolved] [CARGO CHECK OPTIONS]
+Usage: cargo san [--sarif <FILE> [--baseline <FILE> [--fail-on-new]]] [--unresolved]
+                 [CARGO CHECK OPTIONS]
        cargo san --deps [--direct] [--dep <SPEC>]... [--keep-env <VAR>]...
                  [--sarif <FILE>] [CARGO CHECK OPTIONS]
 
@@ -25,6 +26,9 @@ Options:
                        log that cannot be written still exits non-zero. Record and
                        compare with the same targets; what is not compared is
                        listed in the README.
+    --fail-on-new      With --baseline: exit 3 if there are new high-confidence
+                       findings and 4 if the scan is incomplete, instead of 0.
+                       Not with --message-format.
     --unresolved       Also note each call whose checked safety requirements
                        are proven but whose contract has preconditions san
                        does not check. Not with --deps.
@@ -66,6 +70,9 @@ struct Args {
     sarif: Option<PathBuf>,
     unresolved: bool,
     baseline: Option<PathBuf>,
+    /// Opted into a failing exit. Only the command line sets it, so nothing in
+    /// the analyzed repository can unset it.
+    fail_on_new: bool,
     /// Dependency mode (`--deps`, `--dep`).
     deps: Option<deps::DepsArgs>,
     help: bool,
@@ -107,6 +114,14 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         if arg == "--unresolved" {
             out.unresolved = true;
             continue;
+        }
+        if arg == "--fail-on-new" {
+            out.fail_on_new = true;
+            continue;
+        }
+        // Cargo would reject it, and reporting mode would then exit 0.
+        if arg.starts_with("--fail-on-new=") {
+            return Err("`--fail-on-new` takes no value".into());
         }
         if arg == "--deps" {
             deps_mode = true;
@@ -159,6 +174,15 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     if out.baseline.is_some() && (out.sarif.is_none() || deps_mode) {
         return Err("`--baseline` requires `--sarif` and does not work with `--deps`".into());
     }
+    if out.fail_on_new {
+        if out.baseline.is_none() {
+            return Err("`--fail-on-new` requires `--baseline`".into());
+        }
+        // Without cargo's messages the scan cannot be checked for completeness.
+        if message_format_given(&out.cargo) {
+            return Err("`--fail-on-new` does not work with `--message-format`".into());
+        }
+    }
     out.deps = deps_mode.then_some(deps);
     Ok(out)
 }
@@ -197,6 +221,33 @@ fn cargo_flag<'a>(cargo_args: &'a [String], flag: &str) -> Option<&'a str> {
         }
     }
     None
+}
+
+/// Whether the user chose their own `--message-format`.
+fn message_format_given(cargo_args: &[String]) -> bool {
+    cargo_args
+        .iter()
+        .take_while(|a| *a != "--")
+        .any(|a| a.starts_with("--message-format"))
+}
+
+/// Exit status with `--fail-on-new` when there are new high-confidence findings.
+const EXIT_NEW_FINDINGS: i32 = 3;
+/// Exit status with `--fail-on-new` when the scan cannot say there are none.
+const EXIT_INCOMPLETE: i32 = 4;
+
+/// The exit status `--fail-on-new` asks for, and why. An incomplete scan comes
+/// first: what it counts as new cannot be relied on either way.
+fn gate(complete: bool, new: usize) -> (i32, String) {
+    let found = format!("{new} new high-confidence finding(s)");
+    match (complete, new) {
+        (false, _) => (
+            EXIT_INCOMPLETE,
+            format!("failing: the scan is incomplete ({found} in what was compared)"),
+        ),
+        (true, 0) => (0, found),
+        (true, _) => (EXIT_NEW_FINDINGS, format!("failing: {found}")),
+    }
 }
 
 fn manifest_path(cargo_args: &[String]) -> Option<&str> {
@@ -653,12 +704,7 @@ fn run(args: &Args) -> i32 {
     // SAN_SARIF_DIR, or it was lost) fails the run instead of silently
     // producing a log without its findings. Rendered diagnostics still go to
     // stderr. Skipped if the user chose their own --message-format.
-    let user_message_format = args
-        .cargo
-        .iter()
-        .take_while(|a| *a != "--")
-        .any(|a| a.starts_with("--message-format"));
-    let check_units = sarif.is_some() && !user_message_format;
+    let check_units = sarif.is_some() && !message_format_given(&args.cargo);
     let members = if check_units {
         cargo_metadata(&args.cargo).map(|m| m.members)
     } else {
@@ -850,6 +896,14 @@ fn run(args: &Args) -> i32 {
                     code = 1;
                 }
             }
+            // Nothing analyzed is nothing found, which must not pass the gate.
+            if args.fail_on_new && units.checked.iter().all(|t| t == "build script") {
+                let problem = "no target of the workspace was analyzed";
+                eprintln!("error: {problem}");
+                info.execution_successful = false;
+                info.notifications
+                    .push((san_sarif::Level::Error, problem.to_string()));
+            }
         } else {
             let note = "san could not check that every workspace crate was analyzed because \
                         --message-format was given";
@@ -900,7 +954,13 @@ fn run(args: &Args) -> i32 {
                 incomplete.push(format!("could not read the findings: {e}"));
                 Vec::new()
             });
-            baseline::report(baseline, &targets, &scope, &units.checked, incomplete);
+            baseline::report(baseline, &targets, &scope, &units.checked, &incomplete);
+            if args.fail_on_new {
+                let complete = incomplete.is_empty() && baseline.was_read();
+                let (code, why) = gate(complete, baseline.new_high_confidence(&targets));
+                eprintln!("san: {why}");
+                return code;
+            }
             // Reporting only: neither findings nor an incomplete scan fail.
             // A log that was asked for and not written does.
             return i32::from(log_failed);
@@ -926,11 +986,36 @@ mod tests {
                 sarif: None,
                 unresolved: false,
                 baseline: None,
+                fail_on_new: false,
                 deps: None,
                 help: false,
                 cargo: s(&["--all-targets", "-p", "foo"])
             }
         );
+    }
+
+    #[test]
+    fn fail_on_new_needs_a_baseline_and_cargos_messages() {
+        let base = ["--sarif", "a", "--baseline", "b"];
+        let parse = |more: &[&str]| parse_args(&s(&[&base[..], more].concat()));
+        let a = parse(&["--fail-on-new", "--workspace"]).unwrap();
+        assert!(a.fail_on_new);
+        assert_eq!(a.cargo, s(&["--workspace"]));
+        assert!(!parse(&[]).unwrap().fail_on_new);
+        assert!(!parse(&["--", "--fail-on-new"]).unwrap().fail_on_new);
+        assert!(parse(&["--fail-on-new=true"]).is_err());
+        assert!(parse(&["--fail-on-new", "--message-format=short"]).is_err());
+        assert!(parse(&["--fail-on-new", "--message-format", "json"]).is_err());
+        assert!(parse_args(&s(&["--fail-on-new"])).is_err());
+        assert!(parse_args(&s(&["--sarif", "a", "--fail-on-new"])).is_err());
+    }
+
+    #[test]
+    fn the_gate_tells_new_findings_from_an_incomplete_scan() {
+        assert_eq!(gate(true, 0).0, 0);
+        assert_eq!(gate(true, 2).0, EXIT_NEW_FINDINGS);
+        assert_eq!(gate(false, 0).0, EXIT_INCOMPLETE);
+        assert_eq!(gate(false, 2).0, EXIT_INCOMPLETE);
     }
 
     #[test]

@@ -356,7 +356,8 @@ with a note that a run without `--baseline` does not report it.
   that were checked (`san: checked: ...`), not the features.
 
 Reporting mode exits 0 whatever is found, **even when the build or the
-completeness check fails**. Such a scan says `san: scan INCOMPLETE` with the
+completeness check fails** (unless you pass
+[`--fail-on-new`](#failing-ci-on-new-findings)). Such a scan says `san: scan INCOMPLETE` with the
 reason, adds a warning annotation under GitHub Actions, and marks the log
 `executionSuccessful: false`. Do not read a green job as a finished scan, or
 record a baseline from an incomplete one. It does exit non-zero when it cannot
@@ -377,6 +378,59 @@ In the [workflow below](#running-it-in-github-actions), add
 `--baseline san-baseline.sarif` to the `Run san` step. Anyone who can change
 the baseline or the build can hide a finding, and the report is printed to the
 job log, which is public for a public repository.
+
+### Failing CI on new findings
+
+Add `--fail-on-new` to a `--baseline` run to fail it when there is a new
+high-confidence finding:
+
+```sh
+cargo-san san --workspace --all-targets --sarif san.sarif \
+  --baseline san-baseline.sarif --fail-on-new
+```
+
+**High-confidence** means a finding at level `error` for which san has evidence
+at the call, such as arguments that provably break a
+[safety contract](#safety-contracts). It counts when the baseline lacks it, or
+had it as a warning. Warnings do not fail the run, and neither does
+`unreachable_unchecked`, which is an error at every call whatever is known. The
+report still lists all new findings, and the same
+[limits on what a comparison sees](#reporting-only-new-findings) apply, so
+exit status 0 is not a proof of soundness.
+
+| exit status | with `--fail-on-new` |
+|---|---|
+| 0 | the scan is complete and has no new high-confidence finding |
+| 3 | the scan is complete and has new high-confidence findings |
+| 4 | the scan cannot say: the build or the completeness check failed, nothing in the workspace was analyzed, the baseline could not be read, or the `--sarif` log could not be written |
+| 1 | san could not do the run (for example, `san-driver` or cargo could not be started) |
+| 2 | bad command line |
+
+Treat any other status as a failure too. An incomplete scan exits 4 even when
+it also found something new; the report lists what it found.
+
+The option is read from the command line only, and it cannot be combined with
+`--message-format`, which skips the completeness check. What the run fails on
+also depends on the baseline, so in CI take it from the base branch rather than
+from the change being checked. With the
+[workflow below](#running-it-in-github-actions), set `SAN_REV` to a commit that
+has `--fail-on-new`, give the `analyze` job's checkout `fetch-depth: 0`, and
+replace its `Run san` step:
+
+```yaml
+      - name: Run san
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git show "$BASE:san-baseline.sarif" > "$RUNNER_TEMP/baseline.sarif"
+          cargo-san san --workspace --all-targets --sarif san.sarif \
+            --baseline "$RUNNER_TEMP/baseline.sarif" --fail-on-new
+```
+
+Commit `san-baseline.sarif` to the base branch before you turn this on. To still
+upload the log when the step fails, add `if: ${{ !cancelled() }}` to the
+`upload-artifact` step and to the `upload` job. A change to the workflow file
+can change the check itself, so review those changes like any other.
 
 ## SARIF output & GitHub code scanning
 
@@ -419,7 +473,7 @@ crate cargo compiled must have left its findings record, written under the
 repository's `.cargo/config.toml` overrides them with an `[env]` entry), it
 exits non-zero, prints why, and marks the log `executionSuccessful: false`.
 With `--baseline` the exit status is 0 in that case too, and the report says
-the scan is incomplete.
+the scan is incomplete; with `--fail-on-new` as well it is 4.
 This check is skipped, with a warning, when you pass your own
 `--message-format`. A scan also counts as incomplete when san has findings from
 a compiled unit that cargo did not list, as with `-Cextra-filename` in the
@@ -557,10 +611,12 @@ jobs:
           category: san
 ```
 
-Findings never change the exit code: they are emitted as compiler warnings.
+Without `--fail-on-new`, findings never change the exit code: they are emitted as
+compiler warnings.
 `cargo san` exits non-zero when the build fails, or when a `--sarif` or
 `--deps` completeness check fails. With `--baseline` it exits 0 in
-[both cases](#reporting-only-new-findings). Pull requests from forks get a read-only token, so the `upload` job can
+[both cases](#reporting-only-new-findings), unless you opt into
+[failing on new findings](#failing-ci-on-new-findings). Pull requests from forks get a read-only token, so the `upload` job can
 only publish results for branches in the repository itself. Code scanning on
 private repositories requires GitHub Code Security.
 

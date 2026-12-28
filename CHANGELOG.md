@@ -29,6 +29,9 @@ First release, planned as 0.1.0.
   constants and statics among them), name the
   targets checked, show incomplete scans, and exit 0 unless the log cannot be
   written.
+- `cargo san --fail-on-new`, with `--baseline`: exit 3 for new high-confidence
+  findings (errors with evidence at the call) and 4 for a scan that is
+  incomplete or cannot be compared. Off by default.
 - Without `--deps`, the analyzed repository's Cargo configuration, compiler
   flags and build scripts do not decide what is printed or counted: findings
   appear even with warnings turned off, a compilation that ends before the
