@@ -421,10 +421,39 @@ exits non-zero, prints why, and marks the log `executionSuccessful: false`.
 With `--baseline` the exit status is 0 in that case too, and the report says
 the scan is incomplete.
 This check is skipped, with a warning, when you pass your own
-`--message-format`.
+`--message-format`. A scan also counts as incomplete when san has findings from
+a compiled unit that cargo did not list, as with `-Cextra-filename` in the
+compiler flags: it cannot tell what kind of target they are in. The same goes
+for a build script that compile-probes through the workspace wrapper when the
+probe itself has a finding: `--sarif` then exits 1, and `--baseline` reports
+the scan as incomplete.
 
 A `--sarif` run always re-analyzes every workspace crate rather than reusing
 cargo's cached build, so the log is complete even when nothing changed.
+
+### The analyzed repository's settings
+
+Without `--deps`, what san reports and how it counts it is up to `cargo san`,
+not to the analyzed repository's Cargo configuration, compiler flags or build
+scripts:
+
+- findings are printed whatever the compiler's warning settings are;
+- a crate whose compilation ends before the analysis fails the run;
+- the kind of each target (library, binary, test) is what cargo says it built
+  (with your own `--message-format`, which already skips the completeness
+  check, it comes from the compiler flags instead);
+- a `rustc-wrapper` set in any Cargo configuration (yours included) or with
+  `--config` is not used. To keep a wrapper such as `sccache`, name it in the
+  `RUSTC_WRAPPER` or `CARGO_BUILD_RUSTC_WRAPPER` environment variable.
+
+Some settings in the analyzed repository act before `cargo-san` starts. So
+that they cannot, run `cargo-san san` instead of `cargo san`, and set
+`RUSTUP_TOOLCHAIN` as shown above. CI should do both.
+
+The repository does decide **what gets compiled**: its sources, targets,
+features, `cfg`s, profiles and build target. Code left out that way is not
+analyzed. Its build scripts and proc macros also run as your user while san
+does, and nothing here stops code that sets out to tamper with the run.
 
 ### Running it in GitHub Actions
 
@@ -433,11 +462,12 @@ cargo's cached build, so the log is complete even when nothing changed.
 > code, and keep the job that runs it unprivileged.
 >
 > **The SARIF log is only as trustworthy as the code the build runs.** The
-> analyzed repository's `.cargo/config.toml` (`[env]`, `rustflags`, target
-> settings), build scripts and proc macros run as the same user as san and can
-> change or suppress its results. The completeness check above catches some of
-> this, not all of it. On untrusted pull requests (including from forks),
-> review changes to those files rather than trusting "no new alerts".
+> analyzed repository's build scripts and proc macros run as the same user as
+> san and can change or suppress its results, and its settings decide what gets
+> compiled (see [above](#the-analyzed-repositorys-settings)). The completeness
+> check catches lost results, not tampering. On untrusted pull requests
+> (including from forks), review changes to build scripts, proc macros,
+> manifests and `.cargo/config.toml` rather than trusting "no new alerts".
 
 The sample below therefore uses two jobs:
 
@@ -493,7 +523,8 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$toolchain" >> "$GITHUB_ENV"
 
       - name: Run san
-        run: cargo san --workspace --all-targets --sarif san.sarif
+        # Start san directly rather than through cargo.
+        run: cargo-san san --workspace --all-targets --sarif san.sarif
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

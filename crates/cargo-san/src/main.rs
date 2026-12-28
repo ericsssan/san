@@ -250,6 +250,8 @@ struct Units {
     fresh: Vec<String>,
     /// The units by name and kind, to say what was checked.
     checked: Vec<String>,
+    /// The [`san_sarif::Target::kind`] of each unit, by its name.
+    kinds: HashMap<String, &'static str>,
 }
 
 impl Units {
@@ -277,12 +279,36 @@ impl Units {
             let kind = msg["target"]["kind"][0].as_str().unwrap_or_default();
             // Libraries and binaries have test variants of their own.
             let test = msg["profile"]["test"] == true && kind != "test";
+            for file in msg["filenames"].as_array().into_iter().flatten() {
+                let file = file.as_str().map(Path::new);
+                let Some(unit) = file.and_then(|f| f.file_stem()).and_then(|f| f.to_str()) else {
+                    continue;
+                };
+                let unit = unit.strip_prefix("lib").unwrap_or(unit);
+                self.kinds.insert(unit.to_string(), target_kind(&msg));
+            }
             self.checked.push(match kind {
                 "custom-build" => "build script".to_string(),
                 _ => format!("{name} ({kind}{})", if test { " test" } else { "" }),
             });
         }
         true
+    }
+
+    /// Give each target the kind cargo built it as: what the compiler was told
+    /// is partly up to the analyzed repository. What cargo did not list (a build script's own run
+    /// of the compiler, say) is a kind of its own, so it stands for nothing
+    /// else in a baseline.
+    fn set_kinds(&self, targets: &mut Vec<san_sarif::Target>) {
+        targets.retain_mut(|t| {
+            t.kind = match self.kinds.get(&t.unit) {
+                Some(kind) => kind.to_string(),
+                // A build script's artifact is not named after its unit.
+                None if san_sarif::deps::is_build_script(&t.unit) => "bin".to_string(),
+                None => "unlisted".to_string(),
+            };
+            t.kind != "unlisted" || !t.records.is_empty()
+        });
     }
 
     /// Crates with fewer record files than compiled units, as
@@ -298,6 +324,78 @@ impl Units {
             .collect();
         missing.sort();
         missing
+    }
+}
+
+/// Why a scan with findings in units cargo did not list is incomplete: without
+/// their kinds, a baseline cannot tell a library's findings from its tests'.
+fn unlisted_problem(targets: &[san_sarif::Target]) -> Option<String> {
+    let mut units: Vec<_> = targets
+        .iter()
+        .filter(|t| t.kind == "unlisted")
+        .map(|t| format!("`{}`", san_sarif::printable(&t.unit)))
+        .collect();
+    units.sort();
+    units.dedup();
+    (!units.is_empty()).then(|| {
+        format!(
+            "san has findings from compiled units that cargo did not list ({}), so it cannot \
+             tell whether they are in a library, a binary or a test. Check for \
+             -Cextra-filename in the compiler flags, or a build script that runs the compiler.",
+            units.join(", ")
+        )
+    })
+}
+
+/// Whether a line of a Cargo configuration sets `build.rustc-wrapper`.
+fn sets_wrapper(line: &str) -> bool {
+    let line = line.trim_start();
+    let line = line.strip_prefix("build.").unwrap_or(line);
+    line.strip_prefix("rustc-wrapper")
+        .and_then(|rest| rest.trim_start().strip_prefix('='))
+        .is_some_and(|value| !matches!(value.trim(), "\"\"" | "''"))
+}
+
+/// Whether `--config`, or a configuration file Cargo reads from `cwd`, names a
+/// `rustc-wrapper`. Only good enough for a note: it does not parse TOML.
+fn wrapper_configured(cargo_args: &[String], cwd: &Path, cargo_home: Option<&Path>) -> bool {
+    let in_file = |file: PathBuf| {
+        fs::read_to_string(file).is_ok_and(|text| text.lines().any(sets_wrapper))
+    };
+    let mut args = cargo_args.iter().take_while(|a| *a != "--");
+    while let Some(arg) = args.next() {
+        let value = match arg.strip_prefix("--config") {
+            Some("") => args.next().map(String::as_str),
+            Some(rest) => rest.strip_prefix('='),
+            None => None,
+        };
+        if value.is_some_and(|v| sets_wrapper(v) || in_file(cwd.join(v))) {
+            return true;
+        }
+    }
+    let dirs = cwd.ancestors().map(|dir| dir.join(".cargo"));
+    dirs.chain(cargo_home.map(Path::to_path_buf))
+        .any(|dir| in_file(dir.join("config.toml")) || in_file(dir.join("config")))
+}
+
+/// The [`san_sarif::Target::kind`] of the unit a `compiler-artifact` message is
+/// about.
+fn target_kind(msg: &serde_json::Value) -> &'static str {
+    let is = |key: &str, kind: &str| {
+        let kinds = msg["target"][key].as_array();
+        kinds.is_some_and(|kinds| kinds.iter().any(|k| k == kind))
+    };
+    let test = msg["profile"]["test"] == true;
+    if is("kind", "test") || is("kind", "bench") {
+        "lib test"
+    } else if is("crate_types", "bin") {
+        if test && !is("kind", "custom-build") { "bin test" } else { "bin" }
+    } else if test {
+        "lib test"
+    } else if is("crate_types", "proc-macro") {
+        "proc-macro"
+    } else {
+        "lib"
     }
 }
 
@@ -428,13 +526,23 @@ fn tampered_record_files(
     stems
 }
 
+/// The findings in `dir`, with the kinds of `units` if cargo listed them.
+fn read_targets(dir: &Path, units: Option<&Units>) -> std::io::Result<Vec<san_sarif::Target>> {
+    let mut targets = san_sarif::collect_records(dir)?;
+    if let Some(units) = units {
+        units.set_kinds(&mut targets);
+    }
+    Ok(targets)
+}
+
 fn write_sarif(
     findings_dir: &Path,
     out: &Path,
     scope: &san_sarif::SourceScope,
     info: &san_sarif::RunInfo,
+    units: Option<&Units>,
 ) -> Result<san_sarif::Summary, String> {
-    let records = san_sarif::collect_records(findings_dir).map_err(|e| {
+    let records = read_targets(findings_dir, units).map_err(|e| {
         format!(
             "failed to read findings from {}: {e}",
             findings_dir.display()
@@ -577,8 +685,33 @@ fn run(args: &Args) -> i32 {
         san_sarif::QUIET_ENV,
         // Would switch the driver to dependency mode.
         san_sarif::deps::SELECT_ENV,
+        san_sarif::PRINT_ENV,
     ] {
         cmd.env_remove(var);
+    }
+    // The repository can add variables and change their values, but not remove
+    // these, so they overrule whatever it sets.
+    cmd.env(san_sarif::WORKSPACE_ENV, "1");
+    if args.baseline.is_none() {
+        cmd.env(san_sarif::PRINT_ENV, "1");
+    }
+    // Only the caller's environment names a `rustc-wrapper`, which runs in front
+    // of the driver; empty means none.
+    if env::var_os("RUSTC_WRAPPER").is_none() {
+        let wrapper = env::var_os("CARGO_BUILD_RUSTC_WRAPPER");
+        let cargo_home = env::var_os("CARGO_HOME")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".cargo")));
+        if wrapper.is_none()
+            && env::current_dir()
+                .is_ok_and(|cwd| wrapper_configured(&args.cargo, &cwd, cargo_home.as_deref()))
+        {
+            eprintln!(
+                "san: the `rustc-wrapper` in the Cargo configuration is not used; to keep it, \
+                 set RUSTC_WRAPPER or CARGO_BUILD_RUSTC_WRAPPER"
+            );
+        }
+        cmd.env("RUSTC_WRAPPER", wrapper.unwrap_or_default());
     }
     if args.unresolved {
         cmd.env(san_sarif::UNRESOLVED_ENV, "1");
@@ -592,7 +725,8 @@ fn run(args: &Args) -> i32 {
     let unused = [
         (san_sarif::FINDINGS_DIR_ENV, args.sarif.is_none()),
         (san_sarif::ROOT_ENV, args.sarif.is_none()),
-        (san_sarif::EXCLUDE_ENV, args.sarif.is_none()),
+        // Not set outside a git checkout either.
+        (san_sarif::EXCLUDE_ENV, !sarif_env.iter().any(|(k, _)| *k == san_sarif::EXCLUDE_ENV)),
         (san_sarif::UNRESOLVED_ENV, !args.unresolved),
         (san_sarif::QUIET_ENV, args.baseline.is_none()),
         (san_sarif::deps::SELECT_ENV, true),
@@ -682,13 +816,17 @@ fn run(args: &Args) -> i32 {
                              cannot be trusted",
                             tampered.join(", ")
                         ))
+                    } else if missing.is_empty() {
+                        match read_targets(&dir.0, Some(&units)) {
+                            Ok(targets) => unlisted_problem(&targets),
+                            Err(e) => Some(format!("could not read the findings: {e}")),
+                        }
                     } else {
-                        (!missing.is_empty()).then(|| {
                         let list: Vec<_> = missing
                             .iter()
                             .map(|(stem, want, got)| format!("`{stem}` ({got} of {want})"))
                             .collect();
-                        format!(
+                        Some(format!(
                             "{} workspace crate(s) were compiled but left no san findings record: \
                              {}. Their findings are missing from this log. Check the analyzed \
                              repository's .cargo/config.toml ([env] SAN_SARIF_DIR) and build \
@@ -700,8 +838,7 @@ fn run(args: &Args) -> i32 {
                             } else {
                                 format!(" Reused from cache: {}.", units.fresh.join(", "))
                             }
-                        )
-                    })
+                        ))
                     }
                 }
             };
@@ -720,7 +857,8 @@ fn run(args: &Args) -> i32 {
             info.notifications
                 .push((san_sarif::Level::Warning, note.to_string()));
         }
-        match write_sarif(&dir.0, out, &scope, &info) {
+        let listed = check_units.then_some(&units);
+        match write_sarif(&dir.0, out, &scope, &info, listed) {
             Ok(summary) => {
                 eprintln!(
                     "san: wrote {} finding(s) to {}",
@@ -758,7 +896,7 @@ fn run(args: &Args) -> i32 {
                 .iter()
                 .map(|(_, text)| text.clone())
                 .collect();
-            let targets = san_sarif::collect_records(&dir.0).unwrap_or_else(|e| {
+            let targets = read_targets(&dir.0, listed).unwrap_or_else(|e| {
                 incomplete.push(format!("could not read the findings: {e}"));
                 Vec::new()
             });
@@ -910,6 +1048,20 @@ mod tests {
         ];
         assert_eq!(tampered_record_files(&files, &good), ["`b`", "`c`"]);
         assert!(tampered_record_files(&files[..1], &good).is_empty());
+    }
+
+    #[test]
+    fn a_configured_wrapper_is_noticed() {
+        for line in ["rustc-wrapper = \"sccache\"", "build.rustc-wrapper='w'"] {
+            assert!(sets_wrapper(line), "{line}");
+        }
+        for line in ["rustc-wrapper = \"\"", "# rustc-wrapper = 'w'", "rustc-workspace-wrapper = 'w'"] {
+            assert!(!sets_wrapper(line), "{line}");
+        }
+        let nowhere = Path::new("/no/such/dir");
+        let config = s(&["--config", "build.rustc-wrapper='w'"]);
+        assert!(wrapper_configured(&config, nowhere, None));
+        assert!(!wrapper_configured(&s(&["--all-targets"]), nowhere, None));
     }
 
     #[test]

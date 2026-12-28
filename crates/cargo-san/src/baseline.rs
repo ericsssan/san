@@ -217,7 +217,7 @@ impl Baseline {
                         Some(b) if site.count > b.count || (site.error && !b.error) => 1,
                         Some(_) => 2,
                     };
-                    (report.copies_at(r) == 0 || !(r.hidden || r.silent), known)
+                    (report.free_at(r) == 0 || !(r.hidden || r.silent), known)
                 });
                 let (mut listed, mut reraised) = (0_usize, 0_usize);
                 for (_, (site, r, file)) in order {
@@ -237,7 +237,7 @@ impl Baseline {
                         continue;
                     };
                     // The same code is already listed: one entry, counted once.
-                    let covered = if silent || r.hidden { n.min(report.copies_at(r)) } else { 0 };
+                    let covered = if silent || r.hidden { report.cover(r, n) } else { 0 };
                     let n = n - covered;
                     if n == 0 {
                         continue;
@@ -326,15 +326,30 @@ struct Listing<'a> {
     out: String,
     new: usize,
     raised: usize,
-    /// The records listed, with the number of copies each entry stands for.
-    listed: Vec<(&'a Record, usize)>,
+    /// The printed findings listed, with the number of copies of each that
+    /// does not stand for a hidden or silent one yet.
+    free: Vec<(&'a Record, usize)>,
 }
 
 impl<'a> Listing<'a> {
-    /// The copies the entries about exactly the code of `r` stand for.
-    fn copies_at(&self, r: &Record) -> usize {
-        let at = self.listed.iter().filter(|(c, _)| san_sarif::same_code(c, r));
+    /// The listed copies about exactly the code of `r` that can stand for it.
+    fn free_at(&self, r: &Record) -> usize {
+        let at = self.free.iter().filter(|(c, _)| san_sarif::same_code(c, r));
         at.fold(0, |sum, &(_, n)| sum.saturating_add(n))
+    }
+
+    /// Let listed copies stand for up to `n` findings about the code of `r`,
+    /// one each, and return how many.
+    fn cover(&mut self, r: &Record, n: usize) -> usize {
+        let mut left = n;
+        for (c, free) in &mut self.free {
+            if san_sarif::same_code(c, r) {
+                let taken = left.min(*free);
+                *free -= taken;
+                left -= taken;
+            }
+        }
+        n - left
     }
 
     fn entry(&mut self, status: Status, r: &'a Record, file: &str, n: usize, silent: bool) {
@@ -348,7 +363,9 @@ impl<'a> Listing<'a> {
                 "now an error"
             }
         };
-        self.listed.push((r, n));
+        if !(r.hidden || r.silent) {
+            self.free.push((r, n));
+        }
         let _ = writeln!(
             self.out,
             "{status}: {} [san::{}] {}:{}:{} {}\n    {}",
@@ -417,7 +434,7 @@ mod tests {
     }
 
     fn target(kind: &str, records: &[Record]) -> Target {
-        Target { kind: kind.into(), records: records.to_vec() }
+        Target { kind: kind.into(), unit: String::new(), records: records.to_vec() }
     }
 
     fn lib(records: &[Record]) -> Target {
@@ -575,6 +592,31 @@ mod tests {
         let report = compare(&Baseline::default(), &[shown, hidden.clone(), hidden], &[]);
         assert!(report.contains("2 new finding(s)"), "{report}");
         assert_eq!(report.matches("new: ").count(), 2, "{report}");
+    }
+
+    /// Two different calls about one piece of code, as two `include!`s of a
+    /// file make, are two findings, printed or not.
+    #[test]
+    fn calls_about_the_same_code_count_one_each() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let call = |id, silent, hidden| {
+            let mut r = record(&file, id, Level::Warning);
+            (r.silent, r.hidden) = (silent, hidden);
+            r
+        };
+        let quiet = [call("a", true, false), call("b", true, false)];
+        let report = compare(&Baseline::default(), &quiet, &[]);
+        assert!(report.contains("2 new finding(s)"), "{report}");
+        // One printed finding stands for one of them.
+        let printed = call("p", false, false);
+        let all = [printed.clone(), quiet[0].clone(), quiet[1].clone()];
+        let report = compare(&Baseline::default(), &all, &[]);
+        assert!(report.contains("2 new finding(s)"), "{report}");
+        let both = [printed, call("a", false, true), call("b", false, true)];
+        let report = compare(&Baseline::default(), &both, &[]);
+        assert!(report.contains("2 new finding(s)"), "{report}");
+        let report = compare(&logged(&both), &both, &[]);
+        assert!(report.contains("0 new finding(s), 0 raised to error, 2 already"), "{report}");
     }
 
     #[test]

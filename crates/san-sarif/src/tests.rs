@@ -33,7 +33,7 @@ fn temp_dir(tag: &str) -> PathBuf {
 }
 
 fn lib(records: Vec<Record>) -> Target {
-    Target { kind: "lib".into(), records }
+    Target { kind: "lib".into(), unit: String::new(), records }
 }
 
 fn parse(records: &[Record], root: &Path) -> Value {
@@ -96,9 +96,9 @@ fn collect_merges_sorts_and_dedups() {
         Level::Error,
         "m",
     );
-    write_records(&dir, "crate_one", "lib", &[a.clone(), b.clone()]).unwrap();
+    write_records(&dir, "crate_one", "lib", "u", &[a.clone(), b.clone()]).unwrap();
     // Same finding again from a second target of the same crate.
-    write_records(&dir, "crate one/test", "lib", &[a.clone()]).unwrap();
+    write_records(&dir, "crate one/test", "lib", "u", &[a.clone()]).unwrap();
     fs::write(
         dir.join("unrelated.txt"),
         "box_from_raw\terror\t/x\t1\t1\t1\t2\tm\n",
@@ -450,7 +450,7 @@ fn catalog_is_sorted_unique_and_points_at_real_sources() {
 fn write_records_requires_existing_dir() {
     let dir = temp_dir("nodir");
     let missing = dir.join("not-created");
-    assert!(write_records(&missing, "c", "lib", &[]).is_err());
+    assert!(write_records(&missing, "c", "lib", "u", &[]).is_err());
     assert!(!missing.exists());
     fs::remove_dir_all(&dir).unwrap();
 }
@@ -601,7 +601,9 @@ fn record_files_are_listed_with_their_env_stamp() {
     let dir = temp_dir("listing");
     write_records(
         &dir,
-        "my_app", "lib",
+        "my_app",
+        "lib",
+        "u",
         &[rec(
             Path::new("/r/a.rs"),
             1,
@@ -611,8 +613,8 @@ fn record_files_are_listed_with_their_env_stamp() {
         )],
     )
     .unwrap();
-    write_records(&dir, "my_app", "lib", &[]).unwrap();
-    write_records(&dir, "odd-name", "lib", &[]).unwrap();
+    write_records(&dir, "my_app", "lib", "u", &[]).unwrap();
+    write_records(&dir, "odd-name", "lib", "u", &[]).unwrap();
     fs::write(dir.join("unrelated.txt"), "").unwrap();
     fs::write(
         dir.join(format!("forged-1-0.{RECORD_FILE_EXT}")),
@@ -652,9 +654,9 @@ fn records_are_grouped_by_stem() {
     let b = rec(&dir.join("b.rs"), 2, "ptr_read", Level::Warning, "m");
     // Same package compiled twice (e.g. for host and target), plus a
     // crate name with dashes in its stem.
-    write_records(&dir, "d0_serde", "lib", &[a.clone()]).unwrap();
-    write_records(&dir, "d0_serde", "lib", &[a.clone(), b.clone()]).unwrap();
-    write_records(&dir, "d1-odd-name", "lib", &[]).unwrap();
+    write_records(&dir, "d0_serde", "lib", "u", &[a.clone()]).unwrap();
+    write_records(&dir, "d0_serde", "lib", "u", &[a.clone(), b.clone()]).unwrap();
+    write_records(&dir, "d1-odd-name", "lib", "u", &[]).unwrap();
     fs::write(dir.join("selection"), "not a record file\n").unwrap();
     let groups = collect_records_by_stem(&dir).unwrap();
     assert_eq!(groups.len(), 2);
@@ -700,4 +702,19 @@ fn copies_are_one_counted_result() {
         ])
     );
     fs::remove_dir_all(&root).unwrap();
+}
+
+/// A printed finding stands for one hidden finding about its code, not for one
+/// per identifier.
+#[test]
+fn a_printed_finding_stands_for_one_hidden_one() {
+    let call = |id: &str, hidden| {
+        let mut r = rec(Path::new("/r/a.rs"), 1, "r", Level::Warning, "m");
+        (r.id, r.hidden) = (id.into(), hidden);
+        r
+    };
+    let target = lib(vec![call("p", false), call("a", true), call("b", true)]);
+    let tallies = tally(&[target]);
+    let reported: usize = tallies.values().map(|kinds| kinds["lib"].reported).sum();
+    assert_eq!(reported, 2);
 }

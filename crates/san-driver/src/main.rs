@@ -9,12 +9,14 @@ extern crate rustc_structures;
 extern crate rustc_span;
 
 use rustc_driver::{Callbacks, Compilation};
+use rustc_errors::{Diag, EmissionOverride, Level};
 use rustc_interface::interface::{self, Compiler};
 use rustc_middle::ty::TyCtxt;
 use rustc_structures::CrateType;
 use rustc_span::{FileName, Span, Symbol};
 
 use std::{borrow::Cow, env};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,6 +25,8 @@ const SNAPSHOT_DIAGNOSTICS_ENV: &str = "SAN_SNAPSHOT_DIAGNOSTICS";
 /// What the driver does with the crate it is compiling.
 #[derive(Default)]
 struct SanCallbacks {
+    /// Set once the compiler got as far as the analysis.
+    analyzed: bool,
     /// Set in dependency mode (`cargo san --deps`) for a selected package:
     /// the record-file stem cargo san assigned to it and its manifest dir.
     dep: Option<SelectedDep>,
@@ -54,6 +58,8 @@ impl Callbacks for SanCallbacks {
         let sarif_dir = env::var(san_sarif::FINDINGS_DIR_ENV).ok();
         let snapshot_diagnostics = env::var(SNAPSHOT_DIAGNOSTICS_ENV).ok();
         let unresolved = env::var(san_sarif::UNRESOLVED_ENV).ok();
+        let print = env::var(san_sarif::PRINT_ENV).ok();
+        let workspace = env::var(san_sarif::WORKSPACE_ENV).ok();
         config.track_state = Some(Box::new(move |sess| {
             sess.env_depinfo.borrow_mut().insert((
                 Symbol::intern(san_sarif::FINDINGS_DIR_ENV),
@@ -67,10 +73,19 @@ impl Callbacks for SanCallbacks {
                 Symbol::intern(san_sarif::UNRESOLVED_ENV),
                 unresolved.as_deref().map(Symbol::intern),
             ));
+            sess.env_depinfo.borrow_mut().insert((
+                Symbol::intern(san_sarif::PRINT_ENV),
+                print.as_deref().map(Symbol::intern),
+            ));
+            sess.env_depinfo.borrow_mut().insert((
+                Symbol::intern(san_sarif::WORKSPACE_ENV),
+                workspace.as_deref().map(Symbol::intern),
+            ));
         }));
     }
 
     fn after_analysis<'tcx>(&mut self, _compiler: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+        self.analyzed = true;
         if env::var("SAN_DEBUG_PATHS").is_ok() {
             san::debug_print_all_paths(tcx);
         }
@@ -91,8 +106,11 @@ impl Callbacks for SanCallbacks {
         // In dependency mode cargo san prints the findings itself, per
         // dependency, from the records written below.
         // With a baseline it prints only the new ones, the same way.
+        // The analyzed repository can add variables but not remove them, so a
+        // run that prints says so with a variable that overrules the others.
         let quiet = self.dep.is_some()
-            || (san_sarif::env_set(san_sarif::QUIET_ENV).is_some()
+            || (env::var_os(san_sarif::PRINT_ENV).is_none()
+                && san_sarif::env_set(san_sarif::QUIET_ENV).is_some()
                 && san_sarif::env_set(san_sarif::FINDINGS_DIR_ENV).is_some());
         let snapshot_diagnostics = env::var_os(SNAPSHOT_DIAGNOSTICS_ENV).is_some();
         for shown in san::identity::for_display(&findings).iter().filter(|_| !quiet) {
@@ -120,8 +138,12 @@ impl Callbacks for SanCallbacks {
                     eprintln!("  = note: {line}");
                 }
             } else {
-                let mut diag =
-                    dcx.struct_span_warn(f.span, format!("[san::{}] {message}", f.rule_id));
+                // Forced: the compiler's flags, which are partly the analyzed
+                // repository's, do not decide whether a finding is shown.
+                let level = Level::Warning(Some(EmissionOverride::Forced { lint_id: None }));
+                let message = format!("[san::{}] {message}", f.rule_id);
+                let mut diag: Diag<'_> = Diag::new(dcx, level, message);
+                diag.span(f.span);
                 add_explanation(&mut diag, shown);
                 diag.emit();
             }
@@ -171,7 +193,7 @@ impl Callbacks for SanCallbacks {
 }
 
 /// The identifiers and explanation under a printed diagnostic.
-fn add_explanation(diag: &mut rustc_errors::Diag<'_>, shown: &san::identity::Shown<'_>) {
+fn add_explanation(diag: &mut Diag<'_>, shown: &san::identity::Shown<'_>) {
     for id in &shown.ids {
         diag.note(format!("id {id}"));
     }
@@ -243,12 +265,36 @@ fn write_sarif_records(
             })
         })
         .collect();
-    if let Err(e) = san_sarif::write_records(dir, stem, &target_kind(tcx), &records) {
+    let mut unit = san_sarif::unit_name(
+        tcx.crate_name(rustc_hir::def_id::LOCAL_CRATE).as_str(),
+        &tcx.sess.opts.cg.extra_filename,
+    );
+    // Cargo names a unit once. With a second name the unit could pass for
+    // another one, so give it a name cargo cannot have listed.
+    if extra_filenames(&env::args().collect::<Vec<_>>()) > 1 {
+        unit.push_str(" (renamed)");
+    }
+    if let Err(e) = san_sarif::write_records(dir, stem, &target_kind(tcx), &unit, &records) {
         eprintln!(
             "san: failed to write SARIF findings to {}: {e}",
             dir.display()
         );
     }
+}
+
+/// How many times the compiler was given `-Cextra-filename`, in any spelling,
+/// counting what is in `@` files. A file it cannot read the way the compiler
+/// does (`@shell:`, or one that is gone) counts as two.
+fn extra_filenames(args: &[String]) -> usize {
+    let count = |arg: &str| usize::from(arg.replace('_', "-").contains("extra-filename="));
+    args.iter()
+        .map(|arg| match arg.strip_prefix('@') {
+            Some(file) if file.starts_with("shell:") => 2,
+            Some(file) => std::fs::read_to_string(file)
+                .map_or(2, |text| text.lines().map(count).sum()),
+            None => count(arg),
+        })
+        .sum()
 }
 
 /// The [`san_sarif::Target::kind`] of the crate being analyzed.
@@ -333,6 +379,10 @@ fn locate(
 /// rustc without analysis. An unreadable selection file analyzes nothing;
 /// cargo san then reports the selected packages as missing.
 fn dependency_mode(args: &[String]) -> Option<Option<SelectedDep>> {
+    // A run over the workspace, whatever else is in the environment.
+    if env::var_os(san_sarif::WORKSPACE_ENV).is_some() {
+        return None;
+    }
     let file = san_sarif::env_set(san_sarif::deps::SELECT_ENV)?;
     let crate_name = args
         .iter()
@@ -365,12 +415,78 @@ fn dependency_mode(args: &[String]) -> Option<Option<SelectedDep>> {
     )
 }
 
-/// Run `args` (`rustc ...`) as is and return its exit code.
+/// Whether the driver was given the compiler to run as its first argument, as
+/// cargo does with a wrapper. Under `cargo san` that is always so, whatever the
+/// compiler is called; run by hand, only an argument named `rustc` is one.
+fn is_wrapper(first: Option<&str>, under_cargo_san: bool) -> bool {
+    first.is_some_and(|first| {
+        under_cargo_san || Path::new(first).file_stem().is_some_and(|stem| stem == "rustc")
+    })
+}
+
+/// Whether to hand `args` to the real compiler, because they only ask it about
+/// itself (`-vV`, `--print`). A compilation stays here whatever flags the
+/// repository adds to it.
+fn is_probe(args: &[String]) -> bool {
+    let asks = args.iter().any(|a| {
+        matches!(a.as_str(), "-vV" | "-Vv" | "--version" | "-V" | "--print")
+            || a.starts_with("--print=")
+    });
+    // Cargo's question about the target carries the repository's flags, which
+    // may look like a compilation. It reads no source: its input is stdin.
+    // Only where cargo puts these counts, ahead of the repository's flags.
+    let about_target = args.get(1..4).is_some_and(|a| a == ["-", "--crate-name", "___"]);
+    asks && (about_target || !compiles(args))
+}
+
+/// Whether `args` ask for a compiled crate.
+/// (Cargo passes a very long command line in an `@` file.)
+fn compiles(args: &[String]) -> bool {
+    args.iter().any(|a| {
+        a.starts_with('@')
+            || a.strip_prefix("--emit=")
+                .is_some_and(|kinds| kinds.contains("metadata") || kinds.contains("link"))
+    })
+}
+
+/// Whether running `program` would run `exe`, looking a bare name up in `path`
+/// as a command does.
+fn runs_file(program: &str, path: Option<&OsStr>, exe: &Path) -> bool {
+    let file = if Path::new(program).components().count() > 1 {
+        Some(PathBuf::from(program))
+    } else {
+        path.and_then(|path| {
+            env::split_paths(path)
+                .map(|dir| dir.join(program))
+                .find(|file| file.is_file())
+        })
+    };
+    let real = |path: &Path| path.canonicalize().ok();
+    file.and_then(|file| real(&file))
+        .is_some_and(|file| real(exe) == Some(file))
+}
+
+/// Run `args` (`rustc ...`) as is and return its exit code. The program may not
+/// be the driver itself.
 fn passthrough(args: &[String]) -> ExitCode {
+    let path = env::var_os("PATH");
+    if env::current_exe().is_ok_and(|me| runs_file(&args[0], path.as_deref(), &me)) {
+        eprintln!(
+            "error: san-driver was given itself as the compiler. Point RUSTC, or `build.rustc` \
+             in the Cargo configuration, at rustc."
+        );
+        return ExitCode::FAILURE;
+    }
     let status = std::process::Command::new(&args[0])
         .args(&args[1..])
-        .status()
-        .unwrap_or_else(|e| panic!("failed to run rustc: {e}"));
+        .status();
+    let status = match status {
+        Ok(status) => status,
+        Err(e) => {
+            eprintln!("error: san-driver failed to run the compiler {}: {e}", args[0]);
+            return ExitCode::FAILURE;
+        }
+    };
     match status.code() {
         Some(0) => ExitCode::SUCCESS,
         Some(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
@@ -382,6 +498,11 @@ fn detect_sysroot() -> Option<String> {
     if let Ok(s) = env::var("SYSROOT") {
         return Some(s);
     }
+    let path = env::var_os("PATH");
+    if env::current_exe().is_ok_and(|me| runs_file("rustc", path.as_deref(), &me)) {
+        eprintln!("error: the `rustc` on PATH is san-driver itself. Put rustc's directory first.");
+        return None;
+    }
     let out = std::process::Command::new("rustc")
         .arg("--print=sysroot")
         .output()
@@ -390,29 +511,18 @@ fn detect_sysroot() -> Option<String> {
 }
 
 fn main() -> ExitCode {
-    let orig_args: Vec<String> = env::args().collect();
-
-    let wrapper_mode = orig_args
-        .get(1)
-        .map(PathBuf::from)
-        .and_then(|p| p.file_stem().map(|s| s.to_os_string()))
-        .is_some_and(|stem| stem == "rustc");
-
-    let mut args: Vec<String> = if wrapper_mode {
-        orig_args.into_iter().skip(1).collect()
-    } else {
-        orig_args
-    };
+    let mut args: Vec<String> = env::args().collect();
+    let under_cargo_san = env::var_os(san_sarif::WORKSPACE_ENV).is_some()
+        || env::var_os(san_sarif::deps::SELECT_ENV).is_some();
+    let wrapper_mode = is_wrapper(args.get(1).map(String::as_str), under_cargo_san);
+    if wrapper_mode {
+        args.remove(0);
+    }
 
     // Cargo probes the wrapper with `san rustc -vV` to get version info.
-    // Passthrough directly to the real rustc for any non-compilation invocation.
-    let is_version_probe = args
-        .iter()
-        .any(|a| a == "-vV" || a == "--version" || a == "-V");
-    let is_print_only = args
-        .iter()
-        .any(|a| a.starts_with("--print=") || a == "--print");
-    if is_version_probe || is_print_only {
+    // Run by hand there is no other compiler to ask: `args[0]` is the driver,
+    // which answers such questions itself.
+    if wrapper_mode && is_probe(&args) {
         return passthrough(&args);
     }
 
@@ -434,7 +544,81 @@ fn main() -> ExitCode {
         }
     }
 
-    rustc_driver::catch_with_exit_code(|| {
+    let code = rustc_driver::catch_with_exit_code(|| {
         rustc_driver::compiler_entrypoint(&args, &mut callbacks);
-    })
+    });
+    // Some compiler flags end a successful compilation before the analysis,
+    // which would read as a crate without findings.
+    if code == ExitCode::SUCCESS && compiles(&args) && !callbacks.skip && !callbacks.analyzed {
+        eprintln!(
+            "error: san did not analyze this crate: a compiler flag (from RUSTFLAGS or the \
+             repository's Cargo configuration) stopped the compilation before the analysis"
+        );
+        return ExitCode::FAILURE;
+    }
+    code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(all: &str) -> Vec<String> {
+        all.split(' ').map(str::to_string).collect()
+    }
+
+    #[test]
+    fn the_first_argument_is_the_compiler_under_cargo_san_whatever_its_name() {
+        for name in ["rustc", "/x/bin/rustc", "my-compiler", "/no/such/file", "rustc-1.0"] {
+            assert!(is_wrapper(Some(name), true), "{name}");
+        }
+        assert!(is_wrapper(Some("/x/bin/rustc"), false));
+        // Then `args[0]` stays the driver, and nothing is passed through.
+        assert!(!is_wrapper(Some("my-compiler"), false));
+        assert!(!is_wrapper(Some("-vV"), false));
+        assert!(!is_wrapper(None, true));
+    }
+
+    #[test]
+    fn the_driver_knows_itself_as_a_compiler() {
+        let me = env::current_exe().unwrap();
+        let (dir, name) = (me.parent().unwrap(), me.file_name().unwrap().to_str().unwrap());
+        assert!(runs_file(me.to_str().unwrap(), None, &me));
+        assert!(runs_file(name, Some(dir.as_os_str()), &me));
+        assert!(!runs_file(name, None, &me));
+        assert!(!runs_file("/no/such/file", None, &me));
+    }
+
+    #[test]
+    fn a_second_extra_filename_is_seen_in_any_spelling() {
+        assert_eq!(extra_filenames(&args("rustc -C extra-filename=-a")), 1);
+        for second in ["-Cextra-filename=-b", "--codegen=extra_filename=-b", "-C extra-filename=-b"] {
+            let all = format!("rustc -C extra-filename=-a {second}");
+            assert_eq!(extra_filenames(&args(&all)), 2, "{second}");
+        }
+        let file = env::temp_dir().join(format!("san-driver-args-{}", std::process::id()));
+        std::fs::write(&file, "-C\nextra-filename=-a\n-Cextra-filename=-b\n").unwrap();
+        assert_eq!(extra_filenames(&[format!("@{}", file.display())]), 2);
+        std::fs::remove_file(file).unwrap();
+        for unknown in ["@shell:args", "@/no/such/file"] {
+            assert_eq!(extra_filenames(&args(unknown)), 2, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn questions_are_told_from_compilations() {
+        assert!(is_probe(&args("rustc -vV")));
+        let target = "rustc - --crate-name ___ --print=file-names --crate-type bin --print=cfg";
+        assert!(is_probe(&args(target)));
+        for flag in ["--emit=link", "--emit=metadata"] {
+            assert!(is_probe(&args(&format!("{target} {flag}"))), "{flag}");
+        }
+        let build = "rustc --crate-name app src/lib.rs --emit=dep-info,metadata";
+        assert!(!is_probe(&args(build)));
+        assert!(!is_probe(&args(&format!("{build} --print=cfg"))));
+        assert!(!is_probe(&args("rustc @args --print=cfg")));
+        // A crate may be called `___`, and a flag may take `-` as its value.
+        let lookalike = "rustc --crate-name ___ src/lib.rs --emit=metadata -L - --print=cfg";
+        assert!(!is_probe(&args(lookalike)));
+    }
 }

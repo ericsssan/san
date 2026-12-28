@@ -38,6 +38,20 @@ pub const UNRESOLVED_ENV: &str = "SAN_UNRESOLVED";
 /// without printing them: cargo san prints the new ones itself.
 pub const QUIET_ENV: &str = "SAN_QUIET";
 
+/// Set by every `cargo san` run whose output the driver prints. The analyzed
+/// repository can add variables to the compiler's environment, or change them,
+/// but not remove one: while this exists, nothing makes the driver quiet.
+pub const PRINT_ENV: &str = "SAN_PRINT";
+
+/// Set by every run over the workspace. While it exists, the driver does not
+/// switch to dependency mode.
+pub const WORKSPACE_ENV: &str = "SAN_WORKSPACE_RUN";
+
+/// The name of a compiled unit, as in its `lib<name>.rmeta` artifact.
+pub fn unit_name(crate_name: &str, extra_filename: &str) -> String {
+    format!("{crate_name}{extra_filename}")
+}
+
 /// The value of the variable `name`, if it has one. `cargo san` passes the
 /// variables it does not use as empty, so that the analyzed repository's
 /// `[env]` table cannot set them.
@@ -309,6 +323,9 @@ const ENV_HEADER: &str = "#san-env";
 /// Second line: the kind of target ([`Target::kind`]).
 const TARGET_HEADER: &str = "#san-target\t";
 
+/// Third line: the [`unit_name`] of the compiled unit.
+const UNIT_HEADER: &str = "#san-unit\t";
+
 /// One record file found in the findings directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordFile {
@@ -322,7 +339,7 @@ pub struct RecordFile {
 /// Write `records` to a fresh file in `dir`, preceded by the current
 /// [`EnvStamp`]. `stem` should identify the invocation (e.g. crate name); the
 /// process id is appended so parallel compilations never collide. `kind` is
-/// the [`Target::kind`].
+/// the [`Target::kind`] and `unit` the [`Target::unit`].
 ///
 /// `dir` must already exist: it is created (privately) by `cargo san`, and
 /// the driver deliberately never creates it itself.
@@ -330,6 +347,7 @@ pub fn write_records(
     dir: &Path,
     stem: &str,
     kind: &str,
+    unit: &str,
     records: &[Record],
 ) -> io::Result<PathBuf> {
     let stem = record_stem(stem);
@@ -349,6 +367,9 @@ pub fn write_records(
                 buf.push('\n');
                 buf.push_str(TARGET_HEADER);
                 buf.push_str(&escape_field(kind));
+                buf.push('\n');
+                buf.push_str(UNIT_HEADER);
+                buf.push_str(&escape_field(unit));
                 buf.push('\n');
                 for r in records {
                     buf.push_str(&r.to_line());
@@ -421,14 +442,20 @@ pub struct Target {
     /// What was built: `lib`, `bin` or `proc-macro`, with ` test` for a test
     /// build.
     pub kind: String,
+    /// The [`unit_name`] of the compiled unit.
+    pub unit: String,
     pub records: Vec<Record>,
 }
 
 fn read_target(path: &Path) -> io::Result<Target> {
     let text = fs::read_to_string(path)?;
-    let kind = text.lines().find_map(|l| l.strip_prefix(TARGET_HEADER));
+    let header = |name| {
+        let line = text.lines().find_map(|l| l.strip_prefix(name));
+        line.and_then(unescape_field).unwrap_or_default()
+    };
     Ok(Target {
-        kind: kind.and_then(unescape_field).unwrap_or_default(),
+        kind: header(TARGET_HEADER),
+        unit: header(UNIT_HEADER),
         records: text.lines().filter_map(Record::from_line).collect(),
     })
 }
@@ -576,7 +603,13 @@ pub fn tally(targets: &[Target]) -> Tallies {
             }
         }
         for ((id, place), n) in hidden {
-            let stood_for = n.min(printed.get(&place).copied().unwrap_or(0));
+            // Each printed finding stands for one, whatever its identifier.
+            let free = printed.get_mut(&place);
+            let stood_for = free.map_or(0, |free| {
+                let taken = n.min(*free);
+                *free -= taken;
+                taken
+            });
             if let Some(tally) = here.get_mut(id) {
                 tally.reported -= stood_for;
             }
