@@ -79,6 +79,18 @@ struct Args {
     cargo: Vec<String>,
 }
 
+/// Whether `arg` is an option that looks like `--fail-on-new` misspelled. No
+/// option of `cargo check` does.
+fn resembles_fail_on_new(arg: &str) -> bool {
+    let dash = |c: char| matches!(c, '-' | '\u{2013}' | '\u{2014}');
+    if !arg.starts_with(dash) {
+        return false;
+    }
+    let name = arg.trim_start_matches(dash).split('=').next().unwrap_or_default();
+    let name = name.to_ascii_lowercase().replace('_', "-");
+    name.starts_with("fail") || name.contains("on-new")
+}
+
 /// Value of san option `flag` at `arg` (`--flag value` or `--flag=value`),
 /// taking the value from `it` in the first form. A value starting with `-`
 /// is rejected, so the next flag is never swallowed as a value.
@@ -122,6 +134,9 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         // Cargo would reject it, and reporting mode would then exit 0.
         if arg.starts_with("--fail-on-new=") {
             return Err("`--fail-on-new` takes no value".into());
+        }
+        if resembles_fail_on_new(arg) {
+            return Err(format!("unknown option `{arg}`"));
         }
         if arg == "--deps" {
             deps_mode = true;
@@ -174,9 +189,19 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
     if out.baseline.is_some() && (out.sarif.is_none() || deps_mode) {
         return Err("`--baseline` requires `--sarif` and does not work with `--deps`".into());
     }
+    // What is left of these in cargo's arguments came after `--`.
+    if out.cargo.iter().any(|a| resembles_fail_on_new(a)) {
+        return Err("`--fail-on-new` must be spelled so and come before `--`".into());
+    }
     if out.fail_on_new {
         if out.baseline.is_none() {
             return Err("`--fail-on-new` requires `--baseline`".into());
+        }
+        // The log would replace the baseline, and the next run would compare
+        // with it.
+        let real = |path: &Option<PathBuf>| path.as_ref().and_then(|p| fs::canonicalize(p).ok());
+        if real(&out.baseline).is_some_and(|b| real(&out.sarif) == Some(b)) {
+            return Err("`--fail-on-new` needs different `--sarif` and `--baseline` files".into());
         }
         // Without cargo's messages the scan cannot be checked for completeness.
         if message_format_given(&out.cargo) {
@@ -1002,7 +1027,17 @@ mod tests {
         assert!(a.fail_on_new);
         assert_eq!(a.cargo, s(&["--workspace"]));
         assert!(!parse(&[]).unwrap().fail_on_new);
-        assert!(!parse(&["--", "--fail-on-new"]).unwrap().fail_on_new);
+        assert!(parse(&["--", "--fail-on-new"]).is_err());
+        for typo in ["--fail-on-nwe", "--fail_on_new", "-fail-on-new", "--fial-on-new", "--fail"] {
+            assert!(parse(&[typo]).is_err(), "{typo}");
+            assert!(parse_args(&s(&[typo])).is_err(), "{typo}");
+            assert!(parse(&["--", typo]).is_err(), "{typo}");
+        }
+        // Names that only mention it belong to cargo.
+        assert!(parse(&["-p", "failpoints", "--features=failpoints"]).is_ok());
+        let same = ["--sarif", "Cargo.toml", "--baseline", "./Cargo.toml"];
+        assert!(parse_args(&s(&same)).is_ok());
+        assert!(parse_args(&s(&[&same[..], &["--fail-on-new"]].concat())).is_err());
         assert!(parse(&["--fail-on-new=true"]).is_err());
         assert!(parse(&["--fail-on-new", "--message-format=short"]).is_err());
         assert!(parse(&["--fail-on-new", "--message-format", "json"]).is_err());

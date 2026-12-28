@@ -1034,8 +1034,8 @@ fn repo_settings_cannot_change_the_kind_of_a_target() {
     fs::remove_dir_all(&base).unwrap();
 }
 
-/// `--fail-on-new` fails for new errors with evidence and for a scan that
-/// cannot tell, and the analyzed repository cannot turn that into a pass.
+/// `--fail-on-new` fails for new contract violations and for a scan that cannot
+/// tell, also with some settings of the repository that would hide findings.
 #[test]
 fn fail_on_new_fails_for_new_high_confidence_findings_and_incomplete_scans() {
     if !require_driver() {
@@ -1084,6 +1084,15 @@ fn fail_on_new_fails_for_new_high_confidence_findings_and_incomplete_scans() {
     let stderr = expect(gated(warning), 0);
     assert!(stderr.contains("san: 1 new finding(s)"), "{stderr}");
     expect(gated(by_kind), 0);
+    // Other errors are reported and do not fail: both of these are valid.
+    let punning = "#[repr(C)] union Bits { n: u32, b: [u8; 4] }\n\
+                   pub fn bytes() -> [u8; 4] { let v = Bits { n: 1 }; unsafe { v.b } }\n";
+    let joined = "pub fn set() {\n    std::thread::spawn(|| {}).join().unwrap();\n    \
+                  unsafe { std::env::set_var(\"A\", \"b\") }\n}\n";
+    for (source, rule) in [(punning, "union_wrong_field"), (joined, "env_set_var")] {
+        let stderr = expect(gated(source), 0);
+        assert!(stderr.contains(&format!("new: error [san::{rule}]")), "{stderr}");
+    }
     let stderr = expect(gated(violation), 3);
     assert!(stderr.contains("new: error [san::char_from_u32_unchecked]"), "{stderr}");
     assert!(stderr.contains("failing: 1 new high-confidence"), "{stderr}");
@@ -1095,8 +1104,9 @@ fn fail_on_new_fails_for_new_high_confidence_findings_and_incomplete_scans() {
     assert!(stderr.contains("the scan is incomplete"), "{stderr}");
     expect(scan(&base.join("missing.sarif"), clean, &["--fail-on-new"]), 4);
 
-    // The repository's flags do not quiet the gate, and its build script cannot
-    // swap the baseline, which is read before anything is built.
+    // These flags of the repository do not quiet the gate. The baseline is read
+    // before the build, so a build script rewriting the file does not change
+    // this run.
     let config = repo.join(".cargo/config.toml");
     fs::write(&config, "[build]\nrustflags = [\"-Awarnings\", \"--cap-lints=allow\"]\n").unwrap();
     expect(gated(violation), 3);
@@ -1114,5 +1124,70 @@ fn fail_on_new_fails_for_new_high_confidence_findings_and_incomplete_scans() {
     let redirect = "[env]\nSAN_SARIF_DIR = { value = \"/no/such/dir\", force = true }\n";
     fs::write(&config, redirect).unwrap();
     expect(gated(violation), 4);
+    fs::remove_dir_all(&base).unwrap();
+}
+
+/// A derive crate of the repository is the project's code, whatever it is called
+/// and also under a `.cargo/registry` directory of the repository.
+#[test]
+fn findings_of_the_repositorys_own_derive_crates_are_kept() {
+    if !require_driver() {
+        return;
+    }
+    let base = temp_dir("own-derive");
+    let write = |path: &str, text: String| {
+        let path = base.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let derives = [
+        ("serde_derive", "serde_derive", "Named"),
+        ("probe_derive", ".cargo/registry/src/index/probe_derive", "Placed"),
+    ];
+    let mut dependencies = String::new();
+    let mut lib = String::new();
+    for (name, dir, derive) in derives {
+        dependencies += &format!("{name} = {{ path = {dir:?} }}\n");
+        lib += &format!("#[derive({name}::{derive})]\npub struct {derive};\n");
+        write(
+            &format!("{dir}/Cargo.toml"),
+            format!(
+                "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+                 [lib]\nproc-macro = true\n"
+            ),
+        );
+        let generated = format!(
+            "impl {derive} {{ pub fn get() -> char {{ \
+             unsafe {{ char::from_u32_unchecked(0x110000) }} }} }}"
+        );
+        write(
+            &format!("{dir}/src/lib.rs"),
+            format!(
+                "extern crate proc_macro;\n#[proc_macro_derive({derive})]\n\
+                 pub fn derive(_: proc_macro::TokenStream) -> proc_macro::TokenStream {{\n    \
+                 {generated:?}.parse().unwrap()\n}}\n"
+            ),
+        );
+    }
+    write(
+        "Cargo.toml",
+        format!(
+            "[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [dependencies]\n{dependencies}\n[workspace]\n"
+        ),
+    );
+    write("src/lib.rs", lib);
+    let toolchain = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../rust-toolchain.toml");
+    fs::copy(toolchain, base.join("rust-toolchain.toml")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_cargo-san"))
+        .arg("san")
+        .env("CARGO_TERM_COLOR", "never")
+        .current_dir(&base)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    let found = stderr.matches("warning: [san::char_from_u32_unchecked]").count();
+    assert_eq!(found, 2, "{stderr}");
     fs::remove_dir_all(&base).unwrap();
 }

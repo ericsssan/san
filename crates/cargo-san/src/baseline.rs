@@ -21,9 +21,10 @@ struct Site {
     silent: usize,
 }
 
-/// Rules that make every use an error, whatever is known about it. Any other
-/// error has evidence, such as arguments that provably break a contract.
-const ERROR_WITHOUT_EVIDENCE: &[&str] = &["unreachable_unchecked"];
+/// The rules whose errors fail `--fail-on-new`: safety contracts that report an
+/// error only when the call's arguments provably break them. Other rules can
+/// report an error for code that is valid.
+const GATED_RULES: &[&str] = &["char_from_u32_unchecked", "ctlz_nonzero", "unchecked_cast"];
 
 /// What a comparison does not see, printed with every report.
 const LIMITS: &str = "findings are compared by identifier, so one that replaces an identical \
@@ -134,18 +135,18 @@ impl Baseline {
         !self.unread
     }
 
-    /// The errors with evidence that `targets` have and the baseline lacks:
+    /// The contract violations that `targets` have and the baseline lacks:
     /// new findings and warnings that became errors. Counted from the numbers
     /// per identifier and kind of target alone, not from what the report picks
     /// to list.
     pub fn new_high_confidence(&self, targets: &[Target]) -> usize {
         // The identifier covers the rule.
-        let without: BTreeSet<&str> = (targets.iter().flat_map(|t| &t.records))
-            .filter(|r| ERROR_WITHOUT_EVIDENCE.contains(&r.rule_id.as_str()))
+        let gated: BTreeSet<&str> = (targets.iter().flat_map(|t| &t.records))
+            .filter(|r| GATED_RULES.contains(&r.rule_id.as_str()))
             .map(|r| r.id.as_str())
             .collect();
         (san_sarif::tally(targets).iter())
-            .filter(|(id, _)| !without.contains(id.as_str()))
+            .filter(|(id, _)| gated.contains(id.as_str()))
             .map(|(id, by_kind)| {
                 let before = |kind| {
                     let tally = self.counts.get(id).and_then(|k| k.get(kind));
@@ -571,10 +572,15 @@ mod tests {
     }
 
     #[test]
-    fn only_new_errors_with_evidence_are_high_confidence() {
+    fn only_new_contract_violations_are_high_confidence() {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let error = record(&file, "a", Level::Error);
-        let warning = record(&file, "a", Level::Warning);
+        let gated = |level| {
+            let mut r = record(&file, "a", level);
+            r.rule_id = "ctlz_nonzero".into();
+            r
+        };
+        let error = gated(Level::Error);
+        let warning = gated(Level::Warning);
         let new = |old: &[Record], now: &[Record]| logged(old).new_high_confidence(&[lib(now)]);
         assert_eq!(new(&[], std::slice::from_ref(&error)), 1);
         assert_eq!(new(&[], std::slice::from_ref(&warning)), 0);
@@ -583,14 +589,24 @@ mod tests {
         assert_eq!(new(std::slice::from_ref(&error), &[error.clone(), error.clone()]), 1);
         // Fixed here, still there in the baseline: nothing new.
         assert_eq!(new(std::slice::from_ref(&error), &[]), 0);
-        let mut by_kind = error.clone();
-        by_kind.rule_id = "unreachable_unchecked".into();
-        assert_eq!(new(&[], &[by_kind]), 0);
+        for rule in ["env_set_var", "raw_fd", "union_wrong_field", "unreachable_unchecked"] {
+            let mut other = error.clone();
+            other.rule_id = rule.into();
+            assert_eq!(new(&[], &[other]), 0, "{rule}");
+        }
         // A kind of target the baseline did not build has nothing to compare with.
         let test = [target("lib test", std::slice::from_ref(&error))];
         assert_eq!(logged(std::slice::from_ref(&error)).new_high_confidence(&test), 1);
         assert!(logged(&[]).was_read());
         assert!(!Baseline::read(Path::new("/no/such/log")).was_read());
+    }
+
+    #[test]
+    fn every_gated_rule_is_a_contract_rule() {
+        let contracts = include_str!("../../san/contracts/std.toml");
+        for rule in GATED_RULES {
+            assert!(contracts.contains(&format!("\nrule = \"{rule}\"\n")), "{rule}");
+        }
     }
 
     #[test]

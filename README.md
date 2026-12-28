@@ -389,14 +389,25 @@ cargo-san san --workspace --all-targets --sarif san.sarif \
   --baseline san-baseline.sarif --fail-on-new
 ```
 
-**High-confidence** means a finding at level `error` for which san has evidence
-at the call, such as arguments that provably break a
-[safety contract](#safety-contracts). It counts when the baseline lacks it, or
-had it as a warning. Warnings do not fail the run, and neither does
-`unreachable_unchecked`, which is an error at every call whatever is known. The
-report still lists all new findings, and the same
+**High-confidence** means a call whose arguments provably break a
+[safety contract](#safety-contracts), reported at level `error`. It counts when
+the baseline lacks it, or had it as a warning. Only these can fail the run:
+
+- `char::from_u32_unchecked` with a value that is not a `char`
+  (`char_from_u32_unchecked`);
+- `ctlz_nonzero` and `cttz_nonzero` with zero (`ctlz_nonzero`);
+- `unchecked_cast` with a value outside the target type (`unchecked_cast`).
+
+Nothing else does. Double free, use-after-free and out-of-bounds
+`get_unchecked` are warnings, and some other rules report errors that do not
+fail the run. The report still lists all new findings, and the same
 [limits on what a comparison sees](#reporting-only-new-findings) apply, so
 exit status 0 is not a proof of soundness.
+
+The checked change's own manifests and build scripts decide what is analyzed,
+and code in the checked repository runs during the build and can affect the
+results (see [Running it in GitHub Actions](#running-it-in-github-actions)). The
+gate is not a defence against a hostile change.
 
 | exit status | with `--fail-on-new` |
 |---|---|
@@ -415,13 +426,15 @@ also depends on the baseline, so in CI take it from the base branch rather than
 from the change being checked. With the
 [workflow below](#running-it-in-github-actions), set `SAN_REV` to a commit that
 has `--fail-on-new`, give the `analyze` job's checkout `fetch-depth: 0`, and
-replace its `Run san` step:
+replace its `Run san` step. An older san does not know the option and, with
+`--baseline`, exits 0 anyway, so the step first checks `--help` for it:
 
 ```yaml
       - name: Run san
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
+          cargo-san san --help | grep -e '--fail-on-new' > /dev/null
           git show "$BASE:san-baseline.sarif" > "$RUNNER_TEMP/baseline.sarif"
           cargo-san san --workspace --all-targets --sarif san.sarif \
             --baseline "$RUNNER_TEMP/baseline.sarif" --fail-on-new
