@@ -167,9 +167,7 @@ pub struct BlockState {
     /// Drives suppression of stride-coherence checks (matrixmultiply, etc.).
     /// Join = INTERSECTION. Cleared when either local is reassigned.
     pub eq_locals: HashSet<(Local, Local)>,
-    /// `dst = integer_cast(src)` → `cast_origin[dst] = src`. Lets
-    /// `locals_are_eq` see through `k as isize` style conversions so that an
-    /// `isize` stride argument is recognised as equal to its `usize` source.
+    /// `cast_origin[dst] = src` for integer casts that preserve numeric value.
     /// Join = UNION. Cleared when dst is reassigned.
     pub cast_origin: HashMap<Local, Local>,
 
@@ -1132,7 +1130,7 @@ impl BlockState {
 
     /// Returns `true` if `a` and `b` are proven == on ALL reaching paths — e.g.
     /// from `if a == b` or `assert_eq!(a, b)`. Also looks through one level of
-    /// integer cast so that `k as isize` is recognised as equal to the `k` source.
+    /// a value-preserving integer cast.
     pub fn locals_are_eq(&self, a: Local, b: Local) -> bool {
         if a == b { return true; }
         let canon = |x: Local, y: Local| if x.index() <= y.index() { (x, y) } else { (y, x) };
