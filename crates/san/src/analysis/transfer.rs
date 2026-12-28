@@ -787,50 +787,45 @@ fn transfer_statement<'tcx>(
             state.bounded.remove(&dst_local);
             state.bounded_or_eq.remove(&dst_local);
         }
-        // Integer / float numeric casts: record the origin local and propagate
-        // type-level bounds. For integer→integer casts the destination type
-        // gives an unconditional upper bound (e.g. `x as u8` → max 255), and
-        // nonzero is preserved (a nonzero value stays nonzero under widening).
+        // Integer casts give the destination its type bound and may preserve
+        // nonzero or numeric equality.
         Rvalue::Cast(
-            cast_kind @ (CastKind::IntToInt
-                | CastKind::IntToFloat
-                | CastKind::FloatToInt
-                | CastKind::FloatToFloat),
+            CastKind::IntToInt,
             Operand::Copy(src) | Operand::Move(src),
             cast_dst_ty,
         ) if src.projection.is_empty() => {
             let src_local = src.local;
-            state.cast_origin.insert(dst_local, src_local);
-            if matches!(cast_kind, CastKind::IntToInt) {
-                // Destination type gives an unconditional upper bound.
-                if let Some(max_val) = uint_type_max(*cast_dst_ty) {
-                    let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
-                    *e = (*e).min(max_val);
-                }
-                // Nonzero survives a cast that keeps every bit; truncation
-                // can leave zero (`256u32 as u8`).
-                let bits = |ty: Ty<'tcx>| {
-                    let typing_env = TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id());
-                    tcx.layout_of(typing_env.as_query_input(ty)).ok().map(|l| l.size.bits())
-                };
-                let keeps_bits = bits(body.local_decls[src_local].ty)
-                    .zip(bits(*cast_dst_ty))
-                    .is_some_and(|(from, to)| from <= to);
-                if keeps_bits && state.nonzero.contains(&src_local) {
+            let src_ty = body.local_decls[src_local].ty;
+            let dst_ty = *cast_dst_ty;
+            if let Some(max_val) = uint_type_max(dst_ty) {
+                let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
+                *e = (*e).min(max_val);
+            }
+            let typing_env = TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id());
+            let bits = |ty| tcx.layout_of(typing_env.as_query_input(ty)).ok().map(|l| l.size.bits());
+            if let Some((from, to)) = bits(src_ty).zip(bits(dst_ty)) {
+                // Keeping all bits preserves nonzero even when the sign changes.
+                if from <= to && state.nonzero.contains(&src_local) {
                     state.nonzero.insert(dst_local);
                 }
-                // Tighter upper bound inherited from the source (e.g. source was
-                // proven < 100, result is still < 100 if the cast is widening).
-                // Only from an unsigned source: `x <= 2` on an `i32` allows
-                // `x == -1`, which `as u32` turns into `u32::MAX`.
-                if !body.local_decls[src_local].ty.is_signed()
-                    && let Some(&src_ub) = state.const_upper.get(&src_local)
-                {
-                    let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
-                    *e = (*e).min(src_ub);
+                if integer_cast_preserves_value(state, src_local, src_ty, dst_ty, from, to) {
+                    state.cast_origin.insert(dst_local, src_local);
                 }
             }
+            // A signed upper bound alone allows negatives, which may become
+            // large unsigned values after casting.
+            if !src_ty.is_signed()
+                && let Some(&src_ub) = state.const_upper.get(&src_local)
+            {
+                let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
+                *e = (*e).min(src_ub);
+            }
         }
+        Rvalue::Cast(
+            CastKind::IntToFloat | CastKind::FloatToInt | CastKind::FloatToFloat,
+            Operand::Copy(src) | Operand::Move(src),
+            _,
+        ) if src.projection.is_empty() => {}
         Rvalue::BinaryOp(op, operands) => {
             record_signed_comparison(state, body, dst_local, *op, &operands.0, &operands.1);
             let (op1, op2) = operands.as_ref();
@@ -2917,6 +2912,40 @@ pub fn is_from_raw_fd_call(item: &Item<'_>) -> bool {
 }
 
 // ── Type-level semantic analysis helpers ─────────────────────────────────────
+
+/// Inclusive numeric bounds. Keep the upper bound unsigned so `u128::MAX`
+/// remains distinct from `i128::MAX`.
+fn integer_cast_bounds(ty: Ty<'_>, bits: u64) -> Option<(i128, u128)> {
+    match ty.kind() {
+        TyKind::Int(_) => Some((i128::MIN >> (128 - bits), (i128::MAX >> (128 - bits)) as u128)),
+        TyKind::Uint(_) => Some((0, u128::MAX >> (128 - bits))),
+        TyKind::Bool => Some((0, 1)),
+        TyKind::Char => Some((0, char::MAX as u128)),
+        _ => None,
+    }
+}
+
+fn integer_cast_preserves_value(
+    state: &BlockState,
+    src: Local,
+    src_ty: Ty<'_>,
+    dst_ty: Ty<'_>,
+    src_bits: u64,
+    dst_bits: u64,
+) -> bool {
+    let Some((source_min, source_max)) = integer_cast_bounds(src_ty, src_bits) else { return false };
+    let Some((target_min, target_max)) = integer_cast_bounds(dst_ty, dst_bits) else { return false };
+    if src_ty.is_signed() {
+        let (guard_min, guard_max) = state.signed_ranges.get(&src).copied()
+            .unwrap_or((i128::MIN, i128::MAX));
+        let lower = source_min.max(guard_min);
+        let upper = (source_max as i128).min(guard_max);
+        lower <= upper && lower >= target_min && upper <= i128::try_from(target_max).unwrap_or(i128::MAX)
+    } else {
+        let upper = source_max.min(state.const_upper.get(&src).copied().map_or(u128::MAX, u128::from));
+        upper <= target_max
+    }
+}
 
 /// Maximum representable value for unsigned integer and bool types.
 /// Used to derive unconditional upper bounds from a local's declared type.

@@ -79,7 +79,7 @@ impl Checker for MatrixmultiplyUnchecked {
 
             // Row-major stride coherence: suppress when k == rsa (arg[1] == arg[5])
             // and n == rsb (arg[2] == arg[8]) and n == rsc (arg[2] == arg[12]).
-            // The user writes `k as isize` for the strides; cast_origin sees through it.
+            // `cast_origin` sees through a stride cast when the dimension fits in `isize`.
             // Signature: xgemm(m, k, n, alpha, a, rsa, csa, b, rsb, csb, beta, c, rsc, csc)
             if gemm_stride_coherent(args, flow, tcx, body, bb) {
                 continue;

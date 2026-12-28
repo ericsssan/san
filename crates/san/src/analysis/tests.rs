@@ -468,10 +468,98 @@ fn equality_and_disequality_are_symmetric() {
     s.eq_locals.insert((c, d));
     assert!(s.locals_are_eq(d, c));
     assert!(s.locals_are_eq(a, a));
-    // `e = d as isize` is equal to c through the cast.
+    // A value-preserving cast of d is also equal to c.
     let e = l(5);
     s.cast_origin.insert(e, d);
     assert!(s.locals_are_eq(e, c));
+}
+
+#[test]
+fn cast_equality_requires_the_source_range_to_fit() {
+    use rustc_driver::{Callbacks, Compilation};
+    use rustc_interface::interface::{Compiler, Config};
+    use rustc_middle::mir::{RETURN_PLACE, Rvalue, START_BLOCK, StatementKind};
+    use rustc_middle::ty::TyCtxt;
+    use rustc_session::config::Input;
+    use rustc_span::FileName;
+
+    struct CheckCasts(bool);
+
+    impl Callbacks for CheckCasts {
+        fn config(&mut self, config: &mut Config) {
+            config.input = Input::Str {
+                name: FileName::Custom("cast_equality.rs".into()),
+                input: r"
+                    pub fn narrow(x: u16) -> u8 { x as u8 }
+                    pub fn unsigned_to_signed(x: usize) -> isize { x as isize }
+                    pub fn signed_to_unsigned(x: i8) -> u16 { x as u16 }
+                    pub fn widen_signed(x: i8) -> i16 { x as i16 }
+                    pub fn widen_unsigned_to_signed(x: u8) -> i16 { x as i16 }
+                    pub fn change_sign_128(x: u128) -> i128 { x as i128 }
+                    pub fn to_float(x: u64) -> f64 { x as f64 }
+                ".into(),
+            };
+        }
+
+        fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+            for (name, unsigned_max, signed_range, expected) in [
+                ("narrow", None, None, false),
+                ("narrow", Some(255), None, true),
+                ("narrow", Some(256), None, false),
+                ("unsigned_to_signed", None, None, false),
+                ("unsigned_to_signed", Some(isize::MAX as u64), None, true),
+                ("signed_to_unsigned", None, None, false),
+                ("signed_to_unsigned", Some(127), None, false),
+                ("signed_to_unsigned", None, Some((0, i128::MAX)), true),
+                ("widen_signed", None, None, true),
+                ("widen_unsigned_to_signed", None, None, true),
+                ("change_sign_128", None, None, false),
+                ("to_float", None, None, false),
+            ] {
+                let def = tcx.hir_body_owners()
+                    .find(|&def| tcx.item_name(def.to_def_id()).as_str() == name)
+                    .expect("find cast test function");
+                let body = tcx.optimized_mir(def.to_def_id());
+                let (cast, src) = body.basic_blocks[START_BLOCK].statements.iter().find_map(|stmt| {
+                    let StatementKind::Assign(assign) = &stmt.kind else { return None };
+                    let Rvalue::Cast(_, operand, _) = &assign.1 else { return None };
+                    if assign.0.local != RETURN_PLACE {
+                        return None;
+                    }
+                    super::transfer::operand_local(operand).map(|src| (stmt, src))
+                }).expect("find cast into return place");
+                let mut state = BlockState::default();
+                if let Some(upper) = unsigned_max {
+                    state.const_upper.insert(src, upper);
+                }
+                if let Some(range) = signed_range {
+                    state.signed_ranges.insert(src, range);
+                }
+                super::transfer::apply_statement(&mut state, tcx, body, cast);
+                assert_eq!(state.locals_are_eq(RETURN_PLACE, src), expected,
+                    "{name} with bounds {unsigned_max:?}, {signed_range:?}");
+            }
+            self.0 = true;
+            Compilation::Stop
+        }
+    }
+
+    let sysroot = std::process::Command::new("rustc")
+        .arg("--print=sysroot")
+        .output()
+        .expect("query pinned rustc sysroot");
+    assert!(sysroot.status.success());
+    let sysroot = String::from_utf8(sysroot.stdout).expect("rustc sysroot is UTF-8");
+    let args = [
+        "rustc".to_owned(),
+        format!("--sysroot={}", sysroot.trim()),
+        "--crate-type=lib".to_owned(),
+        "-Zmir-opt-level=0".to_owned(),
+        "cast_equality.rs".to_owned(),
+    ];
+    let mut callbacks = CheckCasts(false);
+    rustc_driver::compiler_entrypoint(&args, &mut callbacks);
+    assert!(callbacks.0, "rustc did not run cast equality checks");
 }
 
 #[test]
