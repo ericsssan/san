@@ -41,6 +41,13 @@ First release, planned as 0.1.0.
   `macro_rules!` body.
 - Calls are checked the same way in release builds. Code under
   `cfg(debug_assertions)` differs by profile.
+- A local that is mutably borrowed (including by a closure), has its raw
+  address taken or is an `asm!` output keeps no non-zero facts, bounds,
+  comparisons or `into_raw_fd` origin from that point: a guard on it proves
+  nothing, so a requirement is met only by the range of its type. A right
+  shift gives a bound only for unsigned operands, from the operand's width; an
+  integer cast keeps a non-zero fact only when it keeps every bit; and a `u128`
+  sum or product bound above `u64::MAX` is not recorded.
 - `cargo san --deps` / `--dep`: audit of dependencies that contain `unsafe`.
 - Fixture test suite (`test.sh`) with a findings snapshot and a list of known
   false positives.

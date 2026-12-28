@@ -1294,9 +1294,12 @@ pub fn apply_terminator<'tcx>(
 /// A comparison of an untracked local holds only for the moment it was made,
 /// so nothing may be concluded from it at a later branch or assertion.
 fn forget_untracked_descriptions(state: &mut BlockState) {
-    for local in state.untracked.clone() {
-        state.forget_derived_from(local);
+    if state.untracked.is_empty() {
+        return;
     }
+    let untracked = std::mem::take(&mut state.untracked);
+    state.forget_derived_from_any(|local| untracked.contains(&local));
+    state.untracked = untracked;
 }
 
 fn transfer_terminator<'tcx>(

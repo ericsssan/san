@@ -966,12 +966,18 @@ impl BlockState {
     /// `local` is about to hold another value: drop what was concluded from
     /// comparing or casting the old one.
     pub fn forget_derived_from(&mut self, local: Local) {
+        self.forget_derived_from_any(|l| l == local);
+    }
+
+    /// `forget_derived_from` for every local `gone` accepts, in one pass over
+    /// the maps.
+    pub fn forget_derived_from_any(&mut self, gone: impl Fn(Local) -> bool) {
         let mut stale = Vec::new();
         for map in [&self.lt_facts, &self.ge_facts, &self.le_facts, &self.gt_facts] {
-            stale.extend(map.iter().filter(|(_, l)| **l == local).map(|(k, _)| *k));
+            stale.extend(map.iter().filter(|(_, l)| gone(**l)).map(|(k, _)| *k));
         }
         for map in [&self.const_lt, &self.const_le, &self.const_gt, &self.const_ge] {
-            stale.extend(map.iter().filter(|(_, (l, _))| *l == local).map(|(k, _)| *k));
+            stale.extend(map.iter().filter(|(_, (l, _))| gone(*l)).map(|(k, _)| *k));
         }
         for map in [
             &self.nonzero_if_true,
@@ -980,26 +986,26 @@ impl BlockState {
             &self.nan_if_true,
             &self.cast_origin,
         ] {
-            stale.extend(map.iter().filter(|(_, l)| **l == local).map(|(k, _)| *k));
+            stale.extend(map.iter().filter(|(_, l)| gone(**l)).map(|(k, _)| *k));
         }
         for map in [&self.ne_pair_if_true, &self.eq_pair_if_true] {
             stale.extend(
-                map.iter().filter(|(_, (a, b))| *a == local || *b == local).map(|(k, _)| *k),
+                map.iter().filter(|(_, (a, b))| gone(*a) || gone(*b)).map(|(k, _)| *k),
             );
         }
         for result in stale {
             self.stale_results.insert(result);
             self.forget_description(result);
         }
-        self.bounded.remove(&local);
-        self.bounded_or_eq.remove(&local);
-        self.eq_locals.retain(|&(a, b)| a != local && b != local);
-        self.keys_are_ne.retain(|&(a, b)| a != local && b != local);
+        self.bounded.retain(|&l| !gone(l));
+        self.bounded_or_eq.retain(|&l| !gone(l));
+        self.eq_locals.retain(|&(a, b)| !gone(a) && !gone(b));
+        self.keys_are_ne.retain(|&(a, b)| !gone(a) && !gone(b));
         for bounds in [&mut self.index_bounded_for, &mut self.index_bounded_or_eq_for] {
-            bounds.retain(|&(index, _)| index != local);
+            bounds.retain(|&(index, _)| !gone(index));
         }
         // `[i, j]` holds the old `i`, whatever is later proven of the new one.
-        self.array_components.retain(|_, components| !components.contains(&local));
+        self.array_components.retain(|_, components| !components.iter().any(|&l| gone(l)));
     }
 
     /// Drop everything known about the value in `local`. Facts about `local`
@@ -1011,6 +1017,7 @@ impl BlockState {
         self.const_lower.remove(&local);
         self.nonzero.remove(&local);
         self.finite.remove(&local);
+        self.fd_origin.remove(&local);
         self.array_components.remove(&local);
         self.len_of.remove(&local);
         self.cap_of.remove(&local);

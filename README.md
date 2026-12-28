@@ -128,7 +128,7 @@ still apply to the value being cast.
 
 A local that is mutably borrowed, has its raw address taken, or is an `asm!`
 output can change without being assigned. From that point on san keeps no
-non-zero facts, bounds or comparisons for it, so a requirement on it is proven
+non-zero facts, bounds, comparisons or `into_raw_fd` origin for it, so a requirement on it is proven
 only by the range of its type.
 
 For the resolved standard `Vec::set_len`, a guard using the resolved

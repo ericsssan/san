@@ -4,7 +4,9 @@
 #![feature(core_intrinsics, integer_casts)]
 #![allow(internal_features)]
 use std::arch::asm;
+use std::fs::File;
 use std::intrinsics::ctlz_nonzero;
+use std::os::fd::{FromRawFd, IntoRawFd};
 
 fn set(x: &mut u32) {
     *x = 0x110000;
@@ -23,6 +25,10 @@ mod out_parameter {
 
 unsafe extern "C" {
     fn san_fixture_fill(x: *mut u32);
+}
+
+fn set_fd(fd: &mut i32) {
+    *fd = 0;
 }
 
 fn count(n: &mut u32) {
@@ -118,6 +124,13 @@ fn cast_after_borrow() {
     let _: u8 = unsafe { v.unchecked_cast() };
 }
 
+/// The write may replace the released descriptor with one owned elsewhere.
+fn fd_after_borrow(f: File) {
+    let mut fd = f.into_raw_fd();
+    set_fd(&mut fd);
+    let _ = unsafe { File::from_raw_fd(fd) };
+}
+
 /// A shift by 64 or more leaves the high half, which need not be zero.
 fn wide_shift(x: u128) {
     let high = x >> 64;
@@ -148,4 +161,7 @@ fn main() {
     cast_after_borrow();
     wide_shift(u128::from(turns));
     narrowed(turns);
+    if let Ok(f) = File::open("/dev/null") {
+        fd_after_borrow(f);
+    }
 }
