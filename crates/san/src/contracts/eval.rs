@@ -19,6 +19,9 @@
 //! | `x < k`, `x <= k`, `x in a..=b` | constants; the range of the local's integer type, narrowed by `const_lower` / `const_upper` for unsigned locals |
 //! | signed cast range | signed comparison bounds can also prove that the range fits |
 //!
+//! A local that can be written without being assigned (see
+//! `BlockState::untracked`) has no value facts, only its type's.
+//!
 //! Without a state (the block is unreachable, or the backstop's no-facts
 //! pass) every requirement is Unknown.
 

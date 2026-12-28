@@ -152,6 +152,14 @@ pub struct BlockState {
     pub signed_comparisons: HashMap<Local, (Local, BinOp, i128)>,
     /// Signed operands or boolean comparison results that may change through an alias.
     pub signed_address_taken: HashSet<Local>,
+    /// Locals that may be written without a direct assignment: mutably
+    /// borrowed, address taken, or an `asm!` output. No value facts are kept
+    /// or recorded for them. Join = UNION.
+    pub untracked: HashSet<Local>,
+    /// Comparison and cast results whose operand has been overwritten since
+    /// they were computed. Join = UNION, and it overrides the union joins of
+    /// the maps that describe them.
+    pub stale_results: HashSet<Local>,
 
     // ── local-pair equality / disequality domain ───────────────────────────
     /// Canonical pairs (a.index() ≤ b.index()) proven equal on ALL reaching
@@ -586,6 +594,12 @@ impl BlockState {
         for &local in &other.signed_address_taken {
             changed |= result.signed_address_taken.insert(local);
         }
+        for &local in &other.untracked {
+            changed |= result.untracked.insert(local);
+        }
+        for &local in &other.stale_results {
+            changed |= result.stale_results.insert(local);
+        }
 
         // eq_locals: INTERSECTION — only suppress if equality proven on ALL paths.
         let new_eq: HashSet<(Local, Local)> = result
@@ -739,6 +753,14 @@ impl BlockState {
             changed = true;
             result.index_bounded_or_eq_for = new;
         }
+
+        // The union joins above can bring back a description that the other
+        // path dropped. Re-adding one only to drop it is no change; counting
+        // it would keep a loop in the worklist for ever.
+        for local in result.stale_results.union(&result.untracked).copied().collect::<Vec<_>>() {
+            result.forget_description(local);
+        }
+        let changed = changed && result != *self;
 
         (result, changed)
     }
@@ -918,6 +940,83 @@ impl BlockState {
         self.const_upper.retain(|l, v| prev.const_upper.get(l) == Some(v));
         self.const_lower.retain(|l, v| prev.const_lower.get(l) == Some(v));
         self.signed_ranges.retain(|l, v| prev.signed_ranges.get(l) == Some(v));
+    }
+
+    /// Drop what `result` says about its operands, as a comparison or a cast.
+    fn forget_description(&mut self, result: Local) {
+        for map in [&mut self.lt_facts, &mut self.ge_facts, &mut self.le_facts, &mut self.gt_facts] {
+            map.remove(&result);
+        }
+        for map in [&mut self.const_lt, &mut self.const_le, &mut self.const_gt, &mut self.const_ge] {
+            map.remove(&result);
+        }
+        for map in [
+            &mut self.nonzero_if_true,
+            &mut self.nonzero_if_false,
+            &mut self.finite_if_true,
+            &mut self.nan_if_true,
+            &mut self.cast_origin,
+        ] {
+            map.remove(&result);
+        }
+        self.ne_pair_if_true.remove(&result);
+        self.eq_pair_if_true.remove(&result);
+    }
+
+    /// `local` is about to hold another value: drop what was concluded from
+    /// comparing or casting the old one.
+    pub fn forget_derived_from(&mut self, local: Local) {
+        let mut stale = Vec::new();
+        for map in [&self.lt_facts, &self.ge_facts, &self.le_facts, &self.gt_facts] {
+            stale.extend(map.iter().filter(|(_, l)| **l == local).map(|(k, _)| *k));
+        }
+        for map in [&self.const_lt, &self.const_le, &self.const_gt, &self.const_ge] {
+            stale.extend(map.iter().filter(|(_, (l, _))| *l == local).map(|(k, _)| *k));
+        }
+        for map in [
+            &self.nonzero_if_true,
+            &self.nonzero_if_false,
+            &self.finite_if_true,
+            &self.nan_if_true,
+            &self.cast_origin,
+        ] {
+            stale.extend(map.iter().filter(|(_, l)| **l == local).map(|(k, _)| *k));
+        }
+        for map in [&self.ne_pair_if_true, &self.eq_pair_if_true] {
+            stale.extend(
+                map.iter().filter(|(_, (a, b))| *a == local || *b == local).map(|(k, _)| *k),
+            );
+        }
+        for result in stale {
+            self.stale_results.insert(result);
+            self.forget_description(result);
+        }
+        self.bounded.remove(&local);
+        self.bounded_or_eq.remove(&local);
+        self.eq_locals.retain(|&(a, b)| a != local && b != local);
+        self.keys_are_ne.retain(|&(a, b)| a != local && b != local);
+        for bounds in [&mut self.index_bounded_for, &mut self.index_bounded_or_eq_for] {
+            bounds.retain(|&(index, _)| index != local);
+        }
+        // `[i, j]` holds the old `i`, whatever is later proven of the new one.
+        self.array_components.retain(|_, components| !components.contains(&local));
+    }
+
+    /// Drop everything known about the value in `local`. Facts about `local`
+    /// as a collection are handled by `forget_collection_facts`.
+    pub fn forget_value_facts(&mut self, local: Local) {
+        self.forget_derived_from(local);
+        self.forget_description(local);
+        self.const_upper.remove(&local);
+        self.const_lower.remove(&local);
+        self.nonzero.remove(&local);
+        self.finite.remove(&local);
+        self.array_components.remove(&local);
+        self.len_of.remove(&local);
+        self.cap_of.remove(&local);
+        for map in [&mut self.lt_for, &mut self.le_for] {
+            map.retain(|_, (index, _)| *index != local);
+        }
     }
 
     pub fn forget_signed_value(&mut self, local: Local) {

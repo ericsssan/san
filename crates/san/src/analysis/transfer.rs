@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use rustc_middle::mir::{
-    AggregateKind, BasicBlock, BinOp, Body, CastKind, Local, Operand, ProjectionElem, Rvalue,
-    Statement, StatementKind, Terminator, TerminatorKind,
+    AggregateKind, BasicBlock, BinOp, Body, CastKind, InlineAsmOperand, Local, Operand,
+    ProjectionElem, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use rustc_middle::ty::adjustment::PointerCoercion;
 use rustc_middle::ty::{Ty, TyCtxt, TyKind, TypingEnv, UintTy};
@@ -18,6 +18,49 @@ use crate::items::{self, Item, ARC, ARC_WEAK, BOX, CSTRING, MANUALLY_DROP, MAYBE
 const REALLOC_BASE: u32 = 0x4000_0000;
 
 pub fn apply_statement<'tcx>(
+    state: &mut BlockState,
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    stmt: &Statement<'tcx>,
+) {
+    transfer_statement(state, tcx, body, stmt);
+    // The transfer rules record facts without asking whether the local can be
+    // written behind the analysis' back.
+    if let StatementKind::Assign(assign) = &stmt.kind
+        && state.untracked.contains(&assign.0.local)
+    {
+        keep_type_facts_only(state, tcx, body, assign.0.local);
+    }
+}
+
+fn keep_type_facts_only<'tcx>(
+    state: &mut BlockState,
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    local: Local,
+) {
+    state.forget_value_facts(local);
+    enforce_type_facts(state, tcx, local, body.local_decls[local].ty);
+}
+
+/// Record `local <= bound`. A bound beyond `u64` is none: a `u128` can exceed
+/// `u64::MAX`.
+fn record_upper(state: &mut BlockState, local: Local, bound: u128) {
+    if let Ok(bound) = u64::try_from(bound) {
+        let e = state.const_upper.entry(local).or_insert(u64::MAX);
+        *e = (*e).min(bound);
+    }
+}
+
+/// `local` can now be written without a direct assignment.
+fn stop_tracking<'tcx>(state: &mut BlockState, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, local: Local) {
+    state.untracked.insert(local);
+    state.signed_address_taken.insert(local);
+    state.forget_signed_value(local);
+    keep_type_facts_only(state, tcx, body, local);
+}
+
+fn transfer_statement<'tcx>(
     state: &mut BlockState,
     tcx: TyCtxt<'tcx>,
     body: &Body<'tcx>,
@@ -43,6 +86,21 @@ pub fn apply_statement<'tcx>(
     }
     if dst.projection.is_empty() {
         state.forget_signed_value(dst.local);
+        state.stale_results.remove(&dst.local);
+    }
+
+    // A mutable borrow or a raw address (a `*const` can be cast to `*mut`)
+    // lets the local be written later without being assigned.
+    let written_later = match rvalue {
+        Rvalue::Ref(_, kind, place) if kind.mutability().is_mut() => Some(place),
+        Rvalue::Reborrow(_, mutability, place) if mutability.is_mut() => Some(place),
+        Rvalue::RawPtr(_, place) => Some(place),
+        _ => None,
+    };
+    if let Some(place) = written_later
+        && !place.is_indirect()
+    {
+        stop_tracking(state, tcx, body, place.local);
     }
 
     // Any write to (a projection rooted at) a local breaks owner-aliases to it:
@@ -77,6 +135,10 @@ pub fn apply_statement<'tcx>(
     // common in optimized MIR for Clone-style bodies. Propagate the source's
     // points_to into _0 so summary extraction sees SUMMARY_BASE objects there.
     if !dst.projection.is_empty() {
+        // A write to a field changes the local's value too.
+        if !dst.is_indirect() {
+            keep_type_facts_only(state, tcx, body, dst.local);
+        }
         let is_return_place = dst.local.as_usize() == 0;
         let has_deref = dst.projection.iter().any(|e| matches!(e, ProjectionElem::Deref));
         if is_return_place && !has_deref {
@@ -193,6 +255,7 @@ pub fn apply_statement<'tcx>(
     // When the struct base local is reassigned, any field-ownership we tracked for
     // it is now stale (a different value lives in that local).
     state.clear_field_owned_for(dst_local);
+    state.forget_derived_from(dst_local);
 
     // `dst = &base` or `dst = &(*base)` (reborrow): attribute `dst` back to the
     // borrowed collection so a `len()`/`capacity()` call whose receiver is this
@@ -290,6 +353,9 @@ pub fn apply_statement<'tcx>(
             if let Some(&orig) = state.cast_origin.get(&src.local) {
                 state.cast_origin.insert(dst_local, orig);
                 if is_move { state.cast_origin.remove(&src.local); }
+            }
+            if state.stale_results.contains(&src.local) {
+                state.stale_results.insert(dst_local);
             }
             if let Some(comps) = state.array_components.get(&src.local).cloned() {
                 state.array_components.insert(dst_local, comps);
@@ -741,11 +807,16 @@ pub fn apply_statement<'tcx>(
                     let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
                     *e = (*e).min(max_val);
                 }
-                // Nonzero is preserved through integer widening / narrowing
-                // (the bit pattern stays nonzero under truncation only when the
-                // low bits are provably set — we conservatively propagate only
-                // if the source was provably nonzero).
-                if state.nonzero.contains(&src_local) {
+                // Nonzero survives a cast that keeps every bit; truncation
+                // can leave zero (`256u32 as u8`).
+                let bits = |ty: Ty<'tcx>| {
+                    let typing_env = TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id());
+                    tcx.layout_of(typing_env.as_query_input(ty)).ok().map(|l| l.size.bits())
+                };
+                let keeps_bits = bits(body.local_decls[src_local].ty)
+                    .zip(bits(*cast_dst_ty))
+                    .is_some_and(|(from, to)| from <= to);
+                if keeps_bits && state.nonzero.contains(&src_local) {
                     state.nonzero.insert(dst_local);
                 }
                 // Tighter upper bound inherited from the source (e.g. source was
@@ -983,13 +1054,25 @@ pub fn apply_statement<'tcx>(
                 // Shr: right-shifting a value with a known upper bound reduces it.
                 // `a >> n` ≤ `const_upper[a] >> n`.
                 BinOp::Shr => {
-                    if let Some(shift) = const_u64(op2) {
+                    let ty = op1.ty(body, tcx);
+                    // Shifting a negative value keeps it negative, so no
+                    // bound follows for signed operands.
+                    if let Some(shift) = const_u64(op2)
+                        && let TyKind::Uint(uint) = ty.kind()
+                    {
+                        let bits = uint
+                            .bit_width()
+                            .unwrap_or_else(|| tcx.data_layout.pointer_size().bits());
+                        let type_max = u128::MAX >> (128 - bits);
                         let src_ub = operand_local(op1)
                             .and_then(|l| state.const_upper.get(&l).copied())
-                            .unwrap_or(u64::MAX);
-                        let shifted_ub = src_ub.checked_shr(shift as u32).unwrap_or(0);
-                        let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
-                        *e = (*e).min(shifted_ub);
+                            .map_or(type_max, u128::from);
+                        // A `u128` shifted by less than 64 may still not fit.
+                        let shifted = u32::try_from(shift).ok().and_then(|s| src_ub.checked_shr(s));
+                        if let Some(Ok(shifted_ub)) = shifted.map(u64::try_from) {
+                            let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
+                            *e = (*e).min(shifted_ub);
+                        }
                     }
                     state.lt_facts.remove(&dst_local);
                     state.ge_facts.remove(&dst_local);
@@ -1012,10 +1095,7 @@ pub fn apply_statement<'tcx>(
                     match (ua, ub) {
                         (Some(a), Some(b)) => {
                             let product = (a as u128).saturating_mul(b as u128);
-                            // Derive const_upper for the product (capped at u64::MAX).
-                            let product_u64 = product.min(u64::MAX as u128) as u64;
-                            let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
-                            *e = (*e).min(product_u64);
+                            record_upper(state, dst_local, product);
                             // Flag overflow only when product can exceed isize::MAX.
                             if exceeds_target_isize_max(tcx, product) {
                                 state.mul_overflow.insert(dst_local);
@@ -1046,9 +1126,7 @@ pub fn apply_statement<'tcx>(
                         match (ua, ub) {
                             (Some(a), Some(b)) => {
                                 let sum = (a as u128) + (b as u128);
-                                let sum_u64 = sum.min(u64::MAX as u128) as u64;
-                                let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
-                                *e = (*e).min(sum_u64);
+                                record_upper(state, dst_local, sum);
                                 if exceeds_target_isize_max(tcx, sum) {
                                     state.mul_overflow.insert(dst_local);
                                 } else {
@@ -1081,9 +1159,7 @@ pub fn apply_statement<'tcx>(
                     match (ua, ub) {
                         (Some(a), Some(b)) => {
                             let product = (a as u128).saturating_mul(b as u128);
-                            let product_u64 = product.min(u64::MAX as u128) as u64;
-                            let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
-                            *e = (*e).min(product_u64);
+                            record_upper(state, dst_local, product);
                             if exceeds_target_isize_max(tcx, product) {
                                 state.mul_overflow.insert(dst_local);
                             } else {
@@ -1107,9 +1183,7 @@ pub fn apply_statement<'tcx>(
                         match (ua, ub) {
                             (Some(a), Some(b)) => {
                                 let sum = (a as u128) + (b as u128);
-                                let sum_u64 = sum.min(u64::MAX as u128) as u64;
-                                let e = state.const_upper.entry(dst_local).or_insert(u64::MAX);
-                                *e = (*e).min(sum_u64);
+                                record_upper(state, dst_local, sum);
                                 if exceeds_target_isize_max(tcx, sum) {
                                     state.mul_overflow.insert(dst_local);
                                 } else {
@@ -1208,11 +1282,40 @@ pub fn apply_terminator<'tcx>(
     term: &Terminator<'tcx>,
     summaries: &SummaryMap,
 ) {
+    forget_untracked_descriptions(state);
+    transfer_terminator(state, tcx, body, bb, term, summaries);
+    if let TerminatorKind::Call { destination, .. } = &term.kind
+        && state.untracked.contains(&destination.local)
+    {
+        keep_type_facts_only(state, tcx, body, destination.local);
+    }
+}
+
+/// A comparison of an untracked local holds only for the moment it was made,
+/// so nothing may be concluded from it at a later branch or assertion.
+fn forget_untracked_descriptions(state: &mut BlockState) {
+    for local in state.untracked.clone() {
+        state.forget_derived_from(local);
+    }
+}
+
+fn transfer_terminator<'tcx>(
+    state: &mut BlockState,
+    tcx: TyCtxt<'tcx>,
+    body: &Body<'tcx>,
+    bb: BasicBlock,
+    term: &Terminator<'tcx>,
+    summaries: &SummaryMap,
+) {
     state.collection_bounds.terminator(tcx, body, &term.kind);
     match &term.kind {
         TerminatorKind::Call { func, args, destination, .. } => {
             if destination.projection.is_empty() {
                 state.forget_signed_value(destination.local);
+                state.stale_results.remove(&destination.local);
+                state.forget_derived_from(destination.local);
+            } else if !destination.is_indirect() {
+                keep_type_facts_only(state, tcx, body, destination.local);
             }
             // Resolve the callee: a direct fn item, or an indirect call through a
             // fn pointer whose reified target we tracked (vtable/fn-ptr resolution).
@@ -1869,10 +1972,19 @@ pub fn apply_terminator<'tcx>(
             }
         }
 
-        TerminatorKind::Yield { resume_arg, .. } if resume_arg.projection.is_empty() => {
+        TerminatorKind::Yield { resume_arg, .. } if !resume_arg.is_indirect() => {
             state.forget_signed_value(resume_arg.local);
+            keep_type_facts_only(state, tcx, body, resume_arg.local);
         }
-        TerminatorKind::InlineAsm { .. } => {
+        TerminatorKind::InlineAsm { operands, .. } => {
+            for operand in operands.iter() {
+                if let InlineAsmOperand::Out { place: Some(place), .. }
+                | InlineAsmOperand::InOut { out_place: Some(place), .. } = operand
+                    && !place.is_indirect()
+                {
+                    stop_tracking(state, tcx, body, place.local);
+                }
+            }
             state.signed_ranges.clear();
             state.signed_comparisons.clear();
         }
@@ -2224,6 +2336,7 @@ pub fn refine_switchint_edge<'tcx>(
 ) {
     let TerminatorKind::SwitchInt { discr, targets } = &term.kind else { return };
     let Some(discr_local) = operand_local(discr) else { return };
+    forget_untracked_descriptions(state);
 
     // Only the canonical two-way bool switch from a comparison: value 0 is the
     // `false`/`else` edge, `otherwise` is the `true`/`then` edge. Bail on any
