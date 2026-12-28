@@ -388,7 +388,7 @@ fn const_context_calls<'tcx>(
         }
         let promoted = tcx.promoted_mir(id.to_def_id());
         for body in std::iter::once(tcx.mir_for_ctfe(id.to_def_id())).chain(promoted) {
-            let flow = analysis::FlowResults::without_facts(body, summaries);
+            let flow = analysis::FlowResults::for_initializer(body, summaries);
             for rule in rules {
                 found.extend(rule.check(tcx, body, &flow).into_iter().map(|finding| Raw {
                     item: id.to_def_id(),

@@ -65,12 +65,15 @@ fn transmute_calls(tcx: TyCtxt<'_>, def_id: DefId) -> Vec<Span> {
 }
 
 impl Checker for MemTransmute {
-    fn check<'tcx>(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, _flow: &crate::analysis::FlowResults) -> Vec<Finding> {
+    fn check<'tcx>(&self, tcx: TyCtxt<'tcx>, body: &Body<'tcx>, flow: &crate::analysis::FlowResults) -> Vec<Finding> {
         let mut findings = Vec::new();
         // The calls to `transmute` in the source, looked up when needed.
         let mut written = None;
 
-        for block_data in body.basic_blocks.iter() {
+        for (bb, block_data) in body.basic_blocks.iter_enumerated() {
+            if !flow.should_check_block(bb) {
+                continue;
+            }
             for statement in &block_data.statements {
                 let StatementKind::Assign(assign) = &statement.kind else { continue };
                 let (_, rhs) = &**assign;
