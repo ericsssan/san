@@ -20,10 +20,7 @@ pub struct BlockState {
     /// checker to avoid false positives when force_unlock follows a parameter-guard forget.
     pub untracked_forget_seen: bool,
     /// Tracks whether each `MaybeUninit` local is provably initialized.
-    /// Absence from the map means `Unknown`. Join is per-key: Initialized ⊓ Unknown = Unknown.
-    /// Keys present in only one branch are inserted with `Unknown` conservatively — actually
-    /// for keys only in `other`, we propagate them as-is (they weren't observed on `self`'s
-    /// path, so we union in the new info with `changed = true`).
+    /// Absence from the map means `Unknown`. Initialization must hold on every path.
     pub init: HashMap<Local, InitState>,
     /// Locals that are known to have had bytes written to a `BufMut` region before any
     /// `advance_mut` call. Join is INTERSECTION: a local is only "written" if ALL predecessor
@@ -349,24 +346,15 @@ impl BlockState {
             changed = true;
         }
 
-        // Join init maps: for keys in both, join the values; for keys only in other,
-        // insert them (we gained new information about a branch's init state).
-        for (local, other_init) in &other.init {
-            match result.init.get(local).cloned() {
-                None => {
-                    // Key was absent on self's path; propagate other's value.
-                    result.init.insert(*local, other_init.clone());
-                    changed = true;
-                }
-                Some(self_init) => {
-                    let joined = self_init.join(other_init);
-                    if joined != self_init {
-                        changed = true;
-                        result.init.insert(*local, joined);
-                    }
-                }
-            }
-        }
+        let before = result.init.len();
+        result.init.retain(|local, init| {
+            let Some(other_init) = other.init.get(local) else { return false };
+            let joined = init.join(other_init);
+            changed |= *init != joined;
+            *init = joined;
+            true
+        });
+        changed |= before != result.init.len();
 
         // Join buf_written: INTERSECTION — only keep locals written on ALL paths.
         // If self has locals that other does NOT have, they must be removed (not all paths wrote).
@@ -1086,6 +1074,17 @@ impl BlockState {
                 self.forget_collection_facts(target);
             }
         }
+    }
+
+    pub fn forget_initialization_through(&mut self, local: Local) {
+        let base = self.deref_base(local);
+        let targets = self.collection_write_targets.get(&local);
+        let may_write = |candidate: &Local| {
+            *candidate == local || *candidate == base
+                || targets.is_some_and(|roots| roots.contains(candidate))
+        };
+        self.init.retain(|candidate, _| !may_write(candidate));
+        self.mu_field_inits.retain(|candidate, _| !may_write(candidate));
     }
 
     /// Returns `true` if the constant index `k` is proven `< coll.len()` on all
