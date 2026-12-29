@@ -673,21 +673,23 @@ fn initialization_invalidation_at_mutable_calls() {
                 input: r"
                     use std::mem::MaybeUninit;
                     pub fn check() {
+                        let other = MaybeUninit::new(0_u32);
                         let mut slot = MaybeUninit::new(1_u32);
                         inspect(&slot);
-                        inspect_aggregate(Shared { slot: &slot });
+                        inspect_aggregate(Repeated(Slot(&slot), Slot(&slot)));
                         let _ = slot.as_mut_ptr();
                         replace(&mut slot);
                         slot.write(3);
                         inspect(&slot);
-                        replace_aggregate((&mut slot,));
+                        replace_aggregate((Slot(&other), Slot(&mut slot)));
                     }
-                    struct Shared<'a> { slot: &'a MaybeUninit<u32> }
+                    struct Slot<T>(T);
+                    struct Repeated<T>(Slot<T>, Slot<T>);
                     fn inspect(_: &MaybeUninit<u32>) {}
-                    fn inspect_aggregate(value: Shared<'_>) { let _ = value.slot; }
+                    fn inspect_aggregate(value: Repeated<&MaybeUninit<u32>>) { let _ = value.1.0; }
                     fn replace(slot: &mut MaybeUninit<u32>) { *slot = MaybeUninit::new(2); }
-                    fn replace_aggregate(value: (&mut MaybeUninit<u32>,)) {
-                        *value.0 = MaybeUninit::new(4);
+                    fn replace_aggregate(value: (Slot<&MaybeUninit<u32>>, Slot<&mut MaybeUninit<u32>>)) {
+                        *value.1.0 = MaybeUninit::new(4);
                     }
                 ".into(),
             };
@@ -710,9 +712,11 @@ fn initialization_invalidation_at_mutable_calls() {
                 let terminator = &data.terminator;
                 match &terminator.kind {
                     TerminatorKind::Call { destination, target: Some(next), .. } => {
-                        let slot = *slot.get_or_insert(destination.local);
+                        if observed.len() == 1 {
+                            slot = Some(destination.local);
+                        }
                         apply_terminator(&mut state, tcx, body, block, terminator, &Default::default());
-                        observed.push(state.local_is_maybeuninit_initialized(slot));
+                        observed.push(slot.is_some_and(|slot| state.local_is_maybeuninit_initialized(slot)));
                         block = *next;
                     }
                     TerminatorKind::Goto { target, .. } => block = *target,
@@ -720,9 +724,9 @@ fn initialization_invalidation_at_mutable_calls() {
                     kind => panic!("unexpected terminator: {kind:?}"),
                 }
             }
-            // Constructor, shared reads, address derivation, mutable call,
+            // Constructors, shared reads, address derivation, mutable call,
             // write, shared read, mutable aggregate call.
-            assert_eq!(observed, [true, true, true, true, false, true, true, false]);
+            assert_eq!(observed, [false, true, true, true, true, false, true, true, false]);
             self.0 = true;
             Compilation::Stop
         }

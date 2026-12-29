@@ -1454,7 +1454,9 @@ fn transfer_terminator<'tcx>(
                     let shared_ref = matches!(ty.kind(), TyKind::Ref(_, _, m) if !m.is_mut());
                     let address_only = index == 0 && path.as_ref().is_some_and(is_maybe_uninit_as_mut_ptr);
                     let read_only_aggregate = place.projection.is_empty()
-                        && is_read_only_call_argument(tcx, typing_env, ty, &mut HashSet::new());
+                        && is_read_only_call_argument(
+                            tcx, typing_env, ty, &mut HashSet::new(), &mut HashSet::new(),
+                        );
                     if !(shared_ref || address_only || read_only_aggregate) {
                         state.forget_initialization_through(place.local);
                     }
@@ -2277,32 +2279,44 @@ fn is_read_only_call_argument<'tcx>(
     typing_env: TypingEnv<'tcx>,
     ty: Ty<'tcx>,
     active_adts: &mut HashSet<DefId>,
+    proven_read_only: &mut HashSet<Ty<'tcx>>,
 ) -> bool {
-    match ty.kind() {
+    if matches!(ty.kind(), TyKind::Adt(def, _) if active_adts.contains(&def.did())) {
+        return false;
+    }
+    if proven_read_only.contains(&ty) {
+        return true;
+    }
+    let read_only = match ty.kind() {
         TyKind::Ref(_, pointee, mutability) => !mutability.is_mut()
             && pointee.is_freeze(tcx, typing_env)
-            && is_read_only_call_argument(tcx, typing_env, *pointee, active_adts),
+            && is_read_only_call_argument(tcx, typing_env, *pointee, active_adts, proven_read_only),
         TyKind::Adt(def, args) => {
-            if !active_adts.insert(def.did()) {
-                return false;
-            }
+            active_adts.insert(def.did());
             let read_only = def.all_fields().all(|field| {
                 tcx.try_normalize_erasing_regions(typing_env, field.ty(tcx, *args))
-                    .is_ok_and(|ty| is_read_only_call_argument(tcx, typing_env, ty, active_adts))
+                    .is_ok_and(|ty| {
+                        is_read_only_call_argument(tcx, typing_env, ty, active_adts, proven_read_only)
+                    })
             });
             active_adts.remove(&def.did());
             read_only
         }
         TyKind::Tuple(fields) => fields.iter().all(|field| {
-            is_read_only_call_argument(tcx, typing_env, field, active_adts)
+            is_read_only_call_argument(tcx, typing_env, field, active_adts, proven_read_only)
         }),
         TyKind::Array(element, _) | TyKind::Slice(element) => {
-            is_read_only_call_argument(tcx, typing_env, *element, active_adts)
+            is_read_only_call_argument(tcx, typing_env, *element, active_adts, proven_read_only)
         }
         TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_)
         | TyKind::Str | TyKind::Never => true,
         _ => false,
+    };
+    // A failed proof may depend on the ancestors of this occurrence.
+    if read_only {
+        proven_read_only.insert(ty);
     }
+    read_only
 }
 
 fn rvalue_local<'tcx>(rvalue: &Rvalue<'tcx>) -> Option<Local> {
