@@ -1,5 +1,6 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
+use rustc_hir::def_id::DefId;
 use rustc_middle::mir::{
     AggregateKind, BasicBlock, BinOp, Body, CastKind, InlineAsmOperand, Local, Operand,
     ProjectionElem, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
@@ -1432,11 +1433,13 @@ fn transfer_terminator<'tcx>(
             // mutability may change facts about their referents. By-value
             // aggregates can carry those references too. Their root sets
             // merge fields and do not distinguish mutable from shared roots.
+            let typing_env = TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id());
             for (index, arg) in args.iter().enumerate() {
                 let (Operand::Copy(place) | Operand::Move(place)) = &arg.node else { continue };
-                let may_write = match place.ty(body, tcx).ty.kind() {
+                let ty = place.ty(body, tcx).ty;
+                let may_write = match ty.kind() {
                     TyKind::Ref(_, ty, mutability) => mutability.is_mut()
-                        || !ty.is_freeze(tcx, TypingEnv::post_analysis_no_rigid_aliases(tcx, body.source.def_id())),
+                        || !ty.is_freeze(tcx, typing_env),
                     TyKind::RawPtr(_, mutability) => mutability.is_mut(),
                     TyKind::Adt(..)
                     | TyKind::Array(..)
@@ -1448,10 +1451,11 @@ fn transfer_terminator<'tcx>(
                 };
                 if may_write {
                     state.forget_collection_facts_through(place.local);
-                    // as_mut_ptr derives an address without changing the value.
-                    if !matches!(place.ty(body, tcx).ty.kind(), TyKind::Ref(_, _, m) if !m.is_mut())
-                        && !(index == 0 && path.as_ref().is_some_and(is_maybe_uninit_as_mut_ptr))
-                    {
+                    let shared_ref = matches!(ty.kind(), TyKind::Ref(_, _, m) if !m.is_mut());
+                    let address_only = index == 0 && path.as_ref().is_some_and(is_maybe_uninit_as_mut_ptr);
+                    let read_only_aggregate = place.projection.is_empty()
+                        && is_read_only_call_argument(tcx, typing_env, ty, &mut HashSet::new());
+                    if !(shared_ref || address_only || read_only_aggregate) {
                         state.forget_initialization_through(place.local);
                     }
                 }
@@ -2263,6 +2267,42 @@ fn collection_write_targets<'tcx>(
         _ => {}
     }
     targets
+}
+
+/// An aggregate can preserve initialization facts if none of its fields gives
+/// the callee writable access to a tracked root. Look through shared borrows:
+/// a frozen pointee can still carry a raw pointer or other write capability.
+fn is_read_only_call_argument<'tcx>(
+    tcx: TyCtxt<'tcx>,
+    typing_env: TypingEnv<'tcx>,
+    ty: Ty<'tcx>,
+    active_adts: &mut HashSet<DefId>,
+) -> bool {
+    match ty.kind() {
+        TyKind::Ref(_, pointee, mutability) => !mutability.is_mut()
+            && pointee.is_freeze(tcx, typing_env)
+            && is_read_only_call_argument(tcx, typing_env, *pointee, active_adts),
+        TyKind::Adt(def, args) => {
+            if !active_adts.insert(def.did()) {
+                return false;
+            }
+            let read_only = def.all_fields().all(|field| {
+                tcx.try_normalize_erasing_regions(typing_env, field.ty(tcx, *args))
+                    .is_ok_and(|ty| is_read_only_call_argument(tcx, typing_env, ty, active_adts))
+            });
+            active_adts.remove(&def.did());
+            read_only
+        }
+        TyKind::Tuple(fields) => fields.iter().all(|field| {
+            is_read_only_call_argument(tcx, typing_env, field, active_adts)
+        }),
+        TyKind::Array(element, _) | TyKind::Slice(element) => {
+            is_read_only_call_argument(tcx, typing_env, *element, active_adts)
+        }
+        TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Uint(_) | TyKind::Float(_)
+        | TyKind::Str | TyKind::Never => true,
+        _ => false,
+    }
 }
 
 fn rvalue_local<'tcx>(rvalue: &Rvalue<'tcx>) -> Option<Local> {

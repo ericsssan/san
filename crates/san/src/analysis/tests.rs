@@ -675,13 +675,20 @@ fn initialization_invalidation_at_mutable_calls() {
                     pub fn check() {
                         let mut slot = MaybeUninit::new(1_u32);
                         inspect(&slot);
+                        inspect_aggregate(Shared { slot: &slot });
                         let _ = slot.as_mut_ptr();
                         replace(&mut slot);
                         slot.write(3);
                         inspect(&slot);
+                        replace_aggregate((&mut slot,));
                     }
+                    struct Shared<'a> { slot: &'a MaybeUninit<u32> }
                     fn inspect(_: &MaybeUninit<u32>) {}
+                    fn inspect_aggregate(value: Shared<'_>) { let _ = value.slot; }
                     fn replace(slot: &mut MaybeUninit<u32>) { *slot = MaybeUninit::new(2); }
+                    fn replace_aggregate(value: (&mut MaybeUninit<u32>,)) {
+                        *value.0 = MaybeUninit::new(4);
+                    }
                 ".into(),
             };
         }
@@ -713,8 +720,9 @@ fn initialization_invalidation_at_mutable_calls() {
                     kind => panic!("unexpected terminator: {kind:?}"),
                 }
             }
-            // Constructor, shared read, address derivation, mutable call, write, shared read.
-            assert_eq!(observed, [true, true, true, false, true, true]);
+            // Constructor, shared reads, address derivation, mutable call,
+            // write, shared read, mutable aggregate call.
+            assert_eq!(observed, [true, true, true, true, false, true, true, false]);
             self.0 = true;
             Compilation::Stop
         }
