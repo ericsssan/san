@@ -114,6 +114,9 @@ fn transfer_statement<'tcx>(
     // stored inside an aggregate.
     if !dst.projection.is_empty() {
         state.forget_collection_facts_through(dst.local);
+        if dst.is_indirect() {
+            state.forget_initialization_through(dst.local);
+        }
         let write_targets = collection_write_targets(state, tcx, body, rvalue);
         if !write_targets.is_empty() {
             // Field and index paths share a local key. Keep the old
@@ -292,6 +295,7 @@ fn transfer_statement<'tcx>(
                 && m.is_mut()
             {
                 state.forget_collection_facts_through(p.local);
+                state.forget_initialization_through(p.local);
             }
         }
     }
@@ -1347,6 +1351,7 @@ fn transfer_terminator<'tcx>(
                 .or_else(|| {
                     operand_local(func).and_then(|l| state.fn_ptr_targets.get(&l).copied())
                 });
+            let path = callee.map(|id| items::item(tcx, id));
             // Reallocation invalidates outstanding pointers into the buffer:
             // `let p = self.v.as_mut_ptr(); self.v.push(x); use(p)`. When a
             // reallocating method is called on an owner, every pointer currently
@@ -1427,7 +1432,7 @@ fn transfer_terminator<'tcx>(
             // mutability may change facts about their referents. By-value
             // aggregates can carry those references too. Their root sets
             // merge fields and do not distinguish mutable from shared roots.
-            for arg in args {
+            for (index, arg) in args.iter().enumerate() {
                 let (Operand::Copy(place) | Operand::Move(place)) = &arg.node else { continue };
                 let may_write = match place.ty(body, tcx).ty.kind() {
                     TyKind::Ref(_, ty, mutability) => mutability.is_mut()
@@ -1443,6 +1448,12 @@ fn transfer_terminator<'tcx>(
                 };
                 if may_write {
                     state.forget_collection_facts_through(place.local);
+                    // as_mut_ptr derives an address without changing the value.
+                    if !matches!(place.ty(body, tcx).ty.kind(), TyKind::Ref(_, _, m) if !m.is_mut())
+                        && !(index == 0 && path.as_ref().is_some_and(is_maybe_uninit_as_mut_ptr))
+                    {
+                        state.forget_initialization_through(place.local);
+                    }
                 }
             }
 
@@ -1452,13 +1463,15 @@ fn transfer_terminator<'tcx>(
                 state.forget_collection_facts(destination.local);
             } else {
                 state.forget_collection_facts_through(destination.local);
+                if destination.is_indirect() {
+                    state.forget_initialization_through(destination.local);
+                }
             }
 
-            let Some(def_id) = callee else {
+            let (Some(def_id), Some(path)) = (callee, path) else {
                 escape_raw_ptr_args(state, body, args);
                 return;
             };
-            let path = items::item(tcx, def_id);
 
             // Only track if destination is a plain local (no projection).
             if !destination.projection.is_empty() {

@@ -624,6 +624,121 @@ fn join_drops_descriptions_of_an_untracked_local() {
 }
 
 #[test]
+fn initialization_invalidation_survives_borrow_target_joins() {
+    let (first, second, other, borrow) = (l(1), l(2), l(3), l(4));
+    let mut left = BlockState::default();
+    for local in [first, second, other] {
+        left.init.insert(local, InitState::Initialized);
+        left.mu_field_inits.insert(local, [0].into());
+    }
+    left.collection_write_targets.insert(borrow, [first].into());
+    let mut right = left.clone();
+    right.collection_write_targets.insert(borrow, [second].into());
+
+    let (before_write, _) = left.join_with(&right);
+    let mut after_write = before_write.clone();
+    after_write.forget_initialization_through(borrow);
+
+    for state in [
+        after_write.clone(),
+        before_write.join_with(&after_write).0,
+        after_write.join_with(&before_write).0,
+    ] {
+        for local in [first, second] {
+            assert!(!state.local_is_maybeuninit_initialized(local));
+            assert!(!state.mu_field_inits.contains_key(&local));
+        }
+        assert!(state.local_is_maybeuninit_initialized(other));
+        assert!(state.mu_field_inits.contains_key(&other));
+    }
+}
+
+#[test]
+fn initialization_invalidation_at_mutable_calls() {
+    use rustc_driver::{Callbacks, Compilation};
+    use rustc_interface::interface::{Compiler, Config};
+    use rustc_middle::mir::{START_BLOCK, TerminatorKind};
+    use rustc_middle::ty::TyCtxt;
+    use rustc_session::config::Input;
+    use rustc_span::FileName;
+
+    use super::transfer::{apply_statement, apply_terminator};
+
+    struct CheckTransfer(bool);
+
+    impl Callbacks for CheckTransfer {
+        fn config(&mut self, config: &mut Config) {
+            config.input = Input::Str {
+                name: FileName::Custom("initialization_transfer.rs".into()),
+                input: r"
+                    use std::mem::MaybeUninit;
+                    pub fn check() {
+                        let mut slot = MaybeUninit::new(1_u32);
+                        inspect(&slot);
+                        let _ = slot.as_mut_ptr();
+                        replace(&mut slot);
+                        slot.write(3);
+                        inspect(&slot);
+                    }
+                    fn inspect(_: &MaybeUninit<u32>) {}
+                    fn replace(slot: &mut MaybeUninit<u32>) { *slot = MaybeUninit::new(2); }
+                ".into(),
+            };
+        }
+
+        fn after_analysis<'tcx>(&mut self, _: &Compiler, tcx: TyCtxt<'tcx>) -> Compilation {
+            let def = tcx.hir_body_owners()
+                .find(|&def| tcx.item_name(def.to_def_id()).as_str() == "check")
+                .expect("find transfer test function");
+            let body = tcx.optimized_mir(def.to_def_id());
+            let mut state = BlockState::default();
+            let mut block = START_BLOCK;
+            let mut slot = None;
+            let mut observed = Vec::new();
+            loop {
+                let data = &body.basic_blocks[block];
+                for statement in &data.statements {
+                    apply_statement(&mut state, tcx, body, statement);
+                }
+                let terminator = &data.terminator;
+                match &terminator.kind {
+                    TerminatorKind::Call { destination, target: Some(next), .. } => {
+                        let slot = *slot.get_or_insert(destination.local);
+                        apply_terminator(&mut state, tcx, body, block, terminator, &Default::default());
+                        observed.push(state.local_is_maybeuninit_initialized(slot));
+                        block = *next;
+                    }
+                    TerminatorKind::Goto { target, .. } => block = *target,
+                    TerminatorKind::Return => break,
+                    kind => panic!("unexpected terminator: {kind:?}"),
+                }
+            }
+            // Constructor, shared read, address derivation, mutable call, write, shared read.
+            assert_eq!(observed, [true, true, true, false, true, true]);
+            self.0 = true;
+            Compilation::Stop
+        }
+    }
+
+    let sysroot = std::process::Command::new("rustc")
+        .arg("--print=sysroot")
+        .output()
+        .expect("query pinned rustc sysroot");
+    assert!(sysroot.status.success());
+    let sysroot = String::from_utf8(sysroot.stdout).expect("rustc sysroot is UTF-8");
+    let args = [
+        "rustc".to_owned(),
+        format!("--sysroot={}", sysroot.trim()),
+        "--crate-type=lib".to_owned(),
+        "-Zmir-opt-level=0".to_owned(),
+        "initialization_transfer.rs".to_owned(),
+    ];
+    let mut callbacks = CheckTransfer(false);
+    rustc_driver::compiler_entrypoint(&args, &mut callbacks);
+    assert!(callbacks.0, "rustc did not run initialization transfer checks");
+}
+
+#[test]
 fn forgetting_a_value_keeps_facts_about_the_local_as_a_collection() {
     let (x, n) = (l(1), l(2));
     let mut s = BlockState::default();
