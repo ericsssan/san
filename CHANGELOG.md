@@ -17,6 +17,10 @@ First release, planned as 0.1.0.
   lock_api, and others).
 - Safety contracts: unsafe function preconditions written as data in
   `crates/san/contracts/std.toml`, checked by one engine.
+- `NonZero::new_unchecked` is checked by a contract for every integer type: a
+  constant 0 is reported as a violation (severity Error), and the message names
+  the function. Other `new_unchecked` constructors are reported as before, under
+  the same rule.
 - `cargo san --sarif <FILE>`: SARIF 2.1.0 output for GitHub code scanning.
 - `cargo san --unresolved`: notes on the contract preconditions that are
   neither checked nor named by a finding.

@@ -190,6 +190,7 @@ A contract with no `audit` requirement and no `unchecked` preconditions is
 finding stays quiet there too.
 
 Contracts so far: `char::from_u32_unchecked`, `ctlz_nonzero`/`cttz_nonzero`,
+`NonZero::new_unchecked`,
 `split_at_unchecked`/`split_at_mut_unchecked` on slices and `str`, `set_len`,
 and the nightly `integer_casts` family (`<uN>::unchecked_cast`,
 `<iN>::unchecked_cast`, `CheckedCastFromInt::unchecked_cast_from`). Pointer
