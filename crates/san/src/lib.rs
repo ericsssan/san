@@ -102,7 +102,8 @@ static CHECKERS: &[&(dyn Checker + Sync)] = &[
     &checkers::atomic_from_ptr::AtomicFromPtr,
     &checkers::box_from_raw::BoxFromRaw,
     // Contract-driven checks (contracts/std.toml): char_from_u32_unchecked,
-    // ctlz_nonzero, split_at_unchecked, vec_set_len, unchecked_cast.
+    // ctlz_nonzero, split_at_unchecked, vec_set_len, unchecked_cast, and
+    // nonzero_new_unchecked for `NonZero::new_unchecked`.
     &contracts::ContractChecker::COMPLETE,
     &contracts::ContractChecker::PARTIAL,
     &checkers::cstr_from_ptr::CStrFromPtr,

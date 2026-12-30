@@ -38,6 +38,19 @@ requires = [
   { id = "nonzero", pred = "x != 0", msg = "input must be non-zero; passing 0 produces LLVM poison; safe alternative: `u32::trailing_zeros()` or `NonZeroU32::trailing_zeros()` (nightly `core_intrinsics`)" },
 ]
 
+# ── NonZero ─────────────────────────────────────────────────────────────────
+
+# `NonZero<T>` for every `T`, so the `NonZeroU8`..`NonZeroIsize` aliases too.
+# Other types' `new_unchecked` and the rest of the `NonZero` family are in
+# src/checkers/nonzero_new_unchecked.rs.
+[[fn]]
+paths = ["std::num::NonZero::new_unchecked"]
+name = "NonZero::new_unchecked"
+rule = "nonzero_new_unchecked"
+requires = [
+  { id = "nonzero", pred = "n != 0", msg = "the value must not be zero; a zero `NonZero` is immediate UB and corrupts the niche `Option<NonZero<T>>` uses for `None`; use `NonZero::new` (returns Option) instead" },
+]
+
 # ── slices and str ──────────────────────────────────────────────────────────
 
 [[fn]]

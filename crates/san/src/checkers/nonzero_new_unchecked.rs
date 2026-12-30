@@ -1,30 +1,29 @@
-/// Detects calls to `NonZero::new_unchecked`, the type-specific variants
-/// (`NonZeroU8::new_unchecked`, `NonZeroUsize::new_unchecked`, etc.),
-/// `NonZero::from_mut_unchecked` (nightly `#![feature(nonzero_from_mut)]`),
-/// `NonZero::unchecked_add`, and `NonZero::unchecked_mul`
-/// (nightly `#![feature(nonzero_ops)]`).
+/// Detects calls to constructors that bypass a type's invariant, by name (any
+/// `unsafe fn new_unchecked`, and `unchecked_new`: `NonNull`, `Pin`, `NotNan`,
+/// bitvec indices, ..), and to the `NonZero` functions below.
 ///
-/// `NonZero<T>::new_unchecked(n)` creates a non-zero integer without checking
-/// for zero. The caller must guarantee:
-///   • `n != 0` — passing zero is immediate undefined behaviour
+/// `NonZero::new_unchecked` itself is checked by its safety contract in
+/// `contracts/std.toml`, under the same rule.
 ///
 /// NonZero types are niche-optimized: `Option<NonZeroU32>` has the same size as
-/// `u32`, using 0 as the None discriminant. Passing zero to `new_unchecked`
-/// creates a `NonZeroU32` with value zero, corrupting the niche and causing
-/// `None` and `Some(NonZeroU32::new_unchecked(0))` to have the same bit pattern.
+/// `u32`, using 0 as the None discriminant. A `NonZeroU32` with value zero
+/// corrupts the niche: it has the same bit pattern as `None`.
 ///
-/// `NonZero::unchecked_add(self, rhs: T) -> NonZero<T>`:
+/// `NonZero::from_mut_unchecked` (nightly `#![feature(nonzero_from_mut)]`):
+///   • The value behind the reference must not be zero, or be set to zero
+///
+/// `NonZero::unchecked_add(self, rhs: T) -> NonZero<T>` (nightly
+/// `#![feature(nonzero_ops)]`):
 ///   • The sum `self + rhs` must not overflow T (wrapping to any value including zero is UB)
 ///   • The result must be non-zero (if rhs is negative and cancels self, result is zero = UB)
 ///
-/// `NonZero::unchecked_mul(self, rhs: NonZero<T>) -> NonZero<T>`:
+/// `NonZero::unchecked_mul(self, rhs: NonZero<T>) -> NonZero<T>` (nightly
+/// `#![feature(nonzero_ops)]`):
 ///   • The product must not overflow T — overflow that wraps to zero breaks the NonZero
 ///     invariant and corrupts the Option<NonZero<T>> niche
 ///
-/// The safe alternative is `NonZero::new` which returns `Option<NonZero<T>>`.
-///
-/// Common bugs: integer computations that should never be zero but can be in
-/// edge cases (empty collections, overflows), values from FFI that may be zero.
+/// The safe alternatives are the checked constructors, which return an
+/// `Option` or a `Result`.
 use crate::analysis::transfer::{first_arg_local, operand_is_nonzero, ty_is_nonzero};
 use crate::{Checker, Finding, Severity};
 use rustc_middle::mir::{Body, TerminatorKind};
@@ -42,9 +41,13 @@ impl Checker for NonZeroNewUnchecked {
             let Some((def_id, _)) = func.const_fn_def() else { continue };
 
             let path = crate::items::item(tcx, def_id);
+            // Has a contract (contracts/std.toml).
+            if path.is("std::num::NonZero::new_unchecked") {
+                continue;
+            }
             // `new_unchecked` is matched by exact name on purpose: the rule
-            // covers every type's invariant-bypassing constructor (NonZero,
-            // NonNull, NotNan, Pin, bitvec indices, ..). Only an `unsafe fn` of
+            // covers every type's invariant-bypassing constructor (NonNull,
+            // NotNan, Pin, bitvec indices, ..). Only an `unsafe fn` of
             // that name has a precondition, so a safe look-alike is skipped.
             let (fn_name, msg) = if path.name_is("new_unchecked")
                 && tcx.fn_sig(def_id).skip_binder().safety().is_unsafe()

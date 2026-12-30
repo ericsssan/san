@@ -515,8 +515,8 @@ pub static RULES: &[Rule] = &[
     },
     Rule {
         id: "nonzero_new_unchecked",
-        short: "Detects calls to `NonZero::new_unchecked` and its type-specific variants.",
-        full: "Detects calls to `NonZero::new_unchecked`, the type-specific variants (`NonZeroU8::new_unchecked`, `NonZeroUsize::new_unchecked`, etc.), `NonZero::from_mut_unchecked` (nightly `#![feature(nonzero_from_mut)]`), `NonZero::unchecked_add`, and `NonZero::unchecked_mul` (nightly `#![feature(nonzero_ops)]`).",
+        short: "Checks calls to `NonZero::new_unchecked` and other constructors that bypass a type's invariant.",
+        full: "Checks calls to `NonZero::new_unchecked` against its safety contract (contracts/std.toml): the value must not be zero. Also detects calls to any other `unsafe fn new_unchecked`, to `unchecked_new`, and to `NonZero::from_mut_unchecked` (nightly `#![feature(nonzero_from_mut)]`), `NonZero::unchecked_add` and `NonZero::unchecked_mul` (nightly `#![feature(nonzero_ops)]`).",
         source: "checkers/nonzero_new_unchecked.rs",
         default_level: Level::Warning,
     },
