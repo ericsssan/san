@@ -83,6 +83,20 @@ fn early_return_le(n: i32) -> Option<NonZeroI32> {
     Some(unsafe { NonZeroI32::new_unchecked(n) })
 }
 
+/// The constant is on the left, and zero is on the false side.
+fn early_return_flipped_ge(n: i32) -> Option<NonZeroI32> {
+    if -1 >= n {
+        return None;
+    }
+    Some(unsafe { NonZeroI32::new_unchecked(n) })
+}
+fn early_return_flipped_gt(n: i32) -> Option<NonZeroI32> {
+    if -1 > n {
+        return None;
+    }
+    Some(unsafe { NonZeroI32::new_unchecked(n) })
+}
+
 fn at_least_zero(n: i32) -> Option<NonZeroI32> {
     if n >= 0 { Some(unsafe { NonZeroI32::new_unchecked(n) }) } else { None }
 }
@@ -111,6 +125,7 @@ fn main() {
     println!("{:?} {:?} {:?} {:?}", ge_i128(1), le_i128(1), gt_i128(1), lt_i128(1));
     println!("{:?} {:?} {:?} {:?}", ge_isize(1), le_isize(1), gt_isize(1), lt_isize(1));
     println!("{:?} {:?}", early_return_lt(1), early_return_le(1));
+    println!("{:?} {:?}", early_return_flipped_ge(1), early_return_flipped_gt(1));
     println!("{:?} {:?} {:?}", at_least_zero(1), above_minus_one(1), range_pattern(1));
     println!("{} {}", leading_zeros(1), trailing_zeros(1));
 }

@@ -15,7 +15,17 @@ fn restated(x: u32) -> u32 {
     }
 }
 
+fn restated_flag(flag: bool) -> u32 {
+    if flag {
+        unsafe { std::hint::assert_unchecked(flag) };
+        1
+    } else {
+        0
+    }
+}
+
 fn main() {
     checked(5);
+    println!("{}", restated_flag(true));
     println!("{}", restated(5));
 }

@@ -193,6 +193,17 @@ fn leading_zeros(n: i32) -> u32 {
     if n >= 1 { unsafe { ctlz_nonzero(n) } } else { 0 }
 }
 
+/// Zero is above the range.
+fn below_zero(n: i32) -> Option<NonZeroI32> {
+    if n >= -5 && n <= -1 { Some(unsafe { NonZeroI32::new_unchecked(n) }) } else { None }
+}
+fn below_zero_arm(n: i32) -> Option<NonZeroI32> {
+    match n {
+        -5..=-1 => Some(unsafe { NonZeroI32::new_unchecked(n) }),
+        _ => None,
+    }
+}
+
 fn main() {
     println!("{:?} {:?} {:?} {:?} {:?}", ge_i8(1), le_i8(1), gt_i8(1), lt_i8(1), ne_i8(1));
     println!("{:?} {:?} {:?} {:?} {:?}", ge_i32(1), le_i32(1), gt_i32(1), lt_i32(1), ne_i32(1));
@@ -206,4 +217,5 @@ fn main() {
     println!("{:?} {:?} {:?} {:?} {:?}", ge_usize(1), le_usize(1), gt_usize(1), lt_usize(1), ne_usize(1));
     println!("{:?} {:?}", early_return_lt(1), early_return_le(1));
     println!("{:?} {} {}", high_bit(1), negative_mask(1), leading_zeros(1));
+    println!("{:?} {:?}", below_zero(-1), below_zero_arm(-1));
 }

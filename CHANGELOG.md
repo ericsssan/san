@@ -60,14 +60,19 @@ First release, planned as 0.1.0.
 
 ### Fixed
 
-- A guard with a negative lower bound, such as `n >= -5` or `-5 < n`, no longer
-  counts as proof that `n` is not zero. Some signed guards now give a warning
-  they did not give before: before `NonZero::new_unchecked`, `ctlz_nonzero` and
-  `cttz_nonzero`, and before a signed `unchecked_sub`, where such a bound was
-  read as a large positive one (#9).
-- `match n { 0 => .., _ => .. }` on an integer proves `n` non-zero in every arm
-  that zero cannot reach, so `NonZero::new_unchecked(n)` there no longer warns,
-  nor does `s.get_unchecked(0)` after a match on `s.len()` (#9).
+- A guard with a negative lower bound, such as `n >= -5`, `-5 < n` or
+  `if n < -5 { return }`, no longer counts as proof that `n` is not zero. Code
+  behind such a guard can now warn where it was quiet: at
+  `NonZero::new_unchecked`, `ctlz_nonzero` and `cttz_nonzero`, at a call to a
+  function that relies on a non-zero argument (`precond_violation`), and at a
+  signed `unchecked_sub`. Some of those subtractions cannot overflow; they were
+  quiet only because the bound was misread. For the same reason a call to an
+  `unsafe fn` can get an `unsafe_fn_call` note when the guard has the constant
+  on the left, such as `-5 >= n` (#9).
+- In `match n { 0 => .., _ => .. }` on an integer variable, `n` is now known to
+  be non-zero in the `_` arm, and in the arms for other values. The calls above
+  that need a non-zero `n` no longer warn there, nor does `s.get_unchecked(0)`
+  after a match on `s.len()` (#9).
 - Length contracts require a verified length source and the same receiver at
   the guard and call. Standard full-view deref and local shared or mutable
   references can carry proofs across disjoint field writes, successful

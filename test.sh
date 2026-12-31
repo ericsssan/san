@@ -377,6 +377,8 @@ declare -A EXPECTED=(
 # Keys must be negative fixtures (EXPECTED=""); anything else is a FAIL.
 # Give each entry a comment saying why the checker cannot yet stay quiet.
 declare -A KNOWN_FP=(
+    # -5..=-1, as a guard and as a match arm: bounds below zero are not kept
+    [nonzero_signed_guards_safe]="nonzero_new_unchecked@src/main.rs:198 nonzero_new_unchecked@src/main.rs:202"
     # The convention-matched heapless set_len has no resolved standard Vec accessor.
     [heapless_unchecked_safe]="vec_set_len@src/main.rs:18"
     # unsafe_fn_call backstop on Shared::as_ref: crossbeam_epoch proves the guard is pinned, not that the pointer is valid, so it does not silence the backstop
@@ -399,8 +401,8 @@ declare -A KNOWN_FP=(
     [from_bytes_unchecked_safe]="from_bytes_unchecked@src/main.rs:12"
     # GlobalAlloc impl that only forwards to System: the impl and the forwarded System calls are flagged
     [global_alloc_impl_safe]="global_alloc_impl@src/main.rs:11 raw_allocator@src/main.rs:14 raw_allocator@src/main.rs:17"
-    # assert_unchecked(x > 0) inside `if x > 0`: the restated condition is not matched to the guard
-    [hint_assert_unchecked_safe]="hint_assert_unchecked@src/main.rs:11"
+    # assert_unchecked(x > 0) inside `if x > 0`: the restated condition is not matched to the guard; nor is assert_unchecked(flag) inside `if flag`: a bool switched on gets no non-zero fact
+    [hint_assert_unchecked_safe]="hint_assert_unchecked@src/main.rs:11 hint_assert_unchecked@src/main.rs:20"
     # asm!("nop") with no operands: every asm! is flagged
     [inline_asm_safe]="inline_asm@src/main.rs:11"
     # for_value_raw on a pointer made from a live slice: flagged unconditionally
