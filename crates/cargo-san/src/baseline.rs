@@ -1,5 +1,6 @@
 //! `cargo san --baseline`: report what a scan found that an earlier SARIF log
-//! does not have. Reporting only: findings never change the exit status.
+//! does not have. It is reporting only, unless `--fail-on-new` asks for new
+//! high-confidence findings to fail the run.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -19,6 +20,11 @@ struct Site {
     /// Those only a comparison shows, not part of `count`.
     silent: usize,
 }
+
+/// The rules whose errors fail `--fail-on-new`: safety contracts that report an
+/// error only when the call's arguments provably break them. Other rules can
+/// report an error for code that is valid.
+const GATED_RULES: &[&str] = &["char_from_u32_unchecked", "ctlz_nonzero", "unchecked_cast"];
 
 /// What a comparison does not see, printed with every report.
 const LIMITS: &str = "findings are compared by identifier, so one that replaces an identical \
@@ -46,6 +52,8 @@ pub struct Baseline {
     sites: Sites,
     /// Why the comparison can't be trusted to be complete.
     problems: Vec<String>,
+    /// There was no log to compare with.
+    unread: bool,
 }
 
 impl Baseline {
@@ -57,6 +65,7 @@ impl Baseline {
                     "could not read the baseline {}, so every finding counts as new: {e}",
                     path.display()
                 )],
+                unread: true,
                 ..Baseline::default()
             })
     }
@@ -119,6 +128,36 @@ impl Baseline {
             );
         }
         Ok(baseline)
+    }
+
+    /// Whether a log was read, so that "new" means something.
+    pub fn was_read(&self) -> bool {
+        !self.unread
+    }
+
+    /// The contract violations that `targets` have and the baseline lacks:
+    /// new findings and warnings that became errors. Counted from the numbers
+    /// per identifier and kind of target alone, not from what the report picks
+    /// to list.
+    pub fn new_high_confidence(&self, targets: &[Target]) -> usize {
+        // The identifier covers the rule.
+        let gated: BTreeSet<&str> = (targets.iter().flat_map(|t| &t.records))
+            .filter(|r| GATED_RULES.contains(&r.rule_id.as_str()))
+            .map(|r| r.id.as_str())
+            .collect();
+        (san_sarif::tally(targets).iter())
+            .filter(|(id, _)| gated.contains(id.as_str()))
+            .map(|(id, by_kind)| {
+                let before = |kind| {
+                    let tally = self.counts.get(id).and_then(|k| k.get(kind));
+                    tally.map_or(0, |t| t.errors)
+                };
+                (by_kind.iter())
+                    .map(|(kind, n)| n.errors.saturating_sub(before(kind)))
+                    .max()
+                    .unwrap_or(0)
+            })
+            .fold(0, usize::saturating_add)
     }
 
     /// The report on `targets`, given the targets that were checked and why
@@ -415,9 +454,9 @@ pub fn report(
     targets: &[Target],
     scope: &SourceScope,
     checked: &[String],
-    incomplete: Vec<String>,
+    incomplete: &[String],
 ) {
-    eprint!("{}", baseline.compare(targets, scope, checked, &incomplete));
+    eprint!("{}", baseline.compare(targets, scope, checked, incomplete));
     // A green job must not read as a finished scan.
     if !incomplete.is_empty() && std::env::var_os("GITHUB_ACTIONS").is_some() {
         println!("::warning title=san::scan incomplete, see the job log");
@@ -530,6 +569,44 @@ mod tests {
         assert!(more.contains("1 new finding(s), 0 raised to error, 1 already"), "{more}");
         let fewer = report(&[one.clone(), two.clone()], std::slice::from_ref(&one));
         assert!(fewer.contains("1 in the baseline but not found"), "{fewer}");
+    }
+
+    #[test]
+    fn only_new_contract_violations_are_high_confidence() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let gated = |level| {
+            let mut r = record(&file, "a", level);
+            r.rule_id = "ctlz_nonzero".into();
+            r
+        };
+        let error = gated(Level::Error);
+        let warning = gated(Level::Warning);
+        let new = |old: &[Record], now: &[Record]| logged(old).new_high_confidence(&[lib(now)]);
+        assert_eq!(new(&[], std::slice::from_ref(&error)), 1);
+        assert_eq!(new(&[], std::slice::from_ref(&warning)), 0);
+        assert_eq!(new(std::slice::from_ref(&error), std::slice::from_ref(&error)), 0);
+        assert_eq!(new(std::slice::from_ref(&warning), std::slice::from_ref(&error)), 1);
+        assert_eq!(new(std::slice::from_ref(&error), &[error.clone(), error.clone()]), 1);
+        // Fixed here, still there in the baseline: nothing new.
+        assert_eq!(new(std::slice::from_ref(&error), &[]), 0);
+        for rule in ["env_set_var", "raw_fd", "union_wrong_field", "unreachable_unchecked"] {
+            let mut other = error.clone();
+            other.rule_id = rule.into();
+            assert_eq!(new(&[], &[other]), 0, "{rule}");
+        }
+        // A kind of target the baseline did not build has nothing to compare with.
+        let test = [target("lib test", std::slice::from_ref(&error))];
+        assert_eq!(logged(std::slice::from_ref(&error)).new_high_confidence(&test), 1);
+        assert!(logged(&[]).was_read());
+        assert!(!Baseline::read(Path::new("/no/such/log")).was_read());
+    }
+
+    #[test]
+    fn every_gated_rule_is_a_contract_rule() {
+        let contracts = include_str!("../../san/contracts/std.toml");
+        for rule in GATED_RULES {
+            assert!(contracts.contains(&format!("\nrule = \"{rule}\"\n")), "{rule}");
+        }
     }
 
     #[test]
