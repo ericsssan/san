@@ -1,0 +1,6 @@
+[package]
+name = "nonzero_signed_guards"
+version = "0.1.0"
+edition = "2024"
+
+[workspace]

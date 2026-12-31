@@ -109,7 +109,8 @@ pub struct BlockState {
 
     /// Locals proven ≠ 0 on ALL reaching paths (e.g. `if n != 0`). Join =
     /// INTERSECTION.  Derived from `nonzero_if_true/false` at `SwitchInt` edges,
-    /// and from `const_lower ≥ 1`.
+    /// from the edges of a `match` on the local that 0 does not take, and from
+    /// `const_lower ≥ 1`.
     pub nonzero: HashSet<Local>,
     /// cmp-result → local: cmp = `local != 0` (or `local > 0` etc.).
     /// True edge of the SwitchInt → nonzero. Join = UNION.

@@ -883,10 +883,10 @@ fn transfer_statement<'tcx>(
                     // `Lt(len(C), cap(C))` true ⟹ C has spare capacity.
                     record_spare(state, dst_local, op1, op2, true, false);
                     // `Lt(local, const_k)` → const_lt; `Lt(const_k, local)` → const_gt.
-                    if let (Some(l), Some(k)) = (operand_local(op1), const_u64(op2)) {
+                    if let (Some(l), Some(k)) = (operand_local(op1), const_order_bound(op2)) {
                         state.const_lt.insert(dst_local, (l, k));
                     }
-                    if let (Some(k), Some(l)) = (const_u64(op1), operand_local(op2)) {
+                    if let (Some(k), Some(l)) = (const_order_bound(op1), operand_local(op2)) {
                         state.const_gt.insert(dst_local, (l, k));
                         if k == 0 { state.nonzero_if_true.insert(dst_local, l); }
                     }
@@ -903,11 +903,11 @@ fn transfer_statement<'tcx>(
                     // `!(len(C) >= cap(C))` ⟹ len < cap ⟹ spare on the FALSE edge.
                     record_spare(state, dst_local, op1, op2, false, false);
                     // `Ge(local, const_k)` → const_ge; `Ge(const_k, local)` → const_le.
-                    if let (Some(l), Some(k)) = (operand_local(op1), const_u64(op2)) {
+                    if let (Some(l), Some(k)) = (operand_local(op1), const_order_bound(op2)) {
                         state.const_ge.insert(dst_local, (l, k));
                         if k >= 1 { state.nonzero_if_true.insert(dst_local, l); }
                     }
-                    if let (Some(k), Some(l)) = (const_u64(op1), operand_local(op2)) {
+                    if let (Some(k), Some(l)) = (const_order_bound(op1), operand_local(op2)) {
                         state.const_le.insert(dst_local, (l, k));
                     }
                 }
@@ -937,10 +937,10 @@ fn transfer_statement<'tcx>(
                     // `!(cap(C) <= len(C))` ⟹ cap > len ⟹ spare on the FALSE edge.
                     record_spare(state, dst_local, op1, op2, false, true);
                     // `Le(local, const_k)` → const_le; `Le(const_k, local)` → const_ge.
-                    if let (Some(l), Some(k)) = (operand_local(op1), const_u64(op2)) {
+                    if let (Some(l), Some(k)) = (operand_local(op1), const_order_bound(op2)) {
                         state.const_le.insert(dst_local, (l, k));
                     }
-                    if let (Some(k), Some(l)) = (const_u64(op1), operand_local(op2)) {
+                    if let (Some(k), Some(l)) = (const_order_bound(op1), operand_local(op2)) {
                         state.const_ge.insert(dst_local, (l, k));
                         if k >= 1 { state.nonzero_if_true.insert(dst_local, l); }
                     }
@@ -957,11 +957,11 @@ fn transfer_statement<'tcx>(
                     // `Gt(cap(C), len(C))` true ⟹ C has spare capacity.
                     record_spare(state, dst_local, op1, op2, true, true);
                     // `Gt(local, const_k)` → const_gt; `Gt(const_k, local)` → const_lt.
-                    if let (Some(l), Some(k)) = (operand_local(op1), const_u64(op2)) {
+                    if let (Some(l), Some(k)) = (operand_local(op1), const_order_bound(op2)) {
                         state.const_gt.insert(dst_local, (l, k));
                         if k == 0 { state.nonzero_if_true.insert(dst_local, l); }
                     }
-                    if let (Some(k), Some(l)) = (const_u64(op1), operand_local(op2)) {
+                    if let (Some(k), Some(l)) = (const_order_bound(op1), operand_local(op2)) {
                         state.const_lt.insert(dst_local, (l, k));
                     }
                 }
@@ -2333,13 +2333,24 @@ pub fn operand_local<'tcx>(op: &Operand<'tcx>) -> Option<Local> {
     }
 }
 
-/// Extract the value of an integer constant operand as a u64, or `None` if the
-/// operand is not a constant, not an integer, or too large for u64. Used by the
-/// const-bound and nonzero/valid-scalar fact recording.
+/// Extract the bits of an integer constant operand as a u64, or `None` if the
+/// operand is not a constant, not an integer, or too large for u64. A negative
+/// constant reads as a large value: use `const_order_bound` to order it.
 pub fn const_u64(op: &Operand<'_>) -> Option<u64> {
     let Operand::Constant(c) = op else { return None };
     let si = c.const_.try_to_scalar_int()?;
     si.to_bits(si.size()).try_into().ok()
+}
+
+/// The constant an ordering comparison bounds a value by. `None` for a negative
+/// one: the bound facts are `u64`, and a bound below zero says nothing there.
+fn const_order_bound(op: &Operand<'_>) -> Option<u64> {
+    let Operand::Constant(c) = op else { return None };
+    let si = c.const_.try_to_scalar_int()?;
+    if c.const_.ty().is_signed() && si.to_int(si.size()) < 0 {
+        return None;
+    }
+    const_u64(op)
 }
 
 fn record_signed_comparison<'tcx>(
@@ -2394,8 +2405,12 @@ pub fn operand_is_nonzero(state: &BlockState, op: &Operand<'_>) -> bool {
 /// the `else` (zero) edge the negation holds. The fact is only added on the
 /// edge where it is true — `join_with` intersects `bounded`/`bounded_or_eq`, so
 /// it correctly evaporates at any block that merges both edges.
+///
+/// A `match n { 0 => .., _ => .. }` switches on `n` itself: `n` is nonzero on
+/// every edge that 0 does not take.
 pub fn refine_switchint_edge<'tcx>(
     state: &mut BlockState,
+    body: &Body<'tcx>,
     term: &Terminator<'tcx>,
     succ: BasicBlock,
 ) {
@@ -2408,6 +2423,13 @@ pub fn refine_switchint_edge<'tcx>(
     // other shape (multi-value match, or `succ` reachable via both edges).
     let zero_target = targets.iter().find(|(v, _)| *v == 0).map(|(_, t)| t);
     let other_target = targets.otherwise();
+    if succ != zero_target.unwrap_or(other_target)
+        && matches!(body.local_decls[discr_local].ty.kind(), TyKind::Int(_) | TyKind::Uint(_))
+        && !state.untracked.contains(&discr_local)
+    {
+        state.nonzero.insert(discr_local);
+    }
+
     let is_true_edge = if succ == other_target && Some(succ) != zero_target {
         true
     } else if Some(succ) == zero_target && succ != other_target {

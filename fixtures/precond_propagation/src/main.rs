@@ -2,7 +2,7 @@
 //!
 //! These are safe functions that internally call unsafe code without verifying
 //! preconditions. Any safe caller can trigger UB without writing `unsafe`.
-use std::num::NonZeroU32;
+use std::num::{NonZeroI32, NonZeroU32};
 
 /// Safe API wrapping new_unchecked — no nonzero guard.
 /// This is the "implicit precondition exposed to safe callers" pattern.
@@ -25,4 +25,25 @@ fn main() {
     let v = [1u32, 2, 3];
     let idx = std::env::args().count();
     let _ = safe_get(&v, idx); // ← san fires here
+
+    signed_guards(std::env::args().count() as i32);
+}
+
+fn make_signed(x: i32) -> NonZeroI32 {
+    unsafe { NonZeroI32::new_unchecked(x) }
+}
+
+/// Checks its argument, but lets zero through.
+fn make_guarded(x: i32) -> Option<NonZeroI32> {
+    if x >= -5 { Some(unsafe { NonZeroI32::new_unchecked(x) }) } else { None }
+}
+
+fn signed_guards(v: i32) {
+    let n = v.wrapping_mul(3);
+    if n >= -5 {
+        // Bug: n can be 0.
+        let _ = make_signed(n);
+    }
+    // Bug: n can be 0, and the guard in make_guarded accepts it.
+    let _ = make_guarded(n);
 }

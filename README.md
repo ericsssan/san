@@ -118,7 +118,8 @@ dataflow state before the call, folding constant arguments:
 - **unknown**: reported with san severity Warning.
 
 The predicates map onto facts the dataflow already tracks: `x != 0` onto
-non-zero facts (`if x != 0`, `x | 1`, `NonZero::get`), `i < c.len()` and
+non-zero facts (`if x != 0`, `match x { 0 => .., _ => .. }`, `x | 1`,
+`NonZero::get`), `i < c.len()` and
 `n <= c.len()` onto length facts tied to that collection (`if i < v.len()`),
 ranges onto the bounds of unsigned values (`if x <= 255`, `x & 0x7F`) and
 the range of the argument's type (every `u8` fits in a `u32`). For

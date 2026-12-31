@@ -23,4 +23,10 @@ fn main() {
     if idx < v.len() {
         let _ = first(&v, idx);
     }
+    match n {
+        0 => {}
+        _ => {
+            let _ = make_nonzero(n);
+        }
+    }
 }

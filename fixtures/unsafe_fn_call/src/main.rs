@@ -36,4 +36,28 @@ fn main() {
     let _ = unsafe { std::ptr::read(p) };
 
     let _ = read_nonzero(p, std::num::NonZeroUsize::MIN);
+
+    below(-5);
+    between(5);
+}
+
+/// Callers must pass a multiple of 5.
+unsafe fn fifth_i8(n: i8) -> i8 {
+    n / 5
+}
+unsafe fn fifth_i32(n: i32) -> i32 {
+    n / 5
+}
+
+/// Bug: a bound below zero says nothing about the contract.
+fn below(n: i8) {
+    if -5 >= n {
+        let _ = unsafe { fifth_i8(n) };
+    }
+}
+
+fn between(n: i32) {
+    if n >= -5 && 0x10FFFF >= n {
+        let _ = unsafe { fifth_i32(n) };
+    }
 }

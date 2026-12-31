@@ -145,6 +145,37 @@ fn narrowed(x: u32) {
     }
 }
 
+fn assigned_after_match(mut n: u32, next: u32) {
+    match n {
+        0 => {}
+        _ => {
+            n = next;
+            let _ = unsafe { std::num::NonZero::<u32>::new_unchecked(n) };
+        }
+    }
+}
+
+fn borrowed_after_match(mut n: u32) {
+    match n {
+        0 => {}
+        _ => {
+            count(&mut n);
+            let _ = unsafe { std::num::NonZero::<u32>::new_unchecked(n) };
+        }
+    }
+}
+
+fn match_after_borrow(mut n: u32) {
+    let writer = &raw mut n;
+    match n {
+        0 => {}
+        _ => {
+            set_raw(writer);
+            let _ = unsafe { std::num::NonZero::<u32>::new_unchecked(n) };
+        }
+    }
+}
+
 fn main() {
     let turns = std::env::args().count() as u32;
     mut_argument_valid();
@@ -161,6 +192,9 @@ fn main() {
     cast_after_borrow();
     wide_shift(u128::from(turns));
     narrowed(turns);
+    assigned_after_match(turns, turns);
+    borrowed_after_match(turns);
+    match_after_borrow(turns);
     if let Ok(f) = File::open("/dev/null") {
         fd_after_borrow(f);
     }
