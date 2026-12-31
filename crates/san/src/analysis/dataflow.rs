@@ -218,7 +218,7 @@ fn run_fixpoint<'tcx>(
         for succ in block_successors(block_data) {
             let mut edge_state = state.clone();
             edge_state.collection_bounds.terminator_edge(tcx, body, &block_data.terminator.kind, succ);
-            refine_switchint_edge(&mut edge_state, &block_data.terminator, succ);
+            refine_switchint_edge(&mut edge_state, body, &block_data.terminator, succ);
             let changed = match &entry_states[succ.index()] {
                 None => {
                     entry_states[succ.index()] = Some(edge_state);
